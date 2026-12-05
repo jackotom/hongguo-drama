@@ -16,3 +16,4 @@
 !build/ffmpeg/linux-x64/
 !build/ffmpeg/linux-x64/**
 server/**/*.test.cjs
+

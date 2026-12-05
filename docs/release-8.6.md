@@ -17,3 +17,4 @@
 3. 修复 [Issue #223](https://github.com/jackotom/hongguo-drama/issues/223)（[@SunMoonStar2000](https://github.com/SunMoonStar2000)）：Linux Wayland 会话下禁用依赖全局光标坐标的小窗自动隐身，避免界面消失无法唤回。
 4. 修复发现页剧集详情抽屉与观看记录封面预览破图：统一将 `openhongguo`、签名 App 接口和旧历史记录中的 `.heic` / 签名 `fqnovelpic.com` 封面链接归一化为 Chromium 可解码公开地址，并增加前端失败兜底。
 5. 发布内置紧急公告（`announcements/emergency.json`），提醒 macOS 用户若软件内自动更新失败请前往 Release 手动下载替换，并附 `xattr -cr /Applications/红果短剧.app` 打开命令。
+

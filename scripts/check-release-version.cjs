@@ -170,3 +170,4 @@ assert.equal(availableRelease({ tag_name: 'v8.6' }, '8.5.0').version, '8.6');
 for (const current of ['8.6', '8.6.0']) for (const tag of ['v8.6', '8.6', 'v8.6.0', '8.6.0']) assert.equal(availableRelease({ tag_name: tag }, current), null);
 
 console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (8.6 official)`);
+

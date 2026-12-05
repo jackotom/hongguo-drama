@@ -187,3 +187,4 @@ signing-v5-carrier.json。保留上游 drpys 22261adfa31435e3b3ef5a730b8a2a75bca
 远程签名服务、捕获的设备会话或任何第三方 PolyForm 实现。
 最终 query、实际 gzip 正文及统一时间戳共同签名，原分集、媒体和解密校验保留。
 发行及真实平台验证状态见 docs/release-7.5.md。
+
