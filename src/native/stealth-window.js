@@ -1,13 +1,17 @@
 const { normalizeStealthWakeRegion } = require('./stealth-region');
 
 // Move the same live renderer into a native macOS panel; media sessions stay intact.
-function createStealthController({ screen, getWindow, BaseWindow, View, getWakeRegion = () => undefined, platform = process.platform }) {
+function createStealthController({ screen, getWindow, BaseWindow, View, getWakeRegion = () => undefined, platform = process.platform, env = process.env }) {
   let previous = null;
   let timer = null;
   let concealed = false;
   let panel = null;
   let contentView = null;
   let closingPanel = false;
+  // Wayland 不向客户端暴露全局光标位置：getCursorScreenPoint 会返回失效坐标，
+  // 自动隐身一旦触发（opacity 0 + 鼠标穿透）就永远无法唤回，表现为整个界面消失。
+  // Wayland 会话下禁用自动隐身，小窗仍可缩小、置顶与拖动。
+  const waylandSession = platform === 'linux' && (String(env?.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland' || Boolean(env?.WAYLAND_DISPLAY));
   const send = () => {
     const main = getWindow();
     if (main && !main.isDestroyed()) main.webContents.send('stealth-state', { enabled: !!previous, concealed });
@@ -82,6 +86,7 @@ function createStealthController({ screen, getWindow, BaseWindow, View, getWakeR
     send();
     timer = setInterval(() => {
       if (win.isDestroyed()) { clearInterval(timer); timer = null; return; }
+      if (waylandSession) return;
       const p = screen.getCursorScreenPoint(), b = win.getBounds();
       const outside = win.isMinimized() || p.x < b.x || p.x >= b.x + b.width || p.y < b.y || p.y >= b.y + b.height;
       const region = concealed ? normalizeStealthWakeRegion(getWakeRegion()) : null;

@@ -123,5 +123,33 @@ try {
   assert.throws(() => failing.setEnabled(true), /panel transfer failed/);
   assert.equal(main.contentView, playingView, 'failed transfer restores the renderer');
   assert.equal(failing.enabled, false); assert(panels.at(-1).destroyed);
-  console.log('PASS stealth window: conceal/reveal, restore, native panel, live renderer transfer, native close and cleanup');
+
+  let wBounds = { x: 100, y: 100, width: 1200, height: 800 }, wMin = [900, 620], wOpacity = 1, wIgnored = false, wTop = false;
+  const waylandWin = {
+    isDestroyed: () => false, isMaximized: () => false, isMinimized: () => false,
+    getNormalBounds: () => ({ ...wBounds }), getBounds: () => wBounds,
+    getMinimumSize: () => [...wMin], isAlwaysOnTop: () => wTop,
+    isVisibleOnAllWorkspaces: () => false, setVisibleOnAllWorkspaces() {},
+    setMinimumSize: (...next) => { wMin = next; }, setBounds: next => { wBounds = next; },
+    setIgnoreMouseEvents: value => { wIgnored = value; },
+    setAlwaysOnTop: value => { wTop = value; }, setOpacity: value => { wOpacity = value; },
+    setFullScreenable() {}, webContents: { send() {}, focus() {} },
+  };
+  const waylandStealth = createStealthController({
+    platform: 'linux',
+    env: { XDG_SESSION_TYPE: 'wayland' },
+    getWindow: () => waylandWin,
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
+  });
+  waylandStealth.setEnabled(true);
+  assert.equal(waylandStealth.enabled, true);
+  assert.equal(wTop, true);
+  assert.equal(wOpacity, 1);
+  assert.equal(wIgnored, false);
+  tick?.();
+  assert.equal(wOpacity, 1, 'Wayland stealth window must not auto-conceal');
+  assert.equal(wIgnored, false, 'Wayland stealth window must not become click-through');
+  waylandStealth.setEnabled(false);
+  assert.equal(waylandStealth.enabled, false);
+  console.log('PASS stealth window: conceal/reveal, restore, native panel, live renderer transfer, Wayland safety, native close and cleanup');
 } finally { global.setInterval = interval; global.clearInterval = clear; }
