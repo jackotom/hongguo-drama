@@ -1,5 +1,11 @@
-<!-- 8.5 official release; historical credits retained. -->
+<!-- 8.6 official release; historical credits retained. -->
 # 贡献者与问题反馈致谢
+
+## 8.6 社区代码贡献与问题修复致谢（2026-12-05）
+
+- **[@tenyi](https://github.com/tenyi)**：提交 [PR #225](https://github.com/jackotom/hongguo-drama/pull/225) 新增繁體中文（台灣）語系、完整台灣在地化詞典與 macOS 多語系應用名稱支援。
+- **[@GreenLv](https://github.com/GreenLv)**：提交 [Issue #224](https://github.com/jackotom/hongguo-drama/issues/224) 与 [PR #226](https://github.com/jackotom/hongguo-drama/pull/226) 修复 macOS 连播黑屏、播放兼容回退与 Anime4K WebGPU 资源释放问题。
+- **[@SunMoonStar2000](https://github.com/SunMoonStar2000)**：提交 [Issue #223](https://github.com/jackotom/hongguo-drama/issues/223) 定位并提供 Linux Wayland 会话下隐身小窗消失的完整修复方案。
 
 ## 8.5 社区反馈与方案致谢（2026-11-27）
 

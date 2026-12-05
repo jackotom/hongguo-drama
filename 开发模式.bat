@@ -1,17 +1,17 @@
 @echo off
-rem 8.5 official release.
-rem Hongguo Drama 8.5 official release - version metadata: package.json
-title ºì¹û¶Ì¾çÏÂÔØÆ÷ - ¿ª·¢Ä£Ê½
+rem 8.6 official release.
+rem Hongguo Drama 8.6 official release - version metadata: package.json
+title ï¿½ï¿½ï¿½ï¿½Ì¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ - ï¿½ï¿½ï¿½ï¿½Ä£Ê½
 cd /d "%~dp0"
 
 echo ============================================
-echo  ºì¹û¶Ì¾çÏÂÔØÆ÷ - ¿ª·¢Ä£Ê½
-echo  ½«Æô¶¯ React ¿ª·¢·þÎñÆ÷ + Electron ´°¿Ú
+echo  ï¿½ï¿½ï¿½ï¿½Ì¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ - ï¿½ï¿½ï¿½ï¿½Ä£Ê½
+echo  ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ React ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + Electron ï¿½ï¿½ï¿½ï¿½
 echo ============================================
 echo.
 
 if not exist node_modules (
-    echo Ê×´ÎÔËÐÐ£¬ÕýÔÚ°²×°ÒÀÀµ£¬ÇëÉÔºò...
+    echo ï¿½×´ï¿½ï¿½ï¿½ï¿½Ð£ï¿½ï¿½ï¿½ï¿½Ú°ï¿½×°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôºï¿½...
     call npm install
 )
 
