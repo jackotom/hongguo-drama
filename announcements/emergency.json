@@ -1,6 +1,6 @@
 {
-  "id": "emergency-playback-7-5-20261117-01",
-  "title": "播放异常请更新至 7.5",
-  "body": "7.5版本以前播放不了的，请更新到 7.5 最新版。",
+  "id": "emergency-v8-6-macos-unsigned-20261205-01",
+  "title": "v8.6 macOS 升级与未签名打开说明",
+  "body": "v8.6 版本通过 GitHub 云端直接构建，macOS 版本未进行签名与公证。\n\n【macOS 用户升级提醒】\n如果软件内直接升级出现失败，请前往 GitHub 发布页手动下载最新版安装包进行替换：\nhttps://github.com/jackotom/hongguo-drama/releases/tag/v8.6\n\n【如果打不开软件、提示“已损坏”或“无法验证开发者”】\n1. 先将「红果短剧.app」拖入「应用程序（Applications）」文件夹；\n2. 打开系统自带的「终端（Terminal）」，复制并执行以下命令：\nxattr -cr /Applications/红果短剧.app\n3. 重新双击打开即可；若仍提示无法验证开发者，请打开「系统设置 → 隐私与安全性」，在底部点击「仍要打开」。",
   "active": true
 }
