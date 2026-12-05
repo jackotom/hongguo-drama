@@ -214,9 +214,9 @@
 
 ## 界面与演示
 
-![红果短剧 1.6：热播推荐与公开榜单](docs/screenshots/macos-v1.6-hot.jpg)
+![红果短剧 8.6：热播推荐与公开榜单](docs/screenshots/macos-v8.6-hot.png)
 
-<p align="center"><sub>macOS 1.6 正式版实拍：热播推荐页面。截图中的片单与热度为截取时的公开榜单内容，会随来源更新。</sub></p>
+<p align="center"><sub>macOS 8.6 正式版实拍：热播推荐页面。截图中的片单与热度为截取时的公开榜单内容，会随来源更新。</sub></p>
 
 <details>
 <summary>观看 3 分钟功能介绍（基于 1.3，未包含后续更新）</summary>

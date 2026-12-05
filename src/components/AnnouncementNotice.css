@@ -1,18 +1,83 @@
 .announcement-mask { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 64px 24px 24px; background: var(--scrim); }
-.announcement-dialog { width: min(520px, 100%); max-height: 100%; overflow-y: auto; padding: 28px; background: var(--bg-card); color: var(--text-primary); border-radius: 16px; box-shadow: var(--shadow-lg); }
+.announcement-dialog { width: min(540px, 100%); max-height: 100%; overflow-y: auto; padding: 28px; background: var(--bg-card); color: var(--text-primary); border-radius: 16px; box-shadow: var(--shadow-lg); }
 .announcement-heading { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
 .announcement-heading h2 { flex: 1; margin: 0; font-size: 20px; line-height: 1.45; overflow-wrap: anywhere; }
 .announcement-heading .icon-btn { flex-shrink: 0; }
-.announcement-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.85; }
+.announcement-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; }
 .announcement-paragraph { margin: 0; }
-.announcement-paragraph + .announcement-paragraph { margin-top: 1.85em; }
+.announcement-paragraph + .announcement-paragraph { margin-top: 1.45em; }
+.announcement-section-title { font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
 .announcement-link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
-button.announcement-link { border: 0; background: transparent; padding: 0; text-align: left; }
+button.announcement-link { border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; }
 .announcement-purchase-link { display: block; border-radius: 8px; }
 .announcement-purchase-link:hover { background: var(--accent-soft); }
+.announcement-action-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22));
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.08));
+  color: var(--text-primary);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.announcement-action-card:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-text);
+}
+.announcement-action-card:active {
+  transform: scale(0.995);
+}
+.announcement-url-card .announcement-action-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--accent-text);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.announcement-cmd-card .announcement-cmd-code {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+.announcement-action-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--accent-text);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22));
+}
+.announcement-cmd-card.is-copied {
+  border-color: var(--success, #16a34a);
+  background: rgba(22, 163, 74, 0.09);
+}
+.announcement-cmd-card.is-copied .announcement-action-badge {
+  color: var(--success, #16a34a);
+  border-color: rgba(22, 163, 74, 0.35);
+}
 .announcement-urgent { margin: -8px 0 16px; color: var(--danger); font-weight: 600; }
 .announcement-hint { margin: 22px 0 0; font-size: 12px; line-height: 1.7; color: var(--text-secondary); }
 .announcement-copy-status { margin: 12px 0 0; font-size: 13px; color: var(--text-secondary); }
+.announcement-copy-success { color: var(--success, #16a34a); font-weight: 500; }
 .announcement-error { margin: 12px 0 0; font-size: 13px; color: var(--danger); user-select: text; }
 .announcement-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .announcement-actions .btn { flex: 1; min-height: 42px; white-space: normal; }
