@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       source_sha:
-        description: Exact frozen source SHA used by both builds
+        description: Exact frozen source SHA used by all builds
         type: string
         required: true
       version:
@@ -23,6 +23,11 @@ on:
         description: Successful Linux candidate run ID
         type: string
         required: true
+      macos_run_id:
+        description: Optional successful macOS (arm64 + x64) candidate run ID
+        type: string
+        required: false
+        default: ''
 
 permissions:
   actions: read
@@ -31,42 +36,39 @@ permissions:
 jobs:
   upload:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+
       - name: Download verified cloud artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           WINDOWS_RUN_ID: ${{ inputs.windows_run_id }}
           LINUX_RUN_ID: ${{ inputs.linux_run_id }}
+          MACOS_RUN_ID: ${{ inputs.macos_run_id }}
         run: |
-          mkdir -p cloud/windows cloud/linux
+          mkdir -p cloud/windows cloud/linux cloud/macos cloud/publish
           gh run download "$WINDOWS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-release-candidate --dir cloud/windows
           gh run download "$LINUX_RUN_ID" --repo "$GITHUB_REPOSITORY" --name linux-appimage-candidate --dir cloud/linux
+          if [ -n "$MACOS_RUN_ID" ]; then
+            gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-release-candidate --dir cloud/macos
+          fi
 
-      - name: Verify source identity and cloud digests
+      - name: Verify source identity, cloud digests, and stage release files
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
           VERSION: ${{ inputs.version }}
+          MACOS_RUN_ID: ${{ inputs.macos_run_id }}
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(tr -d '\r' < cloud/windows/SOURCE-SHA.txt)" = "$SOURCE_SHA"
           test "$(cat cloud/linux/SOURCE-SHA.txt)" = "$SOURCE_SHA"
           (cd cloud/windows && tr -d '\r' < WINDOWS-SHA256SUMS.txt | sha256sum -c -)
           (cd cloud/linux && sed 's#  dist/#  #' LINUX-SHA256SUMS.txt | sha256sum -c -)
-          test -f "cloud/windows/hongguo-downloader-$VERSION-win-x64.exe"
-          test -f "cloud/windows/hongguo-downloader-$VERSION-win-x64.zip"
-          test -f "cloud/windows/hongguo-downloader-$VERSION-win-x64-setup.exe"
-          test -f "cloud/windows/hongguo-downloader-$VERSION-windows-source.zip"
-          test -f "cloud/linux/hongguo-downloader-$VERSION-linux-x64.AppImage"
 
-      - name: Upload directly from Actions to Draft Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -qx true
-          gh release upload "$RELEASE_TAG" \
+          cp \
             "cloud/windows/hongguo-downloader-$VERSION-win-x64.exe" \
             "cloud/windows/hongguo-downloader-$VERSION-win-x64.zip" \
             "cloud/windows/hongguo-downloader-$VERSION-win-x64-setup.exe" \
@@ -78,7 +80,34 @@ jobs:
             "cloud/linux/hongguo-downloader-$VERSION-linux-x64.AppImage" \
             cloud/linux/ffmpeg-*-linux-x64-corresponding-source.tar.gz \
             cloud/linux/librempeg-*-linux-x64-corresponding-source.tar.gz \
-            --repo "$GITHUB_REPOSITORY" --clobber
+            cloud/publish/
+
+          if [ -n "$MACOS_RUN_ID" ]; then
+            test "$(cat cloud/macos/SOURCE-SHA.txt)" = "$SOURCE_SHA"
+            (cd cloud/macos && sha256sum -c MACOS-arm64-SHA256SUMS.txt && sha256sum -c MACOS-x64-SHA256SUMS.txt)
+            cp \
+              "cloud/macos/Hongguo-$VERSION-mac-arm64.dmg" \
+              "cloud/macos/Hongguo-$VERSION-mac-x64.dmg" \
+              "cloud/macos/hongguo-downloader-$VERSION-mac-arm64.zip" \
+              "cloud/macos/hongguo-downloader-$VERSION-mac-x64.zip" \
+              "cloud/macos/latest-mac.yml" \
+              cloud/publish/
+            for src in cloud/macos/*corresponding-source.tar.gz; do
+              [ -f "$src" ] && cp "$src" cloud/publish/
+            done
+          fi
+
+          git archive --format=zip --output="cloud/publish/hongguo-drama-$VERSION-source.zip" "$SOURCE_SHA"
+          (cd cloud/publish && LC_ALL=C sha256sum * > SHA256SUMS.txt)
+          cat cloud/publish/SHA256SUMS.txt
+
+      - name: Upload directly from Actions to Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -qx true
+          gh release upload "$RELEASE_TAG" cloud/publish/* --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Write upload receipt
         env:

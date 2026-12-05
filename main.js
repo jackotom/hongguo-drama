@@ -65,6 +65,7 @@ const { createAccountController } = require('./src/native/account-controller');
 const { episodeDisplayTitle } = require('./src/native/xifan');
 const store = require('./src/store');
 const watchHistory = require('./src/native/watch-history');
+const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = require('./src/native/series-search');
 const { searchHongguo } = require('./src/native/hongguo-search');
@@ -523,6 +524,16 @@ function invalidateSeriesProgress() {
 
 function loadSeriesRegistry() {
   seriesRegistry = store.getSeries() || [];
+  for (const s of seriesRegistry) {
+    if (s && typeof s === 'object') {
+      s.cover = normalizeCoverUrl(s.cover);
+      if (Array.isArray(s.episodes)) {
+        for (const e of s.episodes) {
+          if (e && typeof e === 'object') e.cover = normalizeCoverUrl(e.cover);
+        }
+      }
+    }
+  }
 }
 
 function saveSeriesRegistry() {
@@ -541,7 +552,7 @@ function upsertSeriesRegistry(data) {
   const entry = {
     series_id: sid,
     series_title: data.series_title || '未命名短剧',
-    cover: data.cover || '',
+    cover: normalizeCoverUrl(data.cover),
     total: data.episodes.length,
     content_type: data.content_type || '',
     web_accessible_episodes: data.web_accessible_episodes ?? null,
@@ -549,7 +560,7 @@ function upsertSeriesRegistry(data) {
       vid: String(e.vid),
       vid_index: e.vid_index || 0,
       title: e.title || '',
-      cover: e.cover || '',
+      cover: normalizeCoverUrl(e.cover),
       content_type: e.content_type || data.content_type || '',
       web_available: e.web_available ?? null,
       locked: e.locked === true,

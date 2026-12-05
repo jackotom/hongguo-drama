@@ -32,6 +32,7 @@ function load(axios, { realDevice = false, getPlaybackDevice, registerPlaybackDe
           registerPlaybackDevice: async () => ({ device_id: '1000000000000001', iid: '1000000000000002', cdid: 'fixture' }),
         };
       if (name === 'axios') return axios;
+      if (name === './cover-url') return require('../src/native/cover-url');
       return require(name);
     },
     Date: class extends Date { static now() { return now ? now() : Date.now(); } },

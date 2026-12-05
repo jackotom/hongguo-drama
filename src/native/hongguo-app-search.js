@@ -16,11 +16,10 @@ function cleanTitle(value) {
     .replace(/\s+/g, ' ').trim();
 }
 
+const { normalizeCoverUrl } = require('./cover-url');
+
 function appCover(value) {
-  const url = String(value || '').trim();
-  if (!/^https?:\/\//i.test(url)) return '';
-  // The App returns HEIC variants that Chromium may not decode; leave them blank rather than a broken card.
-  return /\.heic(?:\?|$)/i.test(url) ? '' : url;
+  return normalizeCoverUrl(value);
 }
 
 async function defaultRequest(signed, deadline) {

@@ -1,5 +1,6 @@
 const { signedMetadataRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { cleanTitle, appCover } = require('./hongguo-app-search');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const SITE = 'https://hongguoduanju.com';
 const CATEGORY_API = '/reading/distribution/category/landpage/v/';
@@ -18,15 +19,7 @@ function discard(key, state) {
 }
 
 function catalogCover(value) {
-  const compatible = appCover(value);
-  try {
-    const url = new URL(value);
-    if (!/\.heic$/i.test(url.pathname)) return compatible;
-    if (!['http:', 'https:'].includes(url.protocol) || !/(^|\.)(fqnovelpic\.com|byteimg\.com)$/i.test(url.hostname) ||
-        !url.pathname.startsWith('/novel-pic/') || !url.pathname.includes('~')) return '';
-    // Verified public JPEG object variant (aston314/hongguo-tv); do not reuse HEIC signatures.
-    return `https://p3-novel.byteimg.com${url.pathname.split('~', 1)[0]}~tplv-shrink:640:0.image`;
-  } catch (_) { return compatible; }
+  return normalizeCoverUrl(value) || appCover(value);
 }
 
 function cards(rows, contentTypes) {

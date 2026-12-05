@@ -313,9 +313,15 @@ FFmpeg 二进制不提交到 Git。重新分发编译包时，请按 GPL 要求�
 
 以上按实际贡献致谢。GitHub 右侧 Contributors 由提交历史与账号关联自动生成，此名单不改变提交作者或统计。
 
-**代码提交作者：** [@jackotom](https://github.com/jackotom)、[@ZainCheung](https://github.com/ZainCheung)。
+**代码提交作者：** [@jackotom](https://github.com/jackotom)、[@ZainCheung](https://github.com/ZainCheung)、[@tenyi](https://github.com/tenyi)、[@GreenLv](https://github.com/GreenLv)、[@SunMoonStar2000](https://github.com/SunMoonStar2000)。
 
-**PR 提交者（10 位）：** [@aaaasssddfgh](https://github.com/aaaasssddfgh)、[@anupam-orbis](https://github.com/anupam-orbis)、[@ceco3000](https://github.com/ceco3000)、[@jackotom](https://github.com/jackotom)、[@jayeeliu](https://github.com/jayeeliu)、[@j2-cuong](https://github.com/j2-cuong)、[@jjay5520](https://github.com/jjay5520)、[@roytjus](https://github.com/roytjus)、[@xinbaojian](https://github.com/xinbaojian)、[@ZainCheung](https://github.com/ZainCheung)。未合并的方案也保留提交致谢，不代表已经采用。
+**PR 提交者（12 位）：** [@aaaasssddfgh](https://github.com/aaaasssddfgh)、[@anupam-orbis](https://github.com/anupam-orbis)、[@ceco3000](https://github.com/ceco3000)、[@GreenLv](https://github.com/GreenLv)、[@jackotom](https://github.com/jackotom)、[@jayeeliu](https://github.com/jayeeliu)、[@j2-cuong](https://github.com/j2-cuong)、[@jjay5520](https://github.com/jjay5520)、[@roytjus](https://github.com/roytjus)、[@tenyi](https://github.com/tenyi)、[@xinbaojian](https://github.com/xinbaojian)、[@ZainCheung](https://github.com/ZainCheung)。未合并的方案也保留提交致谢，不代表已经采用。
+
+### 8.6
+
+- **[@tenyi](https://github.com/tenyi)**：通过 [PR #225](https://github.com/jackotom/hongguo-drama/pull/225) 新增繁體中文（台灣）語系、完整台灣在地化翻譯與 macOS 多語系應用名稱支援。
+- **[@GreenLv](https://github.com/GreenLv)**：报告 [Issue #224](https://github.com/jackotom/hongguo-drama/issues/224) 并通过 [PR #226](https://github.com/jackotom/hongguo-drama/pull/226) 修复 macOS 播放兼容回退与 Anime4K GPU 资源释放问题。
+- **[@SunMoonStar2000](https://github.com/SunMoonStar2000)**：通过 [Issue #223](https://github.com/jackotom/hongguo-drama/issues/223) 定位并提供 Linux Wayland 会话下隐身小窗消失的修复方案。
 
 <details>
 <summary>展开全部 82 位问题反馈者</summary>

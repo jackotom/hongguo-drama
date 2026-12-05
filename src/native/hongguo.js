@@ -7,6 +7,7 @@ const { normalizeDownloadQuality } = require('./download-quality');
 const { isPublicMediaUrl, webMediaRequestOptions } = require('./web-media-guard');
 const { abortError, throwIfAborted, boundedSignal } = require('./request-signal');
 const playbackSourceOrder = require('./source-order');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const API = "https://api5-normal-sinfonlineb.fqnovel.com";
 const UA = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)";
@@ -402,14 +403,14 @@ function parseEpisodeListHtml(html, seriesId) {
     title: '',
     series_id: String(seriesId),
     series_title: seriesTitle,
-    cover,
+    cover: normalizeCoverUrl(cover),
     web_available: webAccessibleEpisodes === null ? null : i < webAccessibleEpisodes,
   }));
 
   return {
     series_id: String(seriesId),
     series_title: seriesTitle,
-    cover: cover || (episodes[0] && episodes[0].cover) || '',
+    cover: normalizeCoverUrl(cover) || (episodes[0] && episodes[0].cover) || '',
     total: episodes.length,
     episode_count: episodeCount,
     complete: episodeCount == null || episodes.length >= episodeCount,
@@ -827,14 +828,14 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0, content_type } = 
     title: item.title || '',
     series_id: String(item.series_id || sid),
     series_title: vd.series_title || '',
-    cover: vd.series_cover || vd.cover_url || item.cover_url || '',
+    cover: normalizeCoverUrl(vd.series_cover || vd.cover_url || item.cover_url),
   }));
   if (!eps.length) throw new Error('备用接口分集列表为空');
   eps.sort((a, b) => a.vid_index - b.vid_index);
   return {
     series_id: String(sid),
     series_title: vd.series_title || '未命名短剧',
-    cover: vd.series_cover || vd.cover_url || (eps[0] && eps[0].cover) || '',
+    cover: normalizeCoverUrl(vd.series_cover || vd.cover_url) || (eps[0] && eps[0].cover) || '',
     total: eps.length,
     episodes: eps,
   };
