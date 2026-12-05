@@ -56,6 +56,7 @@
   "build": {
     "appId": "io.github.jackotom.hongguo-drama-mac",
     "productName": "红果短剧",
+    "afterPack": "scripts/after-pack-mac-l10n.cjs",
     "directories": {
       "output": "dist"
     },

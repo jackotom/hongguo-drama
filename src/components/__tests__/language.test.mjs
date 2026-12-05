@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveLanguage, systemLocale, readPreference, savePreference } from '../../i18n/language.mjs';
-test('Chinese systems use Chinese; all other or unknown locales use English', () => {
-  for (const locale of ['zh', 'zh-CN', 'zh_TW.UTF-8', 'zh-Hant-HK']) assert.equal(resolveLanguage('system', locale), 'zh-CN');
+test('Chinese systems resolve to Simplified or Traditional Chinese; all other or unknown locales use English', () => {
+  for (const locale of ['zh', 'zh-CN', 'zh_CN.UTF-8', 'zh-Hans', 'zh-SG']) assert.equal(resolveLanguage('system', locale), 'zh-CN');
+  for (const locale of ['zh-TW', 'zh_TW.UTF-8', 'zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh_HK', 'zh_MO']) assert.equal(resolveLanguage('system', locale), 'zh-TW');
   for (const locale of ['en-US', 'ja-JP', 'de_DE.UTF-8', 'C', '', undefined]) assert.equal(resolveLanguage('system', locale), 'en');
 });
 test('saved selection overrides system; unknown preferences follow system', () => {
   assert.equal(resolveLanguage('en', 'zh-CN'), 'en');
   assert.equal(resolveLanguage('zh-CN', 'fr-FR'), 'zh-CN');
+  assert.equal(resolveLanguage('zh-TW', 'en-US'), 'zh-TW');
   assert.equal(resolveLanguage('bad', 'en-US'), 'en');
+  assert.equal(resolveLanguage('bad', 'zh-TW'), 'zh-TW');
 });
 test('Linux locale priority follows LC_ALL, LC_MESSAGES, LANG', () => {
   assert.equal(systemLocale({LC_ALL:'en_US.UTF-8',LC_MESSAGES:'zh_CN',LANG:'zh_CN'}, 'zh-CN', 'linux'), 'en_US.UTF-8');
@@ -121,10 +124,32 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(values.get('hongguo:language'), 'en');
   assert.deepEqual(calls, ['zh-CN', 'en']);
   assert.equal(language.t('《{0}》第 {1} 集', ['重生  {1}', 7]), '“重生  {1}” · Episode 7');
+  language.setLanguagePreference('zh-TW');
+  assert.equal(language.getLanguage(), 'zh-TW');
+  assert.equal(document.documentElement.lang, 'zh-TW');
+  assert.equal(document.title, '紅果短劇');
+  assert.equal(language.t('画中画'), '子母畫面');
+  assert.equal(language.t('下载目录'), '下載資料夾');
+  assert.equal(language.t('正在下载更低质量片源：{0}（原选 {1}）', ['720P', '1080P']), '正在下載較低畫質片源：720P（原選 1080P）');
   window.electronAPI.setInterfaceLanguage = () => { throw new Error('sync failure'); };
   language.setLanguagePreference('zh-CN');
   assert.equal(language.t('第 {0} 页', [1]), '第 1 页');
   assert.equal(document.title, '红果短剧');
+});
+
+test('Traditional Chinese dictionary covers all English keys and templates with Taiwan localized terms', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  for (const key of Object.keys(dictionary)) assert.ok(Object.hasOwn(twDict, key), `missing zh-TW key: ${key}`);
+  for (const key of Object.keys(templates)) assert.ok(Object.hasOwn(twTemplates, key), `missing zh-TW template: ${key}`);
+  const translateTw = createTranslator(twDict, twTemplates);
+  assert.equal(translateTw('设置'), '設定');
+  assert.equal(translateTw('画中画'), '子母畫面');
+  assert.equal(translateTw('空格'), '空白鍵');
+  assert.equal(translateTw('全屏（{0}）', ['空白鍵']), '全螢幕（空白鍵）');
+  assert.equal(translateTw('刷新片单'), '重新整理片單');
+  assert.equal(translateTw('剧名'), '劇名');
+  assert.equal(translateTw('集数'), '集數');
 });
 
 
