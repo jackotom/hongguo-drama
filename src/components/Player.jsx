@@ -14,7 +14,7 @@ import CommunityPanel from './CommunityPanel';
 import SequelFinder from './SequelFinder';
 import NasDownload from './NasDownload';
 import CastPanel from './CastPanel';
-import VideoEnhancement, { useVideoEnhancement } from './VideoEnhancement';
+import VideoEnhancement, { usePlaybackGpuState, useVideoEnhancement } from './VideoEnhancement';
 import SeriesPicker from './SeriesPicker';
 import PlayerDialogs from './PlayerDialogs';
 import './Player.css';
@@ -35,6 +35,7 @@ const rejectsPlaybackSource = result => /^(?:DEVICE_REGISTRATION_FAILED|BUSINESS
 const stopsQualityFallback = result => result?.cancelled === true || result?.code === 'ERR_CANCELED' || rejectsPlaybackSource(result)
   || result?.code === 'EMPTY_RESPONSE' || Array.isArray(result?.sources)
     && result.sources.some(item => item.source === 'app' && item.code === 'EMPTY_RESPONSE');
+const isHevc = codec => /^(hevc|h265|h265_hvc1|hvc1|hev1|bytevc1)$/i.test(codec || '');
 const PLAYBACK_PREFERENCES_KEY = 'hongguo:playback-preferences';
 const readPlaybackPreferences = () => {
   let saved;
@@ -59,7 +60,10 @@ const prefetchKey = (seriesId, vid, quality) => JSON.stringify([String(seriesId 
 function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen }) {
   useLanguage();
   const mobile = window.electronAPI.platform === 'android';
-  const enhancement = useVideoEnhancement();
+  const playbackGpu = usePlaybackGpuState();
+  const playbackGpuRef = useRef(playbackGpu);
+  playbackGpuRef.current = playbackGpu;
+  const enhancement = useVideoEnhancement(playbackGpu);
   const [shortcuts, setShortcuts] = useState(readShortcuts);
   const [showDanmakuControls, setShowDanmakuControls] = useState(false);
   useEffect(() => subscribeShortcuts(setShortcuts), []);
@@ -149,6 +153,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const [compatProgress, setCompatProgress] = useState(null); // {vidIndex, percent}
   const [compatError, setCompatError] = useState('');
   const [decodeFailed, setDecodeFailed] = useState(false);    // 当前集解不出画面
+  const [hardwareDecodeFailure, setHardwareDecodeFailure] = useState(null);
   const [playbackError, setPlaybackError] = useState('');
   const [playbackVersion, setPlaybackVersion] = useState(0);
   const [playbackRequested, setPlaybackRequested] = useState(false);
@@ -331,6 +336,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     setMediaBuffering(false);
     setCompatProgress(null);
     setDecodeFailed(false);
+    setHardwareDecodeFailure(null);
     setCompatError('');
     setPlaybackError('');
     lastSavedRef.current = 0;
@@ -802,7 +808,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const compatUrl = current ? compatMap[current.vid_index] : null;
   const isOnlinePlaying = onlineVid && current && current.vid === onlineVid && onlineUrl;
   const needsCompat = !softwareDecode && autoCompat && onlineQuality === 'compat' && isOnlinePlaying && !compatUrl
-    && /^(hevc|h265|h265_hvc1|hvc1|hev1|bytevc1)$/i.test(onlineRequestRef.current?.codec || '');
+    && isHevc(onlineRequestRef.current?.codec);
   const localFileUrl = mobile && !isOnlinePlaying && !compatUrl && usableLocal(current, String(activeSeriesId)) ? current.fileUrl : '';
   const [localPlayback, setLocalPlayback] = useState(null);
   useEffect(() => {
@@ -989,9 +995,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     const force = !!compatMap[vidIndex];
     const attempt = autoCompatAttemptRef.current;
     if (attempt?.version === mediaVersion.current && (!force || attempt.force)) {
-      if (attempt.force) autoCompatExhaustedRef.current = episodeKey;
       if (stateRef.current.onlineQuality === 'auto' && reconnectOnceRef.current()) return;
       if (attempt.force) {
+        autoCompatExhaustedRef.current = episodeKey;
         setDecodeFailed(true);
         setCompatError('兼容转码后仍无法播放，建议开启“软件解码”或手动切换画质');
       }
@@ -1016,6 +1022,16 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     } catch (e) { showToast('清理转码缓存失败: ' + e.message); }
   };
 
+  const reportHardwareDecodeFailure = useCallback(() => {
+    if (softwareDecode || compatUrl || !isOnlinePlaying || !isHevc(onlineRequestRef.current?.codec)
+      || playbackGpuRef.current?.videoDecode !== 'unavailable') return false;
+    setHardwareDecodeFailure({ version: playbackVersion, source: videoSrc });
+    return true;
+  }, [softwareDecode, compatUrl, isOnlinePlaying, playbackVersion, videoSrc]);
+
+  const showHardwareDecodeFailure = hardwareDecodeFailure?.version === playbackVersion
+    && hardwareDecodeFailure.source === videoSrc;
+
   // 播放中若始终解不出画面（videoWidth 一直为 0），判定为解码不兼容。
   // 必须定义在早返回之前 —— hooks 不能出现在条件分支之后。
   const handlePlaying = useCallback((event) => {
@@ -1032,6 +1048,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (element.currentSrc && videoSrc && element.currentSrc !== videoSrc) return;
     setAutoAdvancing(false);
     setDecodeFailed(false);
+    setHardwareDecodeFailure(null);
     setMediaBuffering(false);
     const idx = currentIndex;
     const version = mediaVersion.current;
@@ -1042,11 +1059,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (!v) return;
       if (v.videoWidth === 0 && !v.paused && v.currentTime > 0.3) {
         setDecodeFailed(true);
-        tryAutoCompat(idx);
+        if (!reportHardwareDecodeFailure()) tryAutoCompat(idx);
       }
     }, 2600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, tryAutoCompat, playbackVersion, canPlay, videoSrc, persistPosition]);
+  }, [currentIndex, tryAutoCompat, playbackVersion, canPlay, videoSrc, persistPosition, reportHardwareDecodeFailure]);
 
   /**
    * 在线播放：明文片源按需加载，加密片源准备后返回播放地址。
@@ -2079,6 +2096,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               }
               setMediaBuffering(false);
               setDecodeFailed(failedDecode);
+              if (failedDecode && !unavailableOnline && reportHardwareDecodeFailure()) return;
               showToast(failedDecode ? '片源暂时无法播放，请先重新连接片源' : '视频加载失败，请重试本集或检查网络');
               if (failedDecode && !unavailableOnline) tryAutoCompat(currentIndex);
             }}
@@ -2241,9 +2259,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         {!compatProgress && decodeFailed && canPlay && (
           <div className="compat-overlay">
             <Film size={30} />
-            <p>{t("当前片源暂时无法播放")}</p>
-            <span className="compat-overlay-sub" role={compatError ? 'alert' : undefined}>
-              {t(compatError || (mobile ? '请重新连接片源，或在播放设置中更换画质。安卓兼容转码尚未接入。' : '请先重新连接片源；若仍有画面或格式问题，可尝试转码为 H.264 兼容格式。'))}
+            <p>{t(showHardwareDecodeFailure ? "硬件视频解码暂不可用" : "当前片源暂时无法播放")}</p>
+            <span className="compat-overlay-sub" role={showHardwareDecodeFailure || compatError ? 'alert' : undefined}>
+              {showHardwareDecodeFailure
+                ? t("请重试本集；若仍无画面，可完全退出后重新打开应用，或选择转码后播放。")
+                : t(compatError || (mobile ? '请重新连接片源，或在播放设置中更换画质。安卓兼容转码尚未接入。' : '请先重新连接片源；若仍有画面或格式问题，可尝试转码为 H.264 兼容格式。'))}
             </span>
             <div className="player-placeholder-actions">
               <button className="btn btn-primary" onClick={retryUserPlayback}>{t("重试本集")}</button>

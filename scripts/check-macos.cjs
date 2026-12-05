@@ -78,7 +78,7 @@ function load(platform = 'darwin') {
     require: name => name === 'electron' ? electron : name === 'fs' ? fixtureFs : localRequire(name),
     __dirname: root, console, Buffer, URL, Response, setTimeout, clearTimeout,
     setInterval: () => ({ unref() {} }), clearInterval() {},
-    process: { platform, arch: 'arm64', resourcesPath: path.join(root, 'Resources'), env: { PATH: '' } },
+    process: { platform, arch: 'arm64', versions: { chrome: '152.0.7977.169' }, resourcesPath: path.join(root, 'Resources'), env: { PATH: '' } },
   });
   vm.runInContext(fs.readFileSync(sourcePath, 'utf8'), context, { filename: sourcePath });
   return { root, context, app, windows, ready: () => ready(), menu: () => menu, about: () => about, denyExecute: file => deniedExecutables.add(file) };

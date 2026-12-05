@@ -8,6 +8,10 @@ export function normalizeEnhancement(value) {
   };
 }
 
+export function effectiveEnhancementMode(mode, { requiresOptIn, optedIn, suspended }) {
+  return mode === 'anime4k' && (suspended || (requiresOptIn && !optedIn)) ? 'original' : mode;
+}
+
 export function sharpenKernel(strength) {
   const amount = normalizeEnhancement({ strength }).strength / 100 * 0.7;
   return [0, -amount, 0, -amount, 1 + 4 * amount, -amount, 0, -amount, 0];
