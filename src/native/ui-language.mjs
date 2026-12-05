@@ -1,8 +1,11 @@
 export const LANGUAGE_KEY = 'hongguo:language';
-export const LANGUAGE_OPTIONS = ['system', 'zh-CN', 'en'];
+export const LANGUAGE_OPTIONS = ['system', 'zh-CN', 'zh-TW', 'en'];
+const TRADITIONAL_CHINESE_LOCALE = /^zh(?:[-_.@](?:hant|tw|hk|mo)\b|[-_.@].*[-_.@](?:hant|tw|hk|mo)\b)/i;
 export function resolveLanguage(preference, locale) {
-  if (preference === 'zh-CN' || preference === 'en') return preference;
-  return /^zh(?:[-_.@]|$)/i.test(String(locale || '').trim()) ? 'zh-CN' : 'en';
+  if (preference === 'zh-CN' || preference === 'zh-TW' || preference === 'en') return preference;
+  const normalized = String(locale || '').trim();
+  if (!/^zh(?:[-_.@]|$)/i.test(normalized)) return 'en';
+  return TRADITIONAL_CHINESE_LOCALE.test(normalized) ? 'zh-TW' : 'zh-CN';
 }
 export function systemLocale(env = {}, locale = '', platform = '') {
   return platform === 'linux' ? env.LC_ALL || env.LC_MESSAGES || env.LANG || locale : locale;
