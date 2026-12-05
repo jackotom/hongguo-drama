@@ -1114,6 +1114,8 @@
   "此 macOS 版本需手动开启 Anime4K，仅在本次运行生效，可能导致显卡进程异常。": "On this version of macOS, turn on Anime4K manually for each session. It may cause a graphics process error.",
   "显卡发生异常，重启应用后可重新开启 Anime4K。": "A graphics error paused Anime4K. Restart the app to enable it again.",
   "Anime4K 2× 已开启": "Anime4K 2× enabled",
+  "显卡增强未能安全释放；已恢复原画": "Graphics enhancement could not release its resources safely. Original restored.",
+  "显卡增强未能安全释放；已恢复原画，重启应用后可再试": "Graphics enhancement could not release its resources safely. Original restored. Restart the app to try again.",
   "正在准备 Anime4K…": "Preparing Anime4K…",
   "分组未能保存，请检查本地存储后重试": "Could not save grouping. Check local storage and retry.",
   "本次选择已生效，但未能保存；重启后可能恢复默认。": "Selection applied, but could not be saved; it may reset after restarting.",

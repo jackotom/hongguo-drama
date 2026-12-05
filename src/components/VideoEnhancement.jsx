@@ -1,9 +1,14 @@
 import { t, useLanguage } from '../i18n';
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { createAnime4KRenderer, effectiveEnhancementMode, normalizeEnhancement, sharpenKernel } from '../videoEnhancement';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createAnime4KRenderer, createAnime4KSession, effectiveEnhancementMode, normalizeEnhancement, sharpenKernel } from '../videoEnhancement';
 import './VideoEnhancement.css';
 
 const STORAGE_KEY = 'hongguo:video-enhancement';
+// The player can remount when its window changes. The previous GPU release
+// still belongs to this app session even if React replaces the canvas.
+const anime4kSession = createAnime4KSession();
+const GPU_FALLBACK_MESSAGE = '显卡增强未能安全释放；已恢复原画，重启应用后可再试';
+
 export function usePlaybackGpuState() {
   const [state, setState] = useState(null);
   useEffect(() => {
@@ -31,7 +36,8 @@ export function useVideoEnhancement(gpuState) {
   const [status, setStatus] = useState({ state: 'idle', message: '' });
   const [anime4kOptedIn, setAnime4KOptedIn] = useState(false);
   const anime4kRequiresOptIn = gpuState?.anime4kRequiresOptIn ?? (window.electronAPI.platform === 'darwin');
-  const anime4kSuspended = anime4kRequiresOptIn && gpuState?.gpuInterrupted === true;
+  const enhancementBlocked = useSyncExternalStore(anime4kSession.subscribe, anime4kSession.isBlocked);
+  const anime4kSuspended = enhancementBlocked || (anime4kRequiresOptIn && gpuState?.gpuInterrupted === true);
   const [saveError, setSaveError] = useState(false);
   const update = useCallback(patch => {
     if (patch.mode === 'anime4k' && anime4kSuspended) return;
@@ -80,7 +86,7 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
   const canvasRef = useRef(null);
   const filterId = `video-sharpen-${useId().replace(/:/g, '')}`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
@@ -96,7 +102,7 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
 
     const abort = new AbortController();
     let renderer;
-    let pending = false;
+    let pending = null;
     let failed = false;
     let frameId = null;
     let rafId = null;
@@ -109,12 +115,17 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
       if (rafId !== null) cancelAnimationFrame(rafId);
       frameId = rafId = null;
     };
+    const retireRenderer = () => {
+      anime4kSession.retire(renderer, pending);
+      renderer = null;
+    };
     const fail = error => {
+      if (error.code === 'GPU_DEVICE_LOST' || error.code === 'GPU_RELEASE_FAILED') anime4kSession.block();
       if (abort.signal.aborted || failed) return;
       failed = true;
       cancelFrame();
       canvas.style.visibility = 'hidden';
-      renderer?.dispose();
+      retireRenderer();
       setStatus({ state: 'error', message: error.name === 'SecurityError'
         ? '此片源限制画面处理；已恢复原画，可改用锐化'
         : (/^[\u4e00-\u9fff]/.test(error.message || '') ? error.message : '此片源暂不支持画质增强；已恢复原画，可改用锐化') });
@@ -141,8 +152,7 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
         if (error?.code === 'DIMENSION_CHANGED') {
           revision++;
           canvas.style.visibility = 'hidden';
-          renderer?.dispose();
-          renderer = null;
+          retireRenderer();
           redraw = false;
           if (!abort.signal.aborted && !failed) void initialize();
           return;
@@ -155,17 +165,22 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
         else schedule();
       }
     };
-    const initialize = async () => {
+    const initialize = () => {
       if (pending || renderer || failed || abort.signal.aborted || !visible() || video.readyState < 2 || !video.videoWidth) return;
-      pending = true;
-      setStatus({ state: 'loading', message: '正在准备 Anime4K…' });
-      try {
+      pending = (async () => {
+        const ready = await anime4kSession.ready(abort.signal);
+        if (failed || !visible()) return;
+        if (!ready) { fail(new Error(GPU_FALLBACK_MESSAGE)); return; }
+        setStatus({ state: 'loading', message: '正在准备 Anime4K…' });
         const next = await createAnime4KRenderer(video, canvas, { signal: abort.signal, onError: fail });
-        if (abort.signal.aborted || failed) { next.dispose(); return; }
+        if (abort.signal.aborted || failed) return next.dispose();
         renderer = next;
-        draw();
-      } catch (error) { if (error.name !== 'AbortError') fail(error); }
-      finally { pending = false; }
+      })().catch(error => {
+        if (error.name !== 'AbortError') fail(error);
+      }).finally(() => {
+        pending = null;
+        if (renderer) void draw();
+      });
     };
     const invalidate = () => { revision++; cancelFrame(); canvas.style.visibility = 'hidden'; };
     const refresh = () => { cancelFrame(); draw(); };
@@ -179,10 +194,9 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
     document.addEventListener('visibilitychange', visibilityChange);
     initialize();
     return () => {
+      invalidate();
       abort.abort();
-      cancelFrame();
-      renderer?.dispose();
-      canvas.style.visibility = 'hidden';
+      retireRenderer();
       events.forEach(event => video.removeEventListener(event, refresh));
       video.removeEventListener('seeking', invalidate);
       video.removeEventListener('emptied', invalidate);
