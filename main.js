@@ -1227,6 +1227,13 @@ async function executeHongguoDownload(task) {
   }
 }
 
+const { createPlaybackGpuState } = require('./src/native/playback-gpu.cjs');
+const playbackGpu = createPlaybackGpuState(process.platform, process.versions.chrome,
+  () => app.getGPUFeatureStatus(), state => sendToRenderer('playback-gpu-state', state));
+app.on('child-process-gone', (_event, details) => playbackGpu.childGone(details));
+app.on('gpu-info-update', () => playbackGpu.infoUpdated());
+ipcMain.handle('get-playback-gpu-state', () => playbackGpu.snapshot());
+
 // 向渲染进程发送事件
 function sendToRenderer(channel, payload) {
   if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {

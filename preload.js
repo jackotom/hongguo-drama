@@ -65,6 +65,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('app-update-preference', listener);
   },
   getAppInfo: () => ipcRenderer.invoke('get-app-info'),
+  getPlaybackGpuState: () => ipcRenderer.invoke('get-playback-gpu-state'),
+  onPlaybackGpuState: cb => {
+    const listener = (_event, state) => cb(state);
+    ipcRenderer.on('playback-gpu-state', listener);
+    return () => ipcRenderer.removeListener('playback-gpu-state', listener);
+  },
   setInterfaceLanguage: language => ipcRenderer.invoke('set-interface-language', language),
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
 
