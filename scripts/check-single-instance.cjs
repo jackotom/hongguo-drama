@@ -12,6 +12,13 @@ const req = createRequire(source);
 function load(ownsLock, preview = false, options = {}) {
   const timers = new Map();
   const fixtureFs = Object.create(fs);
+  fixtureFs.mkdirSync = (directory, settings) => {
+    if (directory === path.join('/tmp', 'hongguo-downloader-dev')) {
+      events.push(['mkdir', directory, settings.recursive]);
+      return;
+    }
+    return fs.mkdirSync(directory, settings);
+  };
   fixtureFs.existsSync = file => {
     if (options.slowDisk && path.resolve(String(file)).startsWith(path.resolve('/isolated-slow-downloads') + path.sep)) {
       events.push(['disk']);
@@ -23,8 +30,12 @@ function load(ownsLock, preview = false, options = {}) {
   const events = [], ready = [], app = new EventEmitter();
   let userData = '/tmp/hongguo-single-instance-test';
   Object.assign(app, {
+    isPackaged: options.packaged === true,
     getVersion: () => 'test', getPath: name => name === 'userData' ? userData : '/tmp',
-    setName() {}, setPath: (name, value) => { if (name === 'userData') userData = value; },
+    setName() {}, setPath: (name, value) => {
+      if (name === 'userData') userData = value;
+      if (name === 'sessionData') events.push(['session', value]);
+    },
     commandLine: { appendSwitch() {}, hasSwitch: name => { assert.equal(name, 'user-data-dir'); return options.explicitProfile === true; } },
     requestSingleInstanceLock: () => { events.push(['lock', userData]); return ownsLock; },
     quit: () => events.push(['quit']),
@@ -41,7 +52,7 @@ function load(ownsLock, preview = false, options = {}) {
   const context = vm.createContext({
     require: name => name === 'fs' ? fixtureFs : name === 'electron' ? electron : name === './src/store' ? store
       : name === './package.json' ? { name: preview ? 'hongguo-experience-preview' : 'hongguo-downloader' } : req(name),
-    __dirname: path.dirname(source), process: { ...process, platform: options.platform || 'linux', execPath: options.execPath || process.execPath, env: {} },
+    __dirname: path.dirname(source), process: { ...process, platform: options.platform || 'linux', execPath: options.execPath || process.execPath, env: options.env || {} },
     console: { log() {}, warn() {}, error() {} }, Buffer, URL, Response, Request, Headers, AbortController,
     setTimeout: (fn, ms) => { const timer = { unref() {} }; timers.set(timer, { fn, ms }); return timer; }, setInterval: () => ({ unref() {} }), clearTimeout: timer => timers.delete(timer), clearInterval,
   });
@@ -65,6 +76,19 @@ test('second process quits before readiness, data load, queued jobs or a window'
   const h = load(false);
   for (const callback of h.ready) await callback();
   assert.deepEqual(h.events.map(event => event[0]), ['lock', 'quit']);
+});
+
+test('Vite development isolates the session and single-instance lock before startup', async () => {
+  const env = { VITE_DEV_SERVER_URL: 'http://127.0.0.1:5173' };
+  const h = load(true, false, { env });
+  const directory = path.join('/tmp', 'hongguo-downloader-dev');
+  assert.deepEqual(h.events.slice(0, 3), [['mkdir', directory, true], ['session', directory], ['lock', directory]]);
+  await h.ready[0]();
+  assert.deepEqual(h.events.find(event => event[0] === 'store'), ['store', path.join(directory, 'data.json')]);
+  for (const settings of [{ explicitProfile: true }, { packaged: true }]) {
+    const other = load(true, false, { env, ...settings });
+    assert.deepEqual(other.events[0], ['lock', '/tmp/hongguo-single-instance-test']);
+  }
 });
 
 test('lock owner starts once; repeated launches restore its existing window', async () => {

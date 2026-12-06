@@ -10,13 +10,21 @@
  *   5. 设置：下载目录、命名规则、并发数（JSON 文件持久化）
  */
 const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const IS_PREVIEW = require('./package.json').name === 'hongguo-experience-preview';
+const IS_DEV = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 if (IS_PREVIEW) {
   app.setName('红果短剧预览');
   if (!app.commandLine.hasSwitch('user-data-dir')) {
     app.setPath('userData', path.join(app.getPath('appData'), 'hongguo-experience-preview'));
   }
+} else if (IS_DEV && app.commandLine.hasSwitch?.('user-data-dir') !== true) {
+  // 正式版和开发版可以同时运行，各自持有单实例锁并使用自己的缓存。
+  const devData = path.join(app.getPath('appData'), 'hongguo-downloader-dev');
+  fs.mkdirSync(devData, { recursive: true });
+  app.setPath('userData', devData);
+  app.setPath('sessionData', devData);
 }
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
@@ -26,7 +34,7 @@ else app.on('second-instance', () => app.emit('activate'));
 const { applyPortableDataDir, getPortableDirectory } = require('./src/native/portable-data');
 let portableConfig = { mode: 'default', dir: '', reason: '', copied: [],
   portableDir: getPortableDirectory({ env: process.env, platform: process.platform, execPath: process.execPath }) };
-if (hasSingleInstanceLock && !IS_PREVIEW && app.commandLine.hasSwitch?.('user-data-dir') !== true) {
+if (hasSingleInstanceLock && !IS_PREVIEW && !IS_DEV && app.commandLine.hasSwitch?.('user-data-dir') !== true) {
   try {
     // 浏览器会话数据也跟随程序目录；applyPortableDataDir 同时设置
     // userData 与 sessionData，失败时把原因留在 portableConfig.reason。
@@ -37,7 +45,6 @@ if (hasSingleInstanceLock && !IS_PREVIEW && app.commandLine.hasSwitch?.('user-da
     console.warn('[Config] 便携版资料目录不可用:', error.message);
   }
 }
-const fs = require('fs');
 const fsp = require('fs/promises');
 const axios = require('axios');
 const { Readable } = require('node:stream');

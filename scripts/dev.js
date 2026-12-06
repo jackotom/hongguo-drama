@@ -11,11 +11,12 @@ const net = require('net');
 const path = require('path');
 
 const PREFERRED_PORT = 5173; // 与 vite.config.js 保持一致
+const HOST = '127.0.0.1';
 
 // 检查端口是否被占用（返回 true=占用）
 function checkPort(port) {
   return new Promise((resolve) => {
-    const s = net.createConnection({ port, host: '127.0.0.1' });
+    const s = net.createConnection({ port, host: HOST });
     s.on('connect', () => { s.destroy(); resolve(true); });
     s.on('error', () => resolve(false));
   });
@@ -47,6 +48,8 @@ function waitPortReady(port, timeoutMs = 30000) {
 }
 
 async function main() {
+  const viteCli = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
+  const electronPath = require('electron');
   const occupied = await checkPort(PREFERRED_PORT);
   const port = occupied ? await findFreePort(PREFERRED_PORT + 1) : PREFERRED_PORT;
 
@@ -56,42 +59,43 @@ async function main() {
     console.log(`\n[启动检查] 端口 ${PREFERRED_PORT} 空闲，正常启动\n`);
   }
 
-  // 1. 启动 Vite 开发服务器（strictPort 保证用我们选定的端口）
-  const vite = spawn('npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
-    shell: true,
+  // 直接管理子进程，避免退出时仅结束 npx 外壳而留下 Vite 监听端口。
+  const vite = spawn(process.execPath, [viteCli, '--port', String(port), '--strictPort', '--host', HOST], {
     stdio: 'inherit',
-    env: { ...process.env },
   });
+  let electron;
+  const cleanup = (code = 0) => {
+    vite.kill();
+    electron?.kill();
+    process.exit(code);
+  };
+  const fail = (message) => {
+    console.error('[启动失败]', message);
+    cleanup(1);
+  };
+  process.on('SIGINT', () => cleanup());
+  process.on('SIGTERM', () => cleanup());
 
-  vite.on('error', (e) => {
-    console.error('[启动失败] 无法启动 Vite:', e.message);
-    process.exit(1);
-  });
+  vite.on('error', (error) => fail(`无法启动 Vite：${error.message}`));
+  vite.on('exit', (code, signal) => fail(`Vite 已退出（${code ?? signal}）`));
 
-  // 2. 等 Vite 就绪后启动 Electron
   try {
     await waitPortReady(port);
-  } catch (e) {
-    console.error('[启动失败]', e.message);
-    vite.kill();
-    process.exit(1);
+  } catch (error) {
+    fail(error.message);
   }
 
-  const electron = spawn('npx', ['electron', '.'], {
-    shell: true,
+  const env = { ...process.env, VITE_DEV_SERVER_URL: `http://${HOST}:${port}` };
+  delete env.ELECTRON_RUN_AS_NODE;
+  electron = spawn(electronPath, ['.'], {
     stdio: 'inherit',
-    env: { ...process.env, VITE_DEV_SERVER_URL: `http://localhost:${port}` },
+    env,
   });
-
-  const cleanup = () => {
-    try { vite.kill(); } catch (_) {}
-    try { electron.kill(); } catch (_) {}
-    process.exit(0);
-  };
-  process.on('SIGINT', cleanup);
-  process.on('SIGTERM', cleanup);
-
-  electron.on('exit', () => cleanup());
+  electron.on('error', (error) => fail(`无法启动 Electron：${error.message}`));
+  electron.on('exit', (code, signal) => {
+    if (code !== 0) console.error(`[启动失败] Electron 已退出（${code ?? signal}）`);
+    cleanup(code ?? 1);
+  });
 }
 
 main().catch((e) => {
