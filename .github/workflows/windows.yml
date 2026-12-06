@@ -16,7 +16,10 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['windows/**']
+    branches: ['main', 'codex/**', 'windows/**']
+concurrency:
+  group: windows-candidate-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 permissions:
   contents: read
   actions: read
