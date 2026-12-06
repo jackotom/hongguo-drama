@@ -60,6 +60,8 @@ const prefetchKey = (seriesId, vid, quality) => JSON.stringify([String(seriesId 
 function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen }) {
   useLanguage();
   const mobile = window.electronAPI.platform === 'android';
+  const desktopLandscape = !mobile && !portrait;
+  const episodeGridRef = useRef(null);
   const playbackGpu = usePlaybackGpuState();
   const playbackGpuRef = useRef(playbackGpu);
   playbackGpuRef.current = playbackGpu;
@@ -1835,6 +1837,18 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   }, [active, portrait, episodesOpen, loading, showToast]);
   useEffect(() => () => { window.electronAPI.setEpisodePanelOpen?.(false).catch(() => {}); }, []);
 
+  useEffect(() => {
+    if (!active || !desktopLandscape || loading) return;
+    const grid = episodeGridRef.current;
+    const selected = grid?.querySelector('[aria-pressed="true"]');
+    if (!selected) return;
+    const gridBounds = grid.getBoundingClientRect();
+    const selectedBounds = selected.getBoundingClientRect();
+    if (selectedBounds.top < gridBounds.top || selectedBounds.bottom > gridBounds.bottom) {
+      grid.scrollTop += selectedBounds.top - gridBounds.top - 4;
+    }
+  }, [active, desktopLandscape, loading, activeSeriesId, currentIndex, episodes.length]);
+
   // ===== 渲染 =====
   if (loading) {
     return <div className="player-container"><div className="player-empty">{t("加载中…")}</div></div>;
@@ -1878,8 +1892,91 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     );
   }
 
+  const playbackSettings = (
+    <div className="player-online-quality-row" hidden={actionsHidden}>
+      <label className="player-download-quality">
+        <span>{t("在线播放清晰度")}</span>
+        <select className="input-field" aria-label={t("在线播放清晰度")} value={onlineQuality}
+          disabled={!supportsOnlineQuality} title={t("自动优先1080P；老电脑优先H.264片源，必要时提前转码；手动指定画质保持固定。")}
+          onChange={event => changeOnlineQuality(event.target.value)}>
+          <option value="auto">{t(supportsOnlineQuality ? '自动（1080P优先）' : '由片源决定')}</option>
+          <option value="compat">{t("老电脑（H.264优先）")}</option>
+          <option value="720p">720P</option>
+          <option value="1080p">1080P</option>
+        </select>
+      </label>
+      <label className="player-download-quality player-decoder-control">
+        <span>{t("解码方式")}</span>
+        <select className="input-field" aria-label={t("解码方式")} value={fastConversion ? 'hardware' : softwareDecode ? 'software' : 'auto'}
+          aria-describedby="player-decoder-help" disabled={qualityLoading || playbackSettingSaving}
+          title={t("软件解码使用CPU直接播放H.264/H.265，无需等待整集转码；流畅度取决于CPU性能。")}
+          onChange={event => changeDecoder(event.target.value)}>
+          <option value="auto">{t("自动（系统解码）")}</option>
+          <option value="software">{t("软件解码（CPU）")}</option>
+          <option value="hardware">{t("高性能显卡快速解码（老电脑请勿使用）")}</option>
+        </select>
+      </label>
+      <p id="player-decoder-help" className="player-download-quality-hint">{t("优先使用显卡加速格式转换，ByteVC2仍由CPU解码；不支持时提示并回退。")}</p>
+    </div>
+  );
+
+  const currentEpisode = current && (
+    <div className="player-now">
+      <span className="player-now-title">
+        {t("《{0}》第 {1} 集", [detail?.series_title || '', current.vid_index])}</span>
+      {current.title && <span className="player-now-sub">{current.title}</span>}
+      <span className={`player-now-status status-${current.status}`}>
+        {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '未下载')}
+      </span>
+    </div>
+  );
+  const episodeTools = (
+    <>
+      <div className="player-tips">{t("快捷键：")}{SHORTCUT_ACTIONS.map(action => `${formatShortcut(shortcuts[action.id], t)} ${t(action.label)}`).join(' · ')}{t("。可在设置中更改。")}<br />
+        <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("（不保存到下载目录）；双击才加入下载队列。 连播时遇到未下载的集会自动转在线播放。")}</div>
+
+      <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
+        <h3 id="player-download-heading">{t("下载清晰度")}</h3>
+        <div className="player-management-actions">
+            <select className="input-field" aria-labelledby="player-download-heading" value={downloadQuality} disabled={qualityLoading}
+              title={t("手动下载及自动画质的下载回退使用此项。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件保留。")}
+              onChange={(event) => setDownloadQuality(event.target.value)}>
+              <option value="auto">{t("自动（兼容优先）")}</option>
+              <option value="1080p">1080P</option>
+              <option value="720p">720P</option>
+            </select>
+          <button className="btn btn-outline" onClick={() => downloadMissing()} disabled={qualityLoading}>
+            <Download size={15} />{t("下载未完成集")}</button>
+          <button
+            className="btn btn-primary"
+            onClick={openMergeDialog}
+            disabled={merging || playableCount === 0}
+            title={t("把已下载的分集合并成单个 mp4，方便一次性看完")}
+          >
+            <Layers size={15} />
+            {t(merging ? '提交中...' : '合并导出全集')}
+          </button>
+          <button className="btn btn-outline" onClick={() => downloadEpisode(current.vid_index)}
+            disabled={qualityLoading || !current || current.locked || current.status === 'completed'}>
+            <Download size={15} />{t("下载本集")}</button>
+          {[5, 10].map(count => (
+            <button key={count} className="btn btn-outline" onClick={() => downloadMissing(count)}
+              disabled={qualityLoading || !current || !episodes.some(ep => ep.vid_index > current.vid_index)}
+              title={t(`从当前集的下一集开始，最多下载 ${count} 集；跳过已完成和锁定集数`)}>
+              <Download size={15} />{t("下载后")}{t(count)}{t("集")}</button>
+          ))}
+          <button className="btn btn-outline" onClick={downloadFollowing}
+            disabled={qualityLoading || !current || followingDownload}
+            title={t("包含当前集，下载至末集；跳过已完成、已排队和锁定集数")}>
+            <Download size={15} />{t(followingDownload ? '提交中…' : '从本集下载至末集')}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+
   return (
-    <div className={`player-container ${episodesOpen ? '' : 'episodes-collapsed'}`}>
+    <div className={`player-container${desktopLandscape ? ' player-desktop-landscape' : ''}${episodesOpen ? '' : ' episodes-collapsed'}`}>
       {/* 剧集选择：当前剧 + 下拉管理面板（替代原来会越堆越长的横条） */}
       <div className="player-series-row" hidden={actionsHidden || (mobile && controlsHidden)}>
         <div className="player-series-current">
@@ -1888,6 +1985,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           </span>
           <span className="player-stat">{t(mobile ? `第 ${currentIndex} 集 · 共 ${episodes.length || 0} 集` : `已下载 ${playableCount} / ${episodes.length || 0} 集`)}</span>
         </div>
+        {desktopLandscape && playbackSettings}
       </div>
       {detail && detailError && (
         <div className="alert alert-error player-detail-error" role="alert">
@@ -1895,31 +1993,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           <button className="btn btn-outline btn-sm" onClick={() => loadDetail(activeSeriesId)}>{t("重试")}</button>
         </div>
       )}
-      {!mobile && <div className="player-online-quality-row" hidden={actionsHidden}>
-          <label className="player-download-quality">
-            <span>{t("在线播放清晰度")}</span>
-            <select className="input-field" aria-label={t("在线播放清晰度")} value={onlineQuality}
-              disabled={!supportsOnlineQuality} title={t("自动优先1080P；老电脑优先H.264片源，必要时提前转码；手动指定画质保持固定。")}
-              onChange={event => changeOnlineQuality(event.target.value)}>
-              <option value="auto">{t(supportsOnlineQuality ? '自动（1080P优先）' : '由片源决定')}</option>
-              <option value="compat">{t(mobile ? '兼容片源（H.264优先）' : '老电脑（H.264优先）')}</option>
-              <option value="720p">720P</option>
-              <option value="1080p">1080P</option>
-            </select>
-          </label>
-          <label className="player-download-quality player-decoder-control">
-            <span>{t("解码方式")}</span>
-            <select className="input-field" aria-label={t("解码方式")} value={fastConversion ? 'hardware' : softwareDecode ? 'software' : 'auto'}
-              aria-describedby={!mobile ? 'player-decoder-help' : undefined} disabled={qualityLoading || playbackSettingSaving}
-              title={t("软件解码使用CPU直接播放H.264/H.265，无需等待整集转码；流畅度取决于CPU性能。")}
-              onChange={event => changeDecoder(event.target.value)}>
-              <option value="auto">{t("自动（系统解码）")}</option>
-              <option value="software">{t("软件解码（CPU）")}</option>
-              {!mobile && <option value="hardware">{t("高性能显卡快速解码（老电脑请勿使用）")}</option>}
-            </select>
-          </label>
-          {!mobile && <p id="player-decoder-help" className="player-download-quality-hint">{t("优先使用显卡加速格式转换，ByteVC2仍由CPU解码；不支持时提示并回退。")}</p>}
-      </div>}
+      {!mobile && portrait && playbackSettings}
 
       <div className="player-header" hidden={actionsHidden}>
         <div className="player-header-right">
@@ -2276,20 +2350,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         )}
       </div>, floatingPlayer.host)}
 
+      {desktopLandscape && currentEpisode}
+
       {mobile && episodesOpen && <button className="mobile-episode-scrim" aria-label={t("关闭选集")} onClick={() => setEpisodesOpen(false)} />}
       <section className="player-episode-panel" id="player-episode-panel" aria-label={t("选集")} role={mobile && episodesOpen ? 'dialog' : undefined} aria-modal={mobile && episodesOpen ? true : undefined}>
-      {mobile ? <div className="mobile-episode-head"><h3>{t("选集")}</h3><button className="btn btn-outline btn-sm" onClick={() => setEpisodesOpen(false)}>{t("关闭")}</button></div> : <h3 className="portrait-episode-heading">{t("选集")}</h3>}
-      {/* 播放中的集信息 */}
-      {current && (
-        <div className="player-now">
-          <span className="player-now-title">
-            {t("《{0}》第 {1} 集", [detail?.series_title || '', current.vid_index])}</span>
-          {current.title && <span className="player-now-sub">{current.title}</span>}
-          <span className={`player-now-status status-${current.status}`}>
-            {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '未下载')}
-          </span>
-        </div>
-      )}
+      {mobile ? <div className="mobile-episode-head"><h3>{t("选集")}</h3><button className="btn btn-outline btn-sm" onClick={() => setEpisodesOpen(false)}>{t("关闭")}</button></div> : <h3 className="player-episode-heading">{t("选集")}</h3>}
+      {!desktopLandscape && currentEpisode}
 
       {detail?.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
         <p className="player-tips">{t("网页标记前 {0} 集可访问；仅有预览或无完整片源时，自动尝试 App 片源。", [detail.web_accessible_episodes])}</p>
@@ -2298,7 +2364,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       {episodes.some((ep) => ep.locked) && <p className="player-tips">{t("锁定集需在来源平台解锁，本应用不提供解锁；连播会跳过锁定集。")}</p>}
 
       {/* 分集列表 */}
-      <div className="player-episodes">
+      <div className="player-episodes" ref={episodeGridRef}>
         {episodes.map((ep) => {
           const isCurrent = ep.vid_index === currentIndex;
           return (
@@ -2337,49 +2403,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         })}
       </div>
 
-      <div className="player-tips">{t("快捷键：")}{SHORTCUT_ACTIONS.map(action => `${formatShortcut(shortcuts[action.id], t)} ${t(action.label)}`).join(' · ')}{t("。可在设置中更改。")}<br />
-        <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("（不保存到下载目录）；双击才加入下载队列。 连播时遇到未下载的集会自动转在线播放。")}</div>
-
-      <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
-        <h3 id="player-download-heading">{t("下载清晰度")}</h3>
-        <div className="player-management-actions">
-            <select className="input-field" aria-labelledby="player-download-heading" value={downloadQuality} disabled={qualityLoading}
-              title={t("手动下载及自动画质的下载回退使用此项。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件保留。")}
-              onChange={(event) => setDownloadQuality(event.target.value)}>
-              <option value="auto">{t("自动（兼容优先）")}</option>
-              <option value="1080p">1080P</option>
-              <option value="720p">720P</option>
-            </select>
-          <button className="btn btn-outline" onClick={() => downloadMissing()} disabled={qualityLoading}>
-            <Download size={15} />{t("下载未完成集")}</button>
-          <button
-            className="btn btn-primary"
-            onClick={openMergeDialog}
-            disabled={merging || playableCount === 0}
-            title={t("把已下载的分集合并成单个 mp4，方便一次性看完")}
-          >
-            <Layers size={15} />
-            {t(merging ? '提交中...' : '合并导出全集')}
-          </button>
-          <button className="btn btn-outline" onClick={() => downloadEpisode(current.vid_index)}
-            disabled={qualityLoading || !current || current.locked || current.status === 'completed'}>
-            <Download size={15} />{t("下载本集")}</button>
-          {[5, 10].map(count => (
-            <button key={count} className="btn btn-outline" onClick={() => downloadMissing(count)}
-              disabled={qualityLoading || !current || !episodes.some(ep => ep.vid_index > current.vid_index)}
-              title={t(`从当前集的下一集开始，最多下载 ${count} 集；跳过已完成和锁定集数`)}>
-              <Download size={15} />{t("下载后")}{t(count)}{t("集")}</button>
-          ))}
-          <button className="btn btn-outline" onClick={downloadFollowing}
-            disabled={qualityLoading || !current || followingDownload}
-            title={t("包含当前集，下载至末集；跳过已完成、已排队和锁定集数")}>
-            <Download size={15} />{t(followingDownload ? '提交中…' : '从本集下载至末集')}
-          </button>
-        </div>
-      </div>
+      {!desktopLandscape && episodeTools}
 
       </section>
       </div>
+
+      {desktopLandscape && episodeTools}
 
       <div className="player-footer" hidden={actionsHidden}>
         {!mobile && <CastPanel seriesId={activeSeriesId} episode={current} title={detail?.series_title} videoRef={videoRef} />}

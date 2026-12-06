@@ -625,14 +625,14 @@
 .ep-lock-label { display: block; font-size: 10px; line-height: 1.2; font-weight: 400; }
 
 .player-episode-panel { min-width: 0; }
-.portrait-episode-heading { display: none; }
+.player-episode-heading { display: none; font-size: 14px; font-weight: 600; }
 .layout-portrait .player-header { gap: 10px; margin-bottom: 14px; }
 .layout-portrait .player-series-row { justify-content: flex-start; flex-wrap: wrap; gap: 12px 20px; padding-bottom: 12px; }
 .layout-portrait .player-viewing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 14px; align-items: start; }
 .layout-portrait .player-stage:not(:fullscreen) { width: 100%; height: 100%; aspect-ratio: auto; max-height: none; margin: 0; min-height: 0; }
 .layout-portrait .player-video { object-fit: contain; }
 .layout-portrait .player-episode-panel { height: 100%; min-height: 0; max-height: none; overflow-y: auto; padding: 0 3px 6px; }
-.layout-portrait .portrait-episode-heading { display: block; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.layout-portrait .player-episode-heading { display: block; margin-bottom: 10px; }
 .layout-portrait .player-now { padding: 0 0 12px; gap: 6px; }
 .layout-portrait .player-now-sub { flex-basis: 100%; }
 .layout-portrait .player-episodes { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; gap: 6px; }
@@ -748,9 +748,117 @@
 .player-online-quality-row .player-download-quality { flex-wrap: nowrap; }
 .player-online-quality-row .player-decoder-control { min-width: 0; max-width: 100%; }
 .player-decoder-control .input-field { min-width: 0; }
-.layout-landscape .player-online-quality-row { margin-block: 12px 24px; }
 .player-header .player-header-right { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; }
 .player-header-right .player-series-actions { display: contents; }
 .player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; }
+
+.player-container.player-desktop-landscape {
+  max-width: 1680px;
+  container: desktop-player / inline-size;
+}
+
+.player-desktop-landscape .player-series-row {
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 0;
+  margin-bottom: 14px;
+}
+
+.player-desktop-landscape .player-series-current {
+  flex: 1 1 18rem;
+  flex-direction: column;
+  align-items: start;
+  gap: 5px;
+}
+
+.player-desktop-landscape .player-series-name {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.player-desktop-landscape .player-series-current .player-stat { font-size: 12px; }
+
+.player-desktop-landscape .player-online-quality-row:not([hidden]) {
+  display: grid;
+  flex: 0 1 28rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  gap: 4px 10px;
+  max-width: 100%;
+  margin: 0;
+}
+
+.player-desktop-landscape .player-online-quality-row .player-download-quality {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.player-desktop-landscape .player-online-quality-row .input-field {
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  text-overflow: ellipsis;
+}
+
+.player-desktop-landscape .player-download-quality-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.player-desktop-landscape .player-episode-heading {
+  display: block;
+}
+
+@container desktop-player (min-width: 760px) {
+  .player-desktop-landscape .player-viewing-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(208px, 25%, 392px);
+    grid-template-rows: auto auto;
+    align-items: start;
+    column-gap: 18px;
+  }
+
+  .player-desktop-landscape .player-floating-slot { grid-column: 1; grid-row: 1; }
+  .player-desktop-landscape .player-floating-slot .player-stage:not(:fullscreen) { margin-bottom: 0; }
+  .player-desktop-landscape .player-viewing-layout > .player-now {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    padding-block: 10px 0;
+  }
+
+  .player-desktop-landscape .player-episode-panel {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    contain: size;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-card);
+  }
+
+  .player-desktop-landscape .player-episode-panel > .player-tips {
+    margin: 0;
+  }
+
+  .player-desktop-landscape .player-episodes {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+    align-content: start;
+    scrollbar-gutter: stable;
+  }
+
+  .player-desktop-landscape .player-stage:not(:fullscreen):not(.player-window-fill) .player-controls-row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
 .player-header-right .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .player-header-right .series-count { font-size: inherit; min-width: 0; padding: 0 .35em; }
