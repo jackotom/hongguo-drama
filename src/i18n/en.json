@@ -503,6 +503,8 @@
   "选择剧名后点“合并整部剧”，导出该剧全部已下载分集，无需勾选任务。": "Choose a drama, then Merge series to export all downloaded episodes. Selecting individual tasks is not required.",
   "合并《": "Merge “",
   "正在合并": "Merging",
+  "合并记录": "Merge history",
+  "检查分集": "Checking episodes",
   "已完成 ·": "Completed ·",
   "失败：": "Failed: ",
   "已取消": "Canceled",

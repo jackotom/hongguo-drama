@@ -1575,12 +1575,15 @@ async function mount(file, api, props = {}, storage = null) {
       getDownloadTasks: async () => tasks,
       getSeriesList: async () => [],
       getMergeTasks: async () => [],
+      getQueueStatus: async () => ({ active: 2, queued: 587, maxConcurrent: 3 }),
       retryTasks: async ids => { retried = Array.from(ids); return { success: true, count: ids.length }; },
     });
     await ui.flush();
     const tile = title => ui.find(n => n.type === 'button' && n.props['aria-label']?.startsWith(title));
     const grid = ui.find(n => n.props.className === 'dm-episode-grid');
     assert.equal(grid.children.length, 607, 'all episodes are available in one grid');
+    const queueBar = ui.find(n => n.props.className === 'dm-queue-bar');
+    assert.ok(queueBar && ui.nodes().indexOf(queueBar) > ui.nodes().indexOf(grid), 'download queue follows the episode grid');
     assert.equal(ui.button('下一页'), undefined);
     ui.button('全选').props.onClick(); ui.render();
     assert.equal(tile('短剧第 607 集').props['aria-pressed'], true);
@@ -1602,10 +1605,26 @@ async function mount(file, api, props = {}, storage = null) {
     assert.equal(ui.button('重试选中'), undefined);
     ui.unmount();
   });
-  await test('xifan merge progress retains completed episode count', async () => {
+  await test('download manager prioritizes running merges and shows checking progress', async () => {
     let update;
-    const ui = await mount('DownloadManager', { getDownloadTasks: async () => [], getSeriesList: async () => [], getMergeTasks: async () => [{ id: 'm', seriesTitle: '合并', total: 72, done: 0, progress: 0, status: 'running' }], onMergeProgress: fn => { update = fn; return () => {}; } });
-    await ui.flush(); update({ id: 'm', progress: 35, done: 24 }); ui.render(); assert.ok(ui.text().includes('24/72 集')); ui.unmount();
+    const tasks = [
+      { id: 'history', seriesTitle: '已完成剧集', total: 40, done: 40, progress: 100, status: 'completed' },
+      { id: 'm', seriesTitle: '进行中的剧集', total: 72, done: 0, checked: 6, progress: 0, stage: 'checking', status: 'running' },
+    ];
+    const ui = await mount('DownloadManager', {
+      getDownloadTasks: async () => [], getSeriesList: async () => [], getMergeTasks: async () => tasks,
+      onMergeProgress: fn => { update = fn; return () => {}; },
+    });
+    await ui.flush();
+    const progressBar = () => ui.find(node => node.props.role === 'progressbar');
+    assert.equal(ui.find(node => node.props.className === 'merge-list').children[0].props.className, 'merge-card merge-running');
+    assert.equal(progressBar().props['aria-valuenow'], 8);
+    assert.equal(progressBar().props['aria-label'], '检查分集');
+    update({ id: 'm', stage: 'joining', progress: 35, done: 24 });
+    ui.render();
+    assert.ok(ui.text().includes('24/72 集'));
+    assert.equal(progressBar().props['aria-valuenow'], 35);
+    ui.unmount();
   });
   await test('app navigation keeps visited pages and marks background pages inactive', async () => {
     const ui = await mount('../App', { getAppInfo: async () => ({ platform: 'darwin' }) });
