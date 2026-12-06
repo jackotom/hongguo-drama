@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
+</p>
+
+<p align="center">
   <a href="#下载与安装"><strong>下载最新版</strong></a> ·
   <a href="#核心功能">核心功能</a> ·
   <a href="#快速上手">快速上手</a> ·
