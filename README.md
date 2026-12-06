@@ -1,42 +1,61 @@
 <p align="center">
-  <img src="build/icon.png" alt="红果短剧桌面版图标" width="104" height="104">
+  <img src="build/icon.png" alt="红果短剧桌面版图标" width="112" height="112">
 </p>
 
 <h1 align="center">红果短剧 · 桌面版</h1>
 
-<p align="center"><strong>找到想看的，接着上次看的；下载、整理、合并，都在一处完成。</strong></p>
+<p align="center"><strong>一个桌面应用，完成找剧、播放、下载、整理与合并。</strong></p>
 
-<p align="center">把红果、西饭、河马放进同一个剧库。<br>支持 macOS、Windows 与 Linux，观看进度、收藏和下载记录留在本机。</p>
+<p align="center">
+  统一浏览红果、西饭与河马，支持 macOS、Windows 和 Linux。<br>
+  观看进度、收藏与下载记录保存在本机。
+</p>
 
 <p align="center">
   <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="最新公开版本" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
   <img alt="macOS 13 或更新版本" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
   <img alt="Apple 芯片 Mac、Intel Mac、Windows x64 与 Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
+  <img alt="数据和记录保存在本机" src="https://img.shields.io/badge/data-%E6%9C%AC%E6%9C%BA%E4%BF%9D%E5%AD%98-2f6f62?style=flat-square">
   <a href="LICENSE"><img alt="GPL-3.0 许可证" src="https://img.shields.io/badge/license-GPL--3.0-555555?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="#下载与安装"><strong>下载 v8.6</strong></a> ·
-  <a href="#一眼看懂">一眼看懂</a> ·
-  <a href="#完整功能">完整功能</a> ·
-  <a href="#界面与演示">界面与演示</a> ·
-  <a href="#开始使用">开始使用</a> ·
+  <a href="#下载与安装"><strong>下载最新版</strong></a> ·
+  <a href="#核心功能">核心功能</a> ·
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#功能一览">功能详情</a> ·
+  <a href="#界面预览">界面预览</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="https://github.com/jackotom/hongguo-drama/issues">反馈问题</a>
 </p>
 
-## 一眼看懂
+<details>
+<summary><strong>免责声明｜个人非官方项目，使用前请阅读</strong></summary>
 
-- **一个入口找三个来源**：统一搜索红果、西饭、河马，分类、榜单、链接解析和分集详情都在同一页。
-- **看到哪，回来接着看**：在线与本地播放共用剧库；断点续播、自动连播、倍速、画中画和后续两集预取可组合使用。
-- **下载后也容易整理**：选集、清晰度、失败重试、并发队列、剧库管理和整剧合并，不必在不同工具间来回切换。
-- **窗口能跟着场景变**：横屏、竖屏、置顶、小窗与系统画中画；需要专注时在桌面看，需要切出去时继续悬浮播放。
+本项目是由个人开发者独立维护的非官方客户端，仅供学习研究与个人技术交流，与红果短剧及其运营主体不存在隶属、合作、代言或官方授权关系。项目中提及的第三方名称与商标仅用于说明适配对象，不代表相关权利人的认可或背书。
+
+- **第三方接口与内容**：本项目通过红果及相关第三方接口获取内容，接口及相关服务由对应平台控制。视频、图片、文字等内容的著作权及其他权利归各自权利人所有；本项目的开源许可证仅适用于对应代码，不构成对任何第三方内容、服务或账号的使用授权。
+- **使用边界**：使用者应自行遵守适用法律法规、平台服务条款及权利人的授权要求，不得利用本项目绕过付费、访问权限或其他保护措施，也不得进行未经授权的内容下载、复制、传播、商业经营或其他侵权行为。“学习研究”不免除使用者应承担的相关义务与责任。
+- **服务与账号风险**：第三方接口可能随时变更、限制或停止服务，本项目不保证内容的准确性、完整性、可用性或持续维护。使用非官方客户端可能出现播放失败、数据同步异常或账号访问受限，请自行评估后使用。
+- **责任范围**：本项目按现状提供，不作额外保证。在适用法律允许的范围内，开发者不对因使用或无法使用本项目造成的损失承担责任；本声明不排除或限制依法不能免除的责任。
+- **权利反馈**：如权利人认为本项目涉及侵权或不当使用，请通过 [Issue](https://github.com/jackotom/hongguo-drama/issues) 提交相关说明和权属依据。维护者将在核实后及时处理，包括移除相关内容或停用相关功能。请勿在公开反馈中提交账号凭据或其他敏感信息。
+
+</details>
+
+## 核心功能
+
+| 能力 | 你能得到什么 |
+|---|---|
+| **统一找剧** | 在同一个剧库中搜索红果、西饭和河马，浏览分类、榜单、链接解析结果与完整分集信息。 |
+| **连续观看** | 在线与本地播放共用观看进度，支持断点续播、自动连播、倍速、系统画中画和后续两集预取。 |
+| **下载与整理** | 选集、选择清晰度、失败重试、并发下载、剧库管理和整剧合并均在同一应用内完成。 |
+| **灵活窗口** | 支持横屏、竖屏、窗口置顶、小窗模式与系统画中画，便于专注观看或切到其他任务。 |
 
 ## 下载与安装
 
 **当前正式版：8.6**（内部 `8.6.0`，桌面构建 `8.6.1`）。
 
-这次更新主要把日常使用里的几个卡点补齐：
+本次更新集中处理日常使用中的关键问题：
 
 - 新增**繁體中文（台灣）**語系與 macOS 多語系名稱支援（#225，感谢 [@tenyi](https://github.com/tenyi)）。
 - 修复 macOS 连播黑屏、反复转码，以及 Anime4K WebGPU 切集后的资源释放问题（#224、#226，感谢 [@GreenLv](https://github.com/GreenLv)）。
@@ -55,7 +74,7 @@
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护；版本、兼容性与测试状态以该项目发布页为准，不计入本项目的四平台附件或验收。
 
-### 第一次打开被系统拦截？
+### 首次启动与系统提示
 
 > [!WARNING]
 > **macOS 用户必看（v8.6 为未签名／未公证版）**
@@ -69,19 +88,19 @@
 >    ```
 > 3. 回到「应用程序」双击 **红果短剧**。若仍提示无法验证开发者，请到 **系统设置 → 隐私与安全性**，找到被拦截的应用并点击 **仍要打开**。
 
-| 其他平台 | 首次打开方式 |
+| 平台 | 首次启动方式 |
 | --- | --- |
 | **Windows** | 安装版与便携版 EXE 均未签名；如遇 Microsoft Defender SmartScreen 蓝色拦截弹窗，点击 **「更多信息」→「仍要运行」** 即可。 |
 | **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-8.6-linux-x64.AppImage && ./hongguo-downloader-8.6-linux-x64.AppImage` |
 
-## 开始使用
+## 快速上手
 
-1. 在「设置」里选好下载目录。
-2. 去「发现短剧」逛一逛，或直接输入剧名、分享链接、剧集 ID。
-3. 打开详情，点「立即播放」或把想保存的集数加入下载队列。
-4. 下次从「我的剧库」或「观看记录」继续；下载任务、失败重试和整剧合并都在「下载管理」。
+1. 进入「设置」，选择并保存下载目录。
+2. 前往「发现短剧」浏览内容，或输入剧名、分享链接、剧集 ID 检索。
+3. 打开剧集详情，选择「立即播放」，或将需要保存的分集加入下载队列。
+4. 之后可从「我的剧库」或「观看记录」继续观看；下载、重试和整剧合并均在「下载管理」中完成。
 
-## 完整功能
+## 功能一览
 
 | 想做什么 | 主要功能 |
 |---|---|
@@ -93,7 +112,7 @@
 | 阅读评论 | 公开剧评、本集评论弹幕与本机屏蔽词 |
 
 <details>
-<summary>展开功能详情与使用限制</summary>
+<summary>展开完整功能、操作方式与使用限制</summary>
 
 ### 1. 找剧：三个来源，一次搜索
 
@@ -225,7 +244,7 @@
 
 以上为默认键位，可在「设置」中点击修改，支持单键或 Shift 组合，并检查冲突、恢复默认；`S` / `D` 的调速步长也在同一区域设置。输入框、菜单和弹窗操作不会误触播放器快捷键。
 
-## 界面与演示
+## 界面预览
 
 ![红果短剧 8.6：热播推荐与公开榜单](docs/screenshots/macos-v8.6-hot.png)
 
@@ -282,7 +301,9 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 
 到 [Issues](https://github.com/jackotom/hongguo-drama/issues) 提供应用版本、操作系统与芯片类型、来源、复现步骤和错误提示。截图与日志请移除账号信息、Cookie、代理凭据及个人文件路径。
 
-## 从源码构建 Mac 版
+## 构建与开发
+
+### macOS
 
 <details>
 <summary>展开构建步骤、产物位置与 FFmpeg 对应源码说明</summary>
@@ -322,11 +343,11 @@ FFmpeg 二进制不提交到 Git。重新分发编译包时，请按 GPL 要求�
 
 </details>
 
-## 从源码构建 Windows 版
+### Windows
 
 在 Windows x64 上构建安装版或便携 EXE，需准备匹配的 FFmpeg / FFprobe；完整依赖、媒体工具源码与构建命令见 [三平台发行与 Windows 构建说明](docs/RELEASING.md)。云端工作流同时生成 NSIS 安装版、更新清单与便携版。自行构建不会自动获得代码签名。
 
-## 贡献者
+## 贡献与致谢
 
 感谢所有代码贡献者与问题反馈者。[完整贡献记录与问题编号](CONTRIBUTORS.md)已核对至 2026-11-15，包含历史开放／已关闭的全部 12 个 PR 和 137 个 Issue。
 
