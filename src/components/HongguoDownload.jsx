@@ -1,7 +1,7 @@
 import { t, useLanguage } from '../i18n';
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
-import { Film, Download, CheckSquare, Square, RefreshCw, Folder, Link2, Search, Play } from './icons';
+import { Film, Download, Check, RefreshCw, Folder, Link2, Search, Play } from './icons';
 import SearchPanel from './SearchPanel';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
@@ -461,14 +461,6 @@ function HongguoDownload({ onNavigate, active = true }) {
                     <option value="720p">720P</option>
                   </select>
                 </label>
-                <button
-                  className="btn btn-primary"
-                  onClick={handleBatchDownload}
-                  disabled={qualityLoading || submitting || selectedVids.size === 0}
-                >
-                  <Download size={16} />
-                  <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
-                </button>
                 {onNavigate && (
                   <button className="btn btn-outline" onClick={() => onNavigate('manager')}>
                     <Folder size={16} />
@@ -505,7 +497,15 @@ function HongguoDownload({ onNavigate, active = true }) {
           {/* 筛选与操作栏 */}
           <div className="controls-row">
             <div className="select-buttons">
-              <button className="btn-chip" onClick={handleSelectAll}>{t("全选")}</button>
+              <div className="select-download-actions">
+                <button className="btn-chip" onClick={handleSelectAll}>{t("全选")}</button>
+                {selectedVids.size > 0 && (
+                  <button className="btn btn-primary btn-sm" onClick={handleBatchDownload} disabled={qualityLoading || submitting}>
+                    <Download size={15} />
+                    <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
+                  </button>
+                )}
+              </div>
               <button className="btn-chip" onClick={handleInvertSelect}>{t("反选")}</button>
               <button className="btn-chip" onClick={handleDeselectAll}>{t("取消全选")}</button>
               <span className="divider"></span>
@@ -533,23 +533,21 @@ function HongguoDownload({ onNavigate, active = true }) {
           <div className="episode-grid">
             {seriesData.episodes.map((ep) => {
               const isChecked = selectedVids.has(ep.vid);
+              const episodeLabel = t("第 {0} 集", [ep.vid_index]);
               return (
                 <button
                   type="button"
                   disabled={ep.locked === true}
-                  title={t(ep.locked ? '需在来源平台解锁' : undefined)}
+                  title={ep.locked ? t('需在来源平台解锁') : ep.title || episodeLabel}
+                  aria-label={ep.locked ? `${episodeLabel} · ${t("锁定")}` : episodeLabel}
                   aria-pressed={isChecked}
                   key={ep.vid}
-                  className={`episode-card ${isChecked ? 'selected' : ''}`}
+                  className={`episode-card ep-chip${isChecked ? ' ep-current' : ''}`}
                   onClick={() => toggleVid(ep.vid)}
                 >
-                  <div className="checkbox-icon">
-                    {isChecked ? <CheckSquare size={18} className="icon-checked" /> : <Square size={18} className="icon-unchecked" />}
-                  </div>
-                  <div className="episode-info">
-                    <span className="episode-num">{t("第 {0} 集", [String(ep.vid_index).padStart(2, '0')])}</span>
-                    {t(ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{ep.title}</span>)}
-                  </div>
+                  <span className="ep-num">{t(ep.vid_index)}</span>
+                  {ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}
+                  {isChecked && <Check size={11} className="ep-badge" aria-hidden="true" />}
                 </button>
               );
             })}

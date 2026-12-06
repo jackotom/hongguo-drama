@@ -50,16 +50,6 @@
   margin-left: auto;
 }
 
-.dm-hint {
-  margin: -8px 0 16px;
-  padding: 9px 13px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
 /* 一键暂停：实心警示色，和主色按钮区分开 */
 .btn-danger-solid {
   background: var(--danger-fill);
@@ -245,12 +235,6 @@
   font-weight: 400;
 }
 
-.dm-hint b {
-  color: var(--accent);
-  font-weight: 600;
-  padding: 0 2px;
-}
-
 .dm-toast {
   position: fixed;
   right: 26px;
@@ -286,8 +270,14 @@
 .dm-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 20px;
 }
+
+.dm-episode-group h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.dm-episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
+.dm-episode-grid .dm-episode-wide { grid-column: span 3; min-width: 0; padding-inline: 12px; }
+.dm-episode-wide .ep-num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-episode-grid .ep-chip:focus-visible { z-index: 1; }
 
 .dm-task {
   display: flex;
@@ -297,17 +287,6 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
   padding: 12px 14px;
-  cursor: pointer;
-  transition: box-shadow 0.15s, border-color 0.15s;
-}
-
-.dm-task:hover {
-  box-shadow: var(--shadow-sm);
-}
-
-.dm-task.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
 
 .dm-task-cover {
@@ -449,12 +428,7 @@
 .dm-more-menu .btn:disabled { display: flex; }
 .merge-inline { margin-left: auto; }
 .merge-select { height: 35px; max-width: 160px; }
-.dm-queue-bar, .dm-hint { margin: 16px 0; }
-.dm-list { gap: 0; }
-.dm-task { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 16px 4px; background: transparent; }
-.dm-task:hover { box-shadow: none; background: var(--bg-hover); }
-.dm-task.selected { background: var(--accent-soft); }
-.dm-task-select { width: 15px; height: 15px; accent-color: var(--accent); flex-shrink: 0; margin-left: 8px; }
+.dm-queue-bar { margin: 16px 0; }
 .dm-task-cover { width: 40px; height: 54px; border-radius: 6px; }
 .dm-task-title { font-size: 13px; }
 .dm-task-actions { gap: 3px; }
@@ -470,6 +444,7 @@
 @media (max-width: 900px) { .dm-header { flex-direction: column; gap: 12px; } .dm-stats { padding-top: 0; } .merge-inline { margin-left: 0; } }
 
 .dm-selection-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.dm-selection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dm-merge-hint { margin-top: 12px; }
 
 .dm-series-filter { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }

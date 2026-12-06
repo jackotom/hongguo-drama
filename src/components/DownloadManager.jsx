@@ -2,7 +2,7 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
-import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, CheckSquare, Play, Pause, Layers } from './icons';
+import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, Check, CheckSquare, Play, Pause, Layers } from './icons';
 
 const STATUS_TEXT = {
   pending: '等待中',
@@ -64,6 +64,7 @@ function DownloadManager({ onNavigate, active = true }) {
   useLanguage();
   const [tasks, setTasks] = useState([]);
   const [selected, setSelected] = useState(new Set());
+  const [inspectedTaskId, setInspectedTaskId] = useState(null);
   const [toast, setToast] = useState(null);
   const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 3 });
   const [seriesList, setSeriesList] = useState([]);
@@ -507,6 +508,21 @@ function DownloadManager({ onNavigate, active = true }) {
     () => scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => taskById.get(id)).filter(Boolean),
     [scopedIds, currentPage, taskById],
   );
+  const visibleGroups = useMemo(() => {
+    const groups = new Map();
+    for (const task of visibleTasks) {
+      const key = task.hongguoInfo?.series_id == null ? '' : seriesKey(task);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(task);
+    }
+    return groups;
+  }, [visibleTasks]);
+  const task = visibleTasks.find(task => task.id === inspectedTaskId && selected.has(task.id))
+    || visibleTasks.find(task => selected.has(task.id));
+  const waitingRetry = task && isWaitingRetry(task);
+  const canStop = task && (task.status === 'downloading' || task.status === 'pending' || waitingRetry);
+  const canRetry = task && (task.status === 'failed' || task.status === 'stopped');
+  const pct = task?.progress || 0;
 
   const { activeCount, completedCount, retryingCount, failedTasks } = useMemo(() => {
     let activeTotal = 0, completedTotal = 0, retryingTotal = 0;
@@ -591,9 +607,6 @@ function DownloadManager({ onNavigate, active = true }) {
         >
           <CheckSquare size={15} />
           {t(failedCount > 0 ? `选中失败项 (${failedCount})` : '选中失败项')}
-        </button>
-        <button className="btn btn-outline" onClick={retrySelected} disabled={retryableSelectedCount === 0}>
-          <RefreshCw size={15} />{t("重试选中 (")}{t(retryableSelectedCount)})
         </button>
         <button className="btn btn-outline" onClick={clearCompleted} disabled={completedCount === 0}>
           <X size={15} />{t("清空已完成")}</button>
@@ -717,10 +730,6 @@ function DownloadManager({ onNavigate, active = true }) {
         </div>
       )}
 
-      {retryableSelectedCount > 0 && (
-        <div className="dm-hint">{t("已选中 ")}<b>{t(retryableSelectedCount)}</b>{t(" 个失败项，点")}<b>{t("「重试选中」")}</b>{t(" 即会重新下载（无需重新解析）。")}</div>
-      )}
-
       {loadError && <div className="alert alert-error" role="alert">{t(loadError)}<button className="btn btn-outline btn-sm" onClick={() => refresh(true)}>{t("重新加载")}</button></div>}
       {seriesOptions.length > 1 && (
         <div className="dm-series-filter">
@@ -743,16 +752,24 @@ function DownloadManager({ onNavigate, active = true }) {
       )}
       {scopedTasks.length > 0 && <div className="dm-pagination">
         <div className="dm-selection-summary">
-          <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}
-            title={activeFilter
-              ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
-              : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
-            <CheckSquare size={15} />{t(allSelected ? '取消全选' : '全选')}
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
-            title={t("删除所有分页中已选的任务，确认时可选择是否同时删除本地文件")}>
-            <Trash2 size={15} />{t("删除已选（")}{t(selected.size)}{t("项）")}</button>
-        <span>{t("共 ")}{t(scopedIds.length)}{t(" 项 · 当前 ")}{t(scopedIds.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0)}-{t(Math.min(currentPage * PAGE_SIZE, scopedIds.length))}{t(" 项")}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
+          <div className="dm-selection-actions">
+            <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}
+              title={activeFilter
+                ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
+                : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
+              <CheckSquare size={15} />{t(allSelected ? '取消全选' : '全选')}
+            </button>
+            {retryableSelectedCount > 0 && (
+              <button className="btn btn-primary btn-sm" onClick={retrySelected}>
+                <Download size={15} />{t("重试选中 (")}{t(retryableSelectedCount)})
+              </button>
+            )}
+            <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
+              title={t("删除所有分页中已选的任务，确认时可选择是否同时删除本地文件")}>
+              <Trash2 size={15} />{t("删除已选（")}{t(selected.size)}{t("项）")}
+            </button>
+          </div>
+          <span>{t("共 ")}{t(scopedIds.length)}{t(" 项 · 当前 ")}{t(scopedIds.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0)}-{t(Math.min(currentPage * PAGE_SIZE, scopedIds.length))}{t(" 项")}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
         </div>
         <nav aria-label={t("下载任务分页")}>
           <button className="btn btn-outline btn-sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>{t("上一页")}</button>
@@ -770,16 +787,35 @@ function DownloadManager({ onNavigate, active = true }) {
         </div>
       ) : (
         <div className="dm-list">
-          {visibleTasks.map((task) => {
-
-            const isSel = selected.has(task.id);
-            const waitingRetry = isWaitingRetry(task);
-            const canStop = task.status === 'downloading' || task.status === 'pending' || waitingRetry;
-            const canRetry = task.status === 'failed' || task.status === 'stopped';
-            const pct = task.progress || 0;
-            return (
-              <div key={task.id} className={`dm-task ${isSel ? 'selected' : ''}`} onClick={() => toggleSelect(task.id)}>
-                <input className="dm-task-select" type="checkbox" aria-label={t(`选择 ${task.title || task.filename}`)} checked={isSel} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(task.id)} />
+          {[...visibleGroups].map(([key, group]) => (
+            <section key={key} className="dm-episode-group">
+              {key && <h3>{group[0].hongguoInfo.series_title || seriesLabel(group[0])}</h3>}
+              <div className="dm-episode-grid">
+                {group.map(task => {
+                  const isSelected = selected.has(task.id);
+                  const status = isWaitingRetry(task) ? 'pending' : task.status;
+                  const statusText = t(isWaitingRetry(task) ? '等待重试' : STATUS_TEXT[status] || status);
+                  const label = `${task.title || task.filename} · ${statusText}`;
+                  const number = Number(task.hongguoInfo?.vid_index);
+                  const hasNumber = Number.isInteger(number) && number > 0;
+                  return (
+                    <button type="button" key={task.id} aria-label={label} aria-pressed={isSelected} title={label}
+                      className={`ep-chip ep-${status}${isSelected ? ' ep-current' : ''}${hasNumber ? '' : ' dm-episode-wide'}`}
+                      onClick={() => {
+                        setInspectedTaskId(task.id);
+                        toggleSelect(task.id);
+                      }}>
+                      <span className="ep-num">{hasNumber ? t(number) : seriesLabel(task)}</span>
+                      {status === 'completed' && <Check size={11} className="ep-badge" aria-hidden="true" />}
+                      {status === 'downloading' && <span className="ep-progress" style={{ width: `${task.progress || 0}%` }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+          {task && (
+              <div key={task.id} className="dm-task">
                 <div className="dm-task-cover">
                   {task.videoInfo && task.videoInfo.cover ? (
                     <img src={task.videoInfo.cover} alt="" />
@@ -809,7 +845,7 @@ function DownloadManager({ onNavigate, active = true }) {
                     </div>
                   )}
                 </div>
-                <div className="dm-task-actions" onClick={(e) => e.stopPropagation()}>
+                <div className="dm-task-actions">
                   {canStop && (
                     <button className="icon-btn" title={t(waitingRetry ? '停止自动重试' : '停止')} onClick={async () => {
                       try {
@@ -845,8 +881,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   </button>
                 </div>
               </div>
-            );
-          })}
+          )}
         </div>
       )}
 

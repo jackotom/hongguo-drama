@@ -34,18 +34,12 @@
 }
 .controls-row { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 20px; }
 .select-buttons, .range-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.select-download-actions { display: inline-flex; align-items: center; gap: 6px; }
 .divider { height: 16px; width: 1px; margin: 0 5px; background: var(--border); }
 .range-label { font-size: 12px; color: var(--text-secondary); }
 .range-input { width: 142px; height: 32px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-elevated); padding: 0 10px; color: var(--text-primary); outline: none; }
-.episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; max-height: 460px; overflow: auto; padding: 3px; }
-.episode-card { display: flex; align-items: center; text-align: left; gap: 9px; padding: 11px; border: 1px solid var(--border); background: var(--bg-elevated); border-radius: 8px; }
-.episode-card:hover { background: var(--bg-inset); }
-.episode-card.selected { background: var(--accent-soft); border-color: var(--accent-border); }
-.checkbox-icon { display: flex; }
-.icon-checked { color: var(--accent); } .icon-unchecked { color: var(--text-tertiary); }
-.episode-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.episode-num { font-weight: 600; font-size: 12px; }
-.episode-title { font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; max-height: 460px; overflow: auto; padding: 4px; }
+.episode-card .ep-badge { color: var(--accent-text); }
 .search-loading { display: flex; gap: 10px; align-items: center; padding: 36px 0; color: var(--text-secondary); }
 .search-count { margin: 26px 0 14px; font-size: 12px; color: var(--text-secondary); }
 .search-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
@@ -61,7 +55,6 @@
 
 .hongguo-container .source-control { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; font-weight: 400; white-space: nowrap; }
 .hongguo-container .source-control select { width: auto; min-width: 112px; }
-.episode-card:disabled { cursor: not-allowed; background: var(--bg-inset); color: var(--text-secondary); }
 
 .search-suggestions-hint { margin-top: 8px; }
 .search-history { margin-top: 16px; }

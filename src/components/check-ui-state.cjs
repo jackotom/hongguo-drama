@@ -1435,9 +1435,10 @@ async function mount(file, api, props = {}, storage = null) {
     const data = detail('xifan:test:A'); data.episodes[0].locked = true; let submitted;
     const ui = await mount('HongguoDownload', { hongguoDownloadBatch: async p => { submitted = p; return { success: true, count: p.episodes.length }; } });
     ui.find(n => n.props.onSelectSeries).props.onSelectSeries(data); ui.render();
-    assert.ok(ui.button('下载选中集数 (1/2)'), 'default must exclude locked');
+    const actions = ui.find(n => n.props.className === 'select-download-actions');
+    assert.deepEqual(actions.children.filter(Boolean), [ui.button('全选'), ui.button('下载选中集数 (1/2)')], 'download belongs next to Select all and skips locked episodes');
     for (const label of ['全选', '前 10 集', '前 30 集', '后 30 集']) { ui.button(label).props.onClick(); ui.render(); assert.ok(ui.button('下载选中集数 (1/2)'), label); }
-    ui.button('反选').props.onClick(); ui.render(); assert.ok(ui.button('下载选中集数 (0/2)'));
+    ui.button('反选').props.onClick(); ui.render(); assert.equal(ui.button('下载选中集数'), undefined);
     ui.find(n => n.props['aria-label'] === '选择集数范围').props.onChange({ target: { value: '1-2' } }); ui.render(); ui.button('应用').props.onClick(); ui.render();
     assert.ok(ui.button('下载选中集数 (1/2)')); assert.ok(ui.find(n => n.props.className?.startsWith('episode-card') && n.props.disabled));
     await ui.button('下载选中集数').props.onClick(); assert.equal(submitted.episodes.length, 1); assert.equal(submitted.episodes[0].vid_index, 2); ui.unmount();
@@ -1558,6 +1559,36 @@ async function mount(file, api, props = {}, storage = null) {
     locked.props.onClick(); await ui.flush(); assert.equal(requested.length, 1, 'handler must also guard locked');
     ui.find(n => n.type === 'video').props.onEnded(); await ui.flush(); assert.equal(requested.at(-1).vidIndex, 3);
     await ui.button('下载未完成集').props.onClick(); assert.deepEqual(downloaded, [1, 3]); ui.unmount();
+  });
+  await test('download manager episode selection reveals retry alongside Select all', async () => {
+    const tasks = [
+      { id: 'one', title: '短剧第 1 集', status: 'completed', hongguoInfo: { series_id: 'X', series_title: '短剧', vid_index: 1 } },
+      { id: 'two', title: '短剧第 2 集', status: 'failed', error: '连接超时', hongguoInfo: { series_id: 'X', series_title: '短剧', vid_index: 2 } },
+    ];
+    let retried;
+    const ui = await mount('DownloadManager', {
+      getDownloadTasks: async () => tasks,
+      getSeriesList: async () => [],
+      getMergeTasks: async () => [],
+      retryTasks: async ids => { retried = Array.from(ids); return { success: true, count: ids.length }; },
+    });
+    await ui.flush();
+    const tile = title => ui.find(n => n.type === 'button' && n.props['aria-label']?.startsWith(title));
+    assert.ok(tile('短剧第 1 集').children.some(n => n?.props?.className === 'ep-badge'));
+    tile('短剧第 1 集').props.onClick(); ui.render();
+    assert.equal(tile('短剧第 1 集').props['aria-pressed'], true);
+    assert.equal(ui.button('重试选中'), undefined);
+    assert.ok(ui.find(n => n.type === 'button' && n.props.title === '打开文件夹'));
+    tile('短剧第 1 集').props.onClick(); ui.render();
+    tile('短剧第 2 集').props.onClick(); ui.render();
+    const actions = ui.find(n => n.props.className === 'dm-selection-actions');
+    assert.equal(actions.children[0], ui.button('全选'));
+    assert.equal(actions.children[1], ui.button('重试选中 (1)'));
+    assert.ok(ui.text().includes('连接超时'));
+    await ui.button('重试选中 (1)').props.onClick(); await ui.flush();
+    assert.deepEqual(retried, ['two']);
+    assert.equal(ui.button('重试选中'), undefined);
+    ui.unmount();
   });
   await test('xifan merge progress retains completed episode count', async () => {
     let update;
