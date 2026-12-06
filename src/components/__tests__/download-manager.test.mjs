@@ -27,7 +27,7 @@ function harness(api,{tasks=[],mergeTasks=[],active=false}={}){
   return scope&&find(node=>node.type==='button'&&node.props.title===title,scope);
  })();
  const toast=()=>find(node=>node.props?.className?.startsWith?.('dm-toast '));
- return{render,findButton,findTitled,toast,slots,timers,unmount:()=>timers.splice(0).forEach(timer=>{clearTimeout(timer.id);clearInterval(timer.id);})};
+ return{render,find,findButton,findTitled,toast,slots,timers,unmount:()=>timers.splice(0).forEach(timer=>{clearTimeout(timer.id);clearInterval(timer.id);})};
 }
 
 test('folder actions surface backend failures and rejected IPC calls',async()=>{
