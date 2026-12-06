@@ -58,8 +58,6 @@ function fmtBytes(bytes) {
   return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + units[i];
 }
 
-const PAGE_SIZE = 100;
-
 function DownloadManager({ onNavigate, active = true }) {
   useLanguage();
   const [tasks, setTasks] = useState([]);
@@ -75,7 +73,6 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergeDeleteSources, setMergeDeleteSources] = useState(false);
   const [confirmAsk, setConfirmAsk] = useState(null); // 删除确认（可勾选删除本地文件）
   const [mergeAsk, setMergeAsk] = useState(false);    // 合并格式选择
-  const [page, setPage] = useState(1);
   const [seriesFilter, setSeriesFilter] = useState('');
   const [orderVersion, setOrderVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
@@ -494,31 +491,23 @@ function DownloadManager({ onNavigate, active = true }) {
   const activeFilter = seriesOptions.some(option => option.key === seriesFilter) ? seriesFilter : '';
   const scopedTasks = useMemo(() => activeFilter
     ? tasks.filter(task => seriesKey(task) === activeFilter) : tasks, [tasks, activeFilter]);
-  const scopedIds = useMemo(() => activeFilter
-    ? sortedIds.filter(id => {
-      const task = taskById.get(id);
-      return !!task && seriesKey(task) === activeFilter;
-    }) : sortedIds,
+  const orderedTasks = useMemo(() => sortedIds
+    .map(id => taskById.get(id))
+    .filter(task => task && (!activeFilter || seriesKey(task) === activeFilter)),
   [sortedIds, taskById, activeFilter]);
   const allSelected = scopedTasks.length > 0 && scopedTasks.every(task => selected.has(task.id));
   const selectAll = () => setSelected(new Set(scopedTasks.map(task => task.id)));
-  const pageCount = Math.max(1, Math.ceil(scopedIds.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const visibleTasks = useMemo(
-    () => scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => taskById.get(id)).filter(Boolean),
-    [scopedIds, currentPage, taskById],
-  );
-  const visibleGroups = useMemo(() => {
+  const taskGroups = useMemo(() => {
     const groups = new Map();
-    for (const task of visibleTasks) {
+    for (const task of orderedTasks) {
       const key = task.hongguoInfo?.series_id == null ? '' : seriesKey(task);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(task);
     }
     return groups;
-  }, [visibleTasks]);
-  const task = visibleTasks.find(task => task.id === inspectedTaskId && selected.has(task.id))
-    || visibleTasks.find(task => selected.has(task.id));
+  }, [orderedTasks]);
+  const task = orderedTasks.find(task => task.id === inspectedTaskId && selected.has(task.id))
+    || orderedTasks.find(task => selected.has(task.id));
   const waitingRetry = task && isWaitingRetry(task);
   const canStop = task && (task.status === 'downloading' || task.status === 'pending' || waitingRetry);
   const canRetry = task && (task.status === 'failed' || task.status === 'stopped');
@@ -738,7 +727,6 @@ function DownloadManager({ onNavigate, active = true }) {
             onChange={(event) => {
               setSeriesFilter(event.target.value);
               setSelected(new Set());
-              setPage(1);
             }}
             title={t("选择一部剧后，列表、统计和批量重试只作用于该剧；不选则作用于全部")}>
             <option value="">{t("全部剧集（{0} 项）", [tasks.length])}</option>
@@ -750,13 +738,10 @@ function DownloadManager({ onNavigate, active = true }) {
           </select>
         </div>
       )}
-      {scopedTasks.length > 0 && <div className="dm-pagination">
+      {scopedTasks.length > 0 && (
         <div className="dm-selection-summary">
           <div className="dm-selection-actions">
-            <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}
-              title={activeFilter
-                ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
-                : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
+            <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}>
               <CheckSquare size={15} />{t(allSelected ? '取消全选' : '全选')}
             </button>
             {retryableSelectedCount > 0 && (
@@ -765,18 +750,13 @@ function DownloadManager({ onNavigate, active = true }) {
               </button>
             )}
             <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
-              title={t("删除所有分页中已选的任务，确认时可选择是否同时删除本地文件")}>
+              title={t("删除已选任务，确认时可选择是否同时删除本地文件")}>
               <Trash2 size={15} />{t("删除已选（")}{t(selected.size)}{t("项）")}
             </button>
           </div>
-          <span>{t("共 ")}{t(scopedIds.length)}{t(" 项 · 当前 ")}{t(scopedIds.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0)}-{t(Math.min(currentPage * PAGE_SIZE, scopedIds.length))}{t(" 项")}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
+          <span>{t("共 ")}{scopedTasks.length}{t(" 项")}{selected.size > 0 && <> · {t("已选 {0} 项", [selected.size])}</>}</span>
         </div>
-        <nav aria-label={t("下载任务分页")}>
-          <button className="btn btn-outline btn-sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>{t("上一页")}</button>
-          <span>{t("第 {0} / {1} 页", [currentPage, pageCount])}</span>
-          <button className="btn btn-outline btn-sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>{t("下一页")}</button>
-        </nav>
-      </div>}
+      )}
 
       {scopedTasks.length === 0 ? (
         <div className="dm-empty">
@@ -786,34 +766,36 @@ function DownloadManager({ onNavigate, active = true }) {
           {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('download')}>{t("添加第一部短剧")}</button>}
         </div>
       ) : (
-        <div className="dm-list">
-          {[...visibleGroups].map(([key, group]) => (
-            <section key={key} className="dm-episode-group">
-              {key && <h3>{group[0].hongguoInfo.series_title || seriesLabel(group[0])}</h3>}
-              <div className="dm-episode-grid">
-                {group.map(task => {
-                  const isSelected = selected.has(task.id);
-                  const status = isWaitingRetry(task) ? 'pending' : task.status;
-                  const statusText = t(isWaitingRetry(task) ? '等待重试' : STATUS_TEXT[status] || status);
-                  const label = `${task.title || task.filename} · ${statusText}`;
-                  const number = Number(task.hongguoInfo?.vid_index);
-                  const hasNumber = Number.isInteger(number) && number > 0;
-                  return (
-                    <button type="button" key={task.id} aria-label={label} aria-pressed={isSelected} title={label}
-                      className={`ep-chip ep-${status}${isSelected ? ' ep-current' : ''}${hasNumber ? '' : ' dm-episode-wide'}`}
-                      onClick={() => {
-                        setInspectedTaskId(task.id);
-                        toggleSelect(task.id);
-                      }}>
-                      <span className="ep-num">{hasNumber ? t(number) : seriesLabel(task)}</span>
-                      {status === 'completed' && <Check size={11} className="ep-badge" aria-hidden="true" />}
-                      {status === 'downloading' && <span className="ep-progress" style={{ width: `${task.progress || 0}%` }} />}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+        <>
+          <div key={activeFilter} className="dm-list" role="region" aria-label={t("下载任务")} tabIndex={0}>
+            {[...taskGroups].map(([key, group]) => (
+              <section key={key} className="dm-episode-group">
+                {key && <h3>{group[0].hongguoInfo.series_title || seriesLabel(group[0])}</h3>}
+                <div className="dm-episode-grid">
+                  {group.map(task => {
+                    const isSelected = selected.has(task.id);
+                    const status = isWaitingRetry(task) ? 'pending' : task.status;
+                    const statusText = t(isWaitingRetry(task) ? '等待重试' : STATUS_TEXT[status] || status);
+                    const label = `${task.title || task.filename} · ${statusText}`;
+                    const number = Number(task.hongguoInfo?.vid_index);
+                    const hasNumber = Number.isInteger(number) && number > 0;
+                    return (
+                      <button type="button" key={task.id} aria-label={label} aria-pressed={isSelected} title={label}
+                        className={`ep-chip ep-${status}${isSelected ? ' ep-current' : ''}${hasNumber ? '' : ' dm-episode-wide'}`}
+                        onClick={() => {
+                          setInspectedTaskId(task.id);
+                          toggleSelect(task.id);
+                        }}>
+                        <span className="ep-num">{hasNumber ? t(number) : seriesLabel(task)}</span>
+                        {status === 'completed' && <Check size={11} className="ep-badge" aria-hidden="true" />}
+                        {status === 'downloading' && <span className="ep-progress" style={{ width: `${task.progress || 0}%` }} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
           {task && (
               <div key={task.id} className="dm-task">
                 <div className="dm-task-cover">
@@ -882,7 +864,7 @@ function DownloadManager({ onNavigate, active = true }) {
                 </div>
               </div>
           )}
-        </div>
+        </>
       )}
 
       {toast && (

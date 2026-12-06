@@ -44,7 +44,7 @@
   "已检查 {0}": "Checked {0}",
   "已处理 {0}": "Processed {0}",
   "选中全部 {0} 项，包含其他分页": "Select all {0} items across pages",
-  " · 已选 {0} 项（跨页保留）": " · {0} selected (kept across pages)",
+  "已选 {0} 项": "{0} selected",
   "选择 {0}": "Select {0}",
   "删除《{0}》第 {1} 集任务": "Delete task for {0}, episode {1}",
   "（约 {0}）": "(about {0})",

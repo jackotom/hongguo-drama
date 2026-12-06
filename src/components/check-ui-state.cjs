@@ -1564,6 +1564,11 @@ async function mount(file, api, props = {}, storage = null) {
     const tasks = [
       { id: 'one', title: '短剧第 1 集', status: 'completed', hongguoInfo: { series_id: 'X', series_title: '短剧', vid_index: 1 } },
       { id: 'two', title: '短剧第 2 集', status: 'failed', error: '连接超时', hongguoInfo: { series_id: 'X', series_title: '短剧', vid_index: 2 } },
+      ...Array.from({ length: 605 }, (_, index) => {
+        const episodeNumber = index + 3;
+        return { id: String(episodeNumber), title: `短剧第 ${episodeNumber} 集`, status: 'completed',
+          hongguoInfo: { series_id: 'X', series_title: '短剧', vid_index: episodeNumber } };
+      }),
     ];
     let retried;
     const ui = await mount('DownloadManager', {
@@ -1574,6 +1579,13 @@ async function mount(file, api, props = {}, storage = null) {
     });
     await ui.flush();
     const tile = title => ui.find(n => n.type === 'button' && n.props['aria-label']?.startsWith(title));
+    const grid = ui.find(n => n.props.className === 'dm-episode-grid');
+    assert.equal(grid.children.length, 607, 'all episodes are available in one grid');
+    assert.equal(ui.button('下一页'), undefined);
+    ui.button('全选').props.onClick(); ui.render();
+    assert.equal(tile('短剧第 607 集').props['aria-pressed'], true);
+    assert.ok(ui.text().includes('共 607 项 · 已选 607 项'));
+    ui.button('取消全选').props.onClick(); ui.render();
     assert.ok(tile('短剧第 1 集').children.some(n => n?.props?.className === 'ep-badge'));
     tile('短剧第 1 集').props.onClick(); ui.render();
     assert.equal(tile('短剧第 1 集').props['aria-pressed'], true);
