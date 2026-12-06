@@ -18,7 +18,7 @@ function harness(api,{tasks=[],mergeTasks=[],active=false}={}){
  const tracked=(fn,delay,interval=false)=>{const id=(interval?setInterval:setTimeout)(fn,delay);timers.push({id,fn,delay,interval});return id;};
  const untrack=id=>{timers.splice(timers.findIndex(timer=>timer.id===id)>>>0,1);clearTimeout(id);clearInterval(id);};
  vm.runInNewContext(code,{module,exports:module.exports,require,window:{electronAPI:api,addEventListener(){},removeEventListener(){}},document:{addEventListener(){},removeEventListener(){}},setTimeout:(fn,delay)=>tracked(fn,delay),clearTimeout:untrack,setInterval:(fn,delay)=>tracked(fn,delay,true),clearInterval:untrack});
- slots[0]=tasks;slots[8]=mergeTasks;
+ slots[0]=tasks;slots[9]=mergeTasks;
  const render=()=>{cursor=0;tree=module.exports.default({active});while(effects.length)effects.shift()();};
  const find=(predicate,root=tree)=>{let match;const visit=node=>{if(!node||typeof node!=='object'||match)return;if(predicate(node))match=node;node.children?.forEach(visit);};visit(root);return match;};
  const findButton=label=>find(node=>node.type==='button'&&node.children.includes(label));
@@ -41,6 +41,7 @@ test('folder actions surface backend failures and rejected IPC calls',async()=>{
  await ui.findTitled('打开所在文件夹','merge-actions').props.onClick();await tick();ui.render();
  assert.deepEqual(calls.at(-1),['merge','/tmp/merged.mp4']);
  assert.ok(ui.toast().children.includes('合并目录不可用'));
+ ui.find(node=>node.type==='button'&&node.props['aria-label']==='Fixture · 已完成').props.onClick();ui.render();
  await ui.findTitled('打开文件夹','dm-task-actions').props.onClick();await tick();ui.render();
  assert.deepEqual(calls.at(-1),['task','task-1']);
  assert.ok(ui.toast().children.includes('任务目录不可用'));

@@ -41,7 +41,7 @@ function mount(api = {}, props = {}) {
   };
 }
 const task = (i, status = 'downloading') => ({ id: `t${i}`, title: `第${i}集`, status, progress: 0, startTime: i, hongguoInfo: { series_id: 'A', vid_index: i } });
-const rows = ui => ui.nodes().filter(n => /^dm-task(?: selected)?$/.test((n.props.className || '').trim()));
+const rows = ui => ui.nodes().filter(n => n.type === 'button' && n.props.className?.startsWith('ep-chip '));
 const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, progress: 0, seriesTitle: 'A', startTime: Date.now() });
 
 (async () => {
@@ -80,6 +80,7 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     assert.ok(ui.text().includes('等待重试 1'));
     assert.ok(ui.text().includes('失败/停止 0'));
     assert.equal(ui.button('重试失败').props.disabled, true);
+    rows(ui)[0].props.onClick(); ui.render();
     assert.ok(ui.text().includes('自动重试 1/3'));
     const guidance = ui.text();
     assert.match(guidance, /普通故障最多追加 3 次重试，分别等待 10、30、60 秒/);
@@ -214,6 +215,7 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     ui.advance(1000); await ui.flush(); assert.deepEqual(calls, [false, true], 'file verification must run once after the fast snapshot');
     ui.advance(15000); await ui.flush(); assert.deepEqual(calls, [false, true], 'periodic polling must not supersede an in-flight verification');
     finishVerify(); await ui.flush();
+    rows(ui)[0].props.onClick(); ui.render();
     ui.find(n => n.props.title?.startsWith('删除任务')).props.onClick(); ui.render(); assert.equal(ui.dialogOpen(), true);
     ui.setProps({ active: false }); const before = calls.length; ui.advance(20000); await ui.flush();
     assert.equal(ui.intervals(), 0); assert.equal(calls.length, before); assert.equal(ui.dialogOpen(), false);
@@ -231,15 +233,16 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     const ui = mount({ getDownloadTasks: async () => [task(1)] }); await ui.flush(); const before = ui.writes();
     for (let progress = 1; progress <= 80; progress++) ui.emit('onDownloadProgress', { id: 't1', progress });
     assert.equal(ui.writes(), before, 'progress must wait for one short batch'); ui.advance(250); await ui.flush();
-    assert.equal(ui.writes() - before, 1); assert.ok(ui.text().includes('80%')); ui.unmount();
+    assert.equal(ui.writes() - before, 1);
+    assert.equal(rows(ui)[0].children.find(n => n?.props?.className === 'ep-progress').props.style.width, '80%');
+    ui.unmount();
   });
-  await test('select-all covers every page and clears every selection', async () => {
+  await test('select-all covers the full grid and clears every selection', async () => {
     const ui = mount({ getDownloadTasks: async () => Array.from({ length: 205 }, (_, i) => task(i + 1, 'completed')) }); await ui.flush();
     const all = ui.button('全选'); assert.ok(all, 'select-all must be visible beside task counts'); all.props.onClick(); ui.render();
-    assert.ok(ui.text().includes('已选 205 项')); assert.ok(rows(ui).every(r => r.props.className.includes('selected')));
-    ui.button('下一页').props.onClick(); ui.render(); ui.button('下一页').props.onClick(); ui.render();
-    assert.equal(rows(ui).length, 5); assert.ok(rows(ui).every(r => r.props.className.includes('selected')));
-    ui.button('取消全选').props.onClick(); ui.render(); assert.ok(rows(ui).every(r => !r.props.className.includes('selected'))); assert.equal(ui.button('删除已选').props.disabled, true);
+    assert.ok(ui.text().includes('已选 205 项'));
+    assert.equal(rows(ui).length, 205); assert.ok(rows(ui).every(r => r.props['aria-pressed']));
+    ui.button('取消全选').props.onClick(); ui.render(); assert.ok(rows(ui).every(r => !r.props['aria-pressed'])); assert.equal(ui.button('删除已选').props.disabled, true);
     rows(ui)[0].props.onClick(); ui.render(); ui.button('全选').props.onClick(); ui.render(); assert.ok(ui.text().includes('已选 205 项')); ui.unmount();
   });
   await test('series filter scopes rows, counts, selection and batch retry', async () => {
@@ -261,8 +264,8 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     const filter = ui.find(n => n.type === 'select' && n.props.className?.includes('dm-series-select'));
     assert.ok(filter, 'multi-series downloads must expose a series filter');
     filter.props.onChange({ target:{ value:'series:A' } }); ui.render();
-    assert.ok(ui.text().includes('长剧 A 第1集'));
-    assert.ok(!ui.text().includes('短剧 B 第1集'));
+    assert.ok(rows(ui).some(node => node.props['aria-label'].startsWith('长剧 A 第1集 ·')));
+    assert.equal(rows(ui).length, 105);
     assert.ok(ui.text().includes('共 105 项'));
     assert.equal(ui.button('重试失败 (2)').props.disabled, false);
     await ui.button('重试失败 (2)').props.onClick(); await ui.flush();
@@ -271,8 +274,8 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     ui.setProps({}); ui.render();
     const scoped = ui.find(n => n.type === 'select' && n.props.className?.includes('dm-series-select'));
     scoped.props.onChange({ target:{ value:'series:B' } }); ui.render();
-    assert.ok(ui.text().includes('短剧 B 第1集'));
-    assert.ok(!ui.text().includes('长剧 A 第1集'));
+    assert.ok(rows(ui).some(node => node.props['aria-label'].startsWith('短剧 B 第1集 ·')));
+    assert.equal(rows(ui).length, 2);
     assert.ok(ui.text().includes('共 2 项'));
     assert.equal(ui.button('重试失败 (2)').props.disabled, false);
     ui.unmount();
@@ -393,18 +396,20 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     assert.ok(ui.button('高质量分辨率合并'), 'late success from a closed dialog must not close the new dialog');
     ui.unmount();
   });
-  await test('task list pages at 100 while global totals and cross-page selections persist', async () => {
+  await test('task grid retains distant selections together in the delete dialog', async () => {
     const ui = mount({ getDownloadTasks: async () => Array.from({ length: 205 }, (_, i) => task(i + 1, 'completed')) }); await ui.flush();
-    assert.equal(rows(ui).length, 100); assert.ok(ui.text().includes('已完成 205'));
-    rows(ui)[0].props.onClick(); ui.render(); ui.button('下一页').props.onClick(); ui.render(); assert.equal(rows(ui).length, 100);
-    rows(ui)[0].props.onClick(); ui.render(); ui.button('删除已选').props.onClick(); ui.render(); assert.ok(ui.text().includes('共 2 个任务'));
-    ui.button('取消').props.onClick(); ui.render(); ui.button('下一页').props.onClick(); ui.render(); assert.equal(rows(ui).length, 5); ui.unmount();
+    assert.equal(rows(ui).length, 205); assert.ok(ui.text().includes('已完成 205'));
+    assert.equal(ui.button('下一页'), undefined);
+    rows(ui)[0].props.onClick(); ui.render();
+    rows(ui).at(-1).props.onClick(); ui.render(); ui.button('删除已选').props.onClick(); ui.render(); assert.ok(ui.text().includes('共 2 个任务'));
+    ui.find(node => node.type === 'button' && node.children.includes('取消')).props.onClick();
+    ui.render(); assert.equal(rows(ui).filter(row => row.props['aria-pressed']).length, 2); ui.unmount();
   });
   for (const rejected of [false, true]) await test(`delete ${rejected ? 'rejection' : 'failure response'} is visible and preserves selection`, async () => {
     const ui = mount({ getDownloadTasks: async () => [task(1, 'completed')], deleteTasksWithFiles: async () => { if (rejected) throw new Error('删除失败示例'); return { success: false, error: '删除失败示例' }; } });
     await ui.flush(); rows(ui)[0].props.onClick(); ui.render(); ui.button('删除已选').props.onClick(); ui.render();
     await assert.doesNotReject(() => ui.button('仅删除记录').props.onClick(), 'delete rejection must become visible feedback'); await ui.flush();
-    assert.ok(ui.text().includes('删除失败示例')); assert.ok(rows(ui)[0].props.className.includes('selected')); ui.unmount();
+    assert.ok(ui.text().includes('删除失败示例')); assert.ok(rows(ui)[0].props['aria-pressed']); ui.unmount();
   });
   for (const deleteFiles of [false, true]) await test(`delete persistence failure shows actual released bytes and retained records: files=${deleteFiles}`, async () => {
     const ui = mount({ getDownloadTasks: async () => [task(1, 'completed')], deleteTasksWithFiles: async () => ({ success: false, count: 0, freed: deleteFiles ? 1024 : 0, failed: 0, error: '任务记录保存失败，原记录已保留' }) });
@@ -415,7 +420,7 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
       assert.match(ui.text(), /已移除 0 个任务记录/);
       assert.ok(ui.text().includes(deleteFiles ? '已释放 1.0 KB' : '已释放 0 B'));
       assert.match(ui.text(), /任务记录保存失败，原记录已保留/);
-      assert.ok(rows(ui)[0].props.className.includes('selected'));
+      assert.ok(rows(ui)[0].props['aria-pressed']);
     } finally { ui.unmount(); }
   });
   await test('merge cancellation only acknowledges the request and exposes failure', async () => {

@@ -29,10 +29,9 @@ async function main() {
   ui.button('全选').props.onClick(); ui.render();
   assert.equal(text(visibleDelete()), '删除已选（205项）');
   assert.equal(visibleDelete().props.disabled, false);
-  ui.button('下一页').props.onClick(); ui.render();
-  ui.button('下一页').props.onClick(); ui.render();
-  assert.equal(rows(ui).length, 5);
-  assert.equal(text(visibleDelete()), '删除已选（205项）', '跨页数量包含所有选中任务');
+  assert.equal(ui.button('下一页'), undefined);
+  assert.equal(rows(ui).length, 205);
+  assert.equal(rows(ui).at(-1).props['aria-pressed'], true);
   await visibleDelete().props.onClick(); ui.render();
   assert.equal(deleted.length, 0, '点击入口只能弹确认，不得立即删除');
   assert.ok(ui.text().includes('共 205 个任务'));
@@ -52,6 +51,6 @@ async function main() {
   assert.equal(deleted[0].files, false);
   assert.equal(text(visibleDelete()), '删除已选（205项）', '删除失败保留选择');
   ui.unmount();
-  console.log('PASS download selection delete: visible beside select-all, zero disabled, cross-page count, existing safe confirmation and failure preservation');
+  console.log('PASS download selection delete: visible beside select-all, zero disabled, full-grid count, safe confirmation and failure preservation');
 }
 main().catch(error => { console.error(error.stack); process.exitCode = 1; });
