@@ -12,6 +12,7 @@ const formatTime = seconds => {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
 };
 const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{t(children)}</svg>;
+const playbackRates = Array.from({ length: 16 }, (_, index) => (index + 1) / 4);
 
 export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, rate, onRateChange, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false }) {
   useLanguage();
@@ -26,6 +27,10 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const selectionRef = useRef(null);
   const episodeButtonRef = useRef(null);
   const qualityButtonRef = useRef(null);
+  const rateGroupRef = useRef(null);
+  const rateButtonRef = useRef(null);
+  const ratePopoverRef = useRef(null);
+  const [ratePopoverOffset, setRatePopoverOffset] = useState(0);
   const [selectionHeight, setSelectionHeight] = useState(360);
   const danmakuPanelRef = useRef(null);
   const danmakuButtonRef = useRef(null);
@@ -253,20 +258,30 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     if (!selectionPanel) return;
     const stageDocument = stageRef.current?.ownerDocument || document;
     const stageWindow = stageDocument.defaultView || window;
-    const selected = selectionRef.current?.querySelector('[aria-current="true"], [aria-pressed="true"]');
-    selected?.focus({ preventScroll: true });
-    selected?.scrollIntoView({ block: 'nearest' });
+    const isRatePanel = selectionPanel === 'rate';
+    const panelRef = isRatePanel ? rateGroupRef : selectionRef;
+    if (!isRatePanel) {
+      const selected = panelRef.current?.querySelector('[aria-current="true"], [aria-pressed="true"]');
+      selected?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: 'nearest' });
+    }
     const measure = () => {
       const stage = stageRef.current?.getBoundingClientRect?.();
-      const controls = controlsRef.current?.getBoundingClientRect?.();
-      if (stage && controls) setSelectionHeight(Math.max(60, Math.min(440, controls.top - stage.top - 16)));
+      const anchor = (isRatePanel ? rateButtonRef : controlsRef).current?.getBoundingClientRect?.();
+      if (stage && anchor) {
+        setSelectionHeight(Math.max(60, Math.min(440, anchor.top - stage.top - 16)));
+        if (isRatePanel && ratePopoverRef.current) {
+          setRatePopoverOffset(Math.max(0, stage.left + 8 + ratePopoverRef.current.offsetWidth - anchor.right));
+        }
+      }
     };
-    const outside = event => { if (!selectionRef.current?.contains(event.target)) setSelectionPanel(null); };
+    const outside = event => { if (!panelRef.current?.contains(event.target)) setSelectionPanel(null); };
     const escape = event => {
       if (event.key !== 'Escape') return;
       event.preventDefault(); event.stopPropagation();
       setSelectionPanel(null);
-      (selectionPanel === 'episodes' ? episodeButtonRef : qualityButtonRef).current?.focus();
+      const trigger = isRatePanel ? rateButtonRef : selectionPanel === 'episodes' ? episodeButtonRef : qualityButtonRef;
+      trigger.current?.focus();
     };
     measure();
     const Observer = stageWindow.ResizeObserver;
@@ -287,6 +302,9 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const toggleSelection = panel => {
     setMenuOpen(false); setDanmakuOpen(false);
     setSelectionPanel(open => open === panel ? null : panel);
+  };
+  const openRateSelection = () => {
+    if (selectionPanel !== 'rate') toggleSelection('rate');
   };
 
   const closeDanmaku = () => { setDanmakuOpen(false); (mobile ? menuButtonRef : danmakuButtonRef).current?.focus(); };
@@ -386,8 +404,33 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <PictureInPicture size={18} />
         </button>
         {mobile ? <select data-player-menu className="player-controls-rate" aria-label={t("播放速度")} value={rate} onChange={event => { idleDeadlineRef.current = Date.now() + controlsIdleMs; event.currentTarget.blur(); onRateChange(Number(event.target.value)); }}>
-          {Array.from({ length: 16 }, (_, index) => (index + 1) / 4).map(value => <option key={value} value={value}>{t(value)}×</option>)}
-        </select> : <button type="button" data-player-control className="player-controls-rate" aria-label={t("增加播放速度")} title={t(`播放速度 ${rate}×，点击增加 0.25 倍，4 倍后回到 1 倍`)} onClick={() => onRateChange(rate >= 4 ? 1 : Math.min(4, rate + 0.25))}>{t(rate)}×</button>}
+          {playbackRates.map(value => <option key={value} value={value}>{t(value)}×</option>)}
+        </select> : (
+          <div className="player-controls-rate-group" data-player-menu ref={rateGroupRef}
+            onPointerEnter={event => { if (event.pointerType === 'mouse') openRateSelection(); }}
+            onPointerLeave={event => {
+              if (event.pointerType === 'mouse' && selectionPanel === 'rate' && !event.currentTarget.querySelector(':focus-visible')) setSelectionPanel(null);
+            }}
+            onBlur={event => {
+              if (selectionPanel === 'rate' && !event.currentTarget.contains(event.relatedTarget)) setSelectionPanel(null);
+            }}>
+            <button type="button" ref={rateButtonRef} className="player-controls-rate" aria-label={`${t("播放速度")} ${rate}×`}
+              aria-haspopup="dialog" aria-expanded={selectionPanel === 'rate'} onClick={openRateSelection}>{t(rate)}×</button>
+            {selectionPanel === 'rate' && (
+              <div className="player-controls-popover player-rate-popover" ref={ratePopoverRef} role="dialog" aria-label={t("播放速度")}
+                style={{ maxHeight: selectionHeight, right: -ratePopoverOffset }}>
+                {playbackRates.map(value => (
+                  <button type="button" key={value} aria-pressed={value === rate}
+                    onClick={event => {
+                      if (event.detail === 0) rateButtonRef.current?.focus();
+                      setSelectionPanel(null);
+                      onRateChange(value);
+                    }}>{t(value)}×</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="player-controls-options" data-player-menu ref={menuRef}>
           <button type="button" ref={menuButtonRef} aria-label={t("更多播放选项")} title={t("更多播放选项")} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => { setDanmakuOpen(false); setSelectionPanel(null); setMenuOpen(open => !open); }}>
             <Icon><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></Icon>
@@ -410,7 +453,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
               {onToggleAutoDelete && <button type="button" aria-pressed={autoDelete} disabled={playbackSettingsBusy} onClick={onToggleAutoDelete}>{t("看完自动删 · ")}{t(autoDelete ? '开' : '关')}</button>}
             </>}
             {!mobile && <label>{t("播放速度")}<select ref={speedRef} aria-label={t("播放速度")} value={rate} onChange={event => onRateChange(Number(event.target.value))}>
-              {Array.from({ length: 16 }, (_, index) => (index + 1) / 4).map(value => <option key={value} value={value}>{t(value)}×</option>)}
+              {playbackRates.map(value => <option key={value} value={value}>{t(value)}×</option>)}
             </select></label>}
             <label className="player-picture-mode">{t("画面模式")}<select aria-label={t("画面模式")} aria-describedby="picture-mode-hint" value={pictureMode} onChange={event => onPictureModeChange(event.target.value)}>
               <option value="fit">{t("适应窗口")}</option>

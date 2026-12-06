@@ -53,6 +53,21 @@
 .player-controls-selection > button { font-size: 13px; padding-inline: 10px; white-space: nowrap; }
 .player-controls-selection > button[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
 .player-controls-popover { position: absolute; right: 14px; bottom: calc(100% + 4px); width: min(360px, calc(100% - 28px)); padding: 16px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; background: rgba(28, 29, 31, .97); color: #f5f5f5; box-shadow: 0 8px 30px rgba(0, 0, 0, .28); scrollbar-color: #737477 transparent; scrollbar-width: thin; }
+.player-controls-rate-group { position: relative; flex-shrink: 0; }
+.player-controls-rate[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
+.player-controls .player-rate-popover {
+  bottom: 100%;
+  width: 204px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.player-controls .player-rate-popover button { min-width: 0; min-height: 32px; padding: 3px; }
+.player-rate-popover button[aria-pressed="true"] { background: #4a292e; color: #ffc1c6; }
+.player-rate-popover button:focus-visible { outline-offset: -2px; }
 .player-popover-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; font-size: 15px; }
 .player-episode-popover { display: flex; flex-direction: column; overflow: hidden; }
 .player-episode-popover .player-popover-heading { flex-shrink: 0; }
