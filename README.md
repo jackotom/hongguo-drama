@@ -55,28 +55,29 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current Release: v8.7** (internal `8.7.0`, desktop build `8.7.1`).
+**Current Release: v8.8** (internal `8.8.0`, desktop build `8.8.1`).
 
-Highlights in v8.7:
+Highlights in v8.8:
 
-- Added **Find previous season** alongside **Find next season** under **Reviews & favorites** (#228): matches same-source, exact base titles with lower season numbers (ordered nearest-first) and supplements the missing previous season when a short title returns noisy search results, while short-circuiting season 1 without unnecessary requests.
+- Added **macOS unsigned in-app self-replace updater**: after SHA512 verification of the downloaded update ZIP, unsigned/ad-hoc macOS builds verify bundle ID, version, executable, and architecture in a same-volume staging folder, atomically swap the `.app` with automatic rollback on failure, clear quarantine attributes, and relaunch automatically (takes effect for future upgrades once v8.8 is installed).
+- Includes v8.7's **Find previous season** under **Reviews & favorites** (#228).
 - Unified four-platform builds via GitHub Actions (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage).
 
-| Platform | v8.7 Assets | Notes |
+| Platform | v8.8 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/Hongguo-8.7-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/Hongguo-8.7-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/Hongguo-8.8-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/Hongguo-8.8-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-downloader-8.8-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v8.7 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v8.7) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/SHA256SUMS.txt) · [Exact Source](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-drama-8.7-source.zip).
+[v8.8 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v8.8) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/SHA256SUMS.txt) · [Exact Source](https://github.com/jackotom/hongguo-drama/releases/download/v8.8/hongguo-drama-8.8-source.zip).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v8.7 is unsigned / unnotarized)**
+> **macOS (v8.8 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -89,7 +90,7 @@ Highlights in v8.7:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-8.7-linux-x64.AppImage && ./hongguo-downloader-8.7-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-8.8-linux-x64.AppImage && ./hongguo-downloader-8.8-linux-x64.AppImage` |
 
 ## Quick Start
 

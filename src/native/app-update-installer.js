@@ -1,6 +1,6 @@
 const { availableRelease } = require('./app-update');
 
-function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit }) {
+function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, macSelfReplace = null }) {
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -12,7 +12,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   updater.setFeedURL({ provider: 'github', owner: 'jackotom', repo: 'hongguo-drama' });
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
-  let nativeInstallListener = null, nativeReadyVersion = null;
+  let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '';
   const getState = () => ({ ...state });
   const update = patch => { state = { ...state, ...patch }; emit(getState()); };
   const fail = error => ({ success: false, error, state: getState() });
@@ -20,6 +20,10 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     if (state.status !== 'downloading' || !isEnabled()) return;
     const percent = Math.max(0, Math.min(100, Math.floor(Number(progress.percent) || 0)));
     if (percent !== state.percent) update({ percent });
+  });
+  updater.on('update-downloaded', info => {
+    if (state.status !== 'downloading' || operationGeneration !== generation || !isEnabled()) return;
+    if (typeof info?.downloadedFile === 'string' && info.downloadedFile) downloadedFile = info.downloadedFile;
   });
   updater.on('error', () => {
     if (!['checking', 'downloading', 'installing'].includes(state.status) || !isEnabled()) return;
@@ -33,6 +37,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     generation++;
     clearNativeInstall();
     nativeReadyVersion = null;
+    downloadedFile = '';
     update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false });
     cancellationToken?.cancel();
     return { success: true, state: getState() };
@@ -49,6 +54,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     if (state.downloaded && state.version === expectedVersion) return Promise.resolve({ success: true, state: getState() });
     const request = ++generation;
     operationGeneration = request;
+    downloadedFile = '';
     update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
     operation = (async () => {
       try {
@@ -61,13 +67,15 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
         }
         cancellationToken = result.cancellationToken;
         update({ status: 'downloading' });
-        await updater.downloadUpdate(cancellationToken);
+        const files = await updater.downloadUpdate(cancellationToken);
         if (request !== generation || !isEnabled()) return fail('更新已取消。');
+        if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
         // Only this operation's verified completion can make the update installable.
         update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
         return { success: true, state: getState() };
       } catch (_) {
         if (request !== generation || !isEnabled()) return fail('更新已取消。');
+        downloadedFile = '';
         update({ status: 'error', error: '更新下载或校验失败，请检查网络后重试。' });
         return fail(state.error);
       }
@@ -83,6 +91,28 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     if (!isEnabled() || state.status !== 'installing') return;
     const blocked = installBlocker();
     if (blocked) { update({ status: 'downloaded', error: blocked }); return; }
+    if (macSelfReplace && macSelfReplace.shouldUse?.()) {
+      const installGen = generation;
+      const version = state.version;
+      updater.closeServerIfExists?.();
+      Promise.resolve().then(() => macSelfReplace.install({
+        zipPath: downloadedFile,
+        expectedVersion: version,
+        canProceed: () => {
+          if (installGen !== generation || !isEnabled() || state.status !== 'installing') return false;
+          const lateBlock = installBlocker();
+          if (lateBlock) { update({ status: 'downloaded', error: lateBlock }); return false; }
+          return true;
+        },
+      })).catch(err => {
+        if (installGen !== generation || !isEnabled() || state.status !== 'installing') return;
+        const message = typeof err?.userMessage === 'string' && err.userMessage
+          ? err.userMessage
+          : '安装更新失败，当前版本仍可使用。请重试或前往发布页下载安装。';
+        update({ status: 'error', error: message });
+      });
+      return;
+    }
     try {
       if (updater.nativeUpdater && nativeReadyVersion !== state.version) {
         const version = state.version;

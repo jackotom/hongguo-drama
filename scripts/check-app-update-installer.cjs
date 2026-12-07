@@ -183,4 +183,57 @@ function macFixture() {
   assert.equal((await syncFailure.controller.download('1.81')).success, false);
   assert.equal(syncChecks, 2, 'synchronous check failure must release the operation before retry');
   console.log('PASS retry: synchronous updater checks cannot leave a completed operation locked');
+
+  // Unsigned macOS self-replace path: bypasses Squirrel.Mac and passes verified downloadedFile.
+  const selfMac = new EventEmitter();
+  const selfCalls = [];
+  let serverClosed = 0, nativeChecked = 0, nativeQuit = 0;
+  selfMac.setFeedURL = () => {};
+  selfMac.closeServerIfExists = () => { serverClosed++; };
+  selfMac.nativeUpdater = new EventEmitter();
+  selfMac.nativeUpdater.checkForUpdates = () => { nativeChecked++; };
+  selfMac.nativeUpdater.quitAndInstall = () => { nativeQuit++; };
+  selfMac.checkForUpdates = async () => ({ updateInfo: { version: '1.81.0' }, cancellationToken: { cancel() {} } });
+  selfMac.downloadUpdate = async () => {
+    selfMac.emit('update-downloaded', { version: '1.81.0', downloadedFile: '/tmp/verified-1.81.zip' });
+    return [];
+  };
+  let failSelfOnce = true;
+  const selfController = createUpdateInstaller({
+    updater: selfMac,
+    currentVersion: '1.80.0',
+    isEnabled: () => true,
+    installBlocker: () => '',
+    emit: () => {},
+    macSelfReplace: {
+      shouldUse: () => true,
+      install: async payload => {
+        selfCalls.push({ zipPath: payload.zipPath, expectedVersion: payload.expectedVersion });
+        if (failSelfOnce) {
+          failSelfOnce = false;
+          const err = new Error('PRIVATE_PATH_LEAK');
+          err.userMessage = '当前安装目录没有写入权限，请前往发布页手动下载安装。';
+          throw err;
+        }
+        assert.equal(payload.canProceed(), true);
+        return { handedOff: true };
+      },
+    },
+  });
+  assert.equal((await selfController.download('1.81')).success, true);
+  assert.equal(selfController.install().success, true);
+  await tick(); await tick();
+  assert.equal(selfController.getState().status, 'error');
+  assert.equal(selfController.getState().error, '当前安装目录没有写入权限，请前往发布页手动下载安装。');
+  assert.ok(!selfController.getState().error.includes('PRIVATE_PATH_LEAK'));
+  assert.equal(selfController.install().success, true);
+  await tick(); await tick();
+  assert.deepEqual(selfCalls, [
+    { zipPath: '/tmp/verified-1.81.zip', expectedVersion: '1.81' },
+    { zipPath: '/tmp/verified-1.81.zip', expectedVersion: '1.81' },
+  ]);
+  assert.equal(serverClosed, 2);
+  assert.equal(nativeChecked, 0, 'unsigned macOS self-replace must never invoke Squirrel.Mac');
+  assert.equal(nativeQuit, 0);
+  console.log('PASS unsigned Mac self-replace: bypasses Squirrel.Mac, passes verified zip, sanitizes errors, and supports retry');
 })().catch(error => { console.error(error); process.exitCode = 1; });

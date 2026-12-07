@@ -62,12 +62,22 @@ function registerAppUpdateIpc({
         if (matchesProxyAuth(authInfo)) callback(proxyManager.activeAuth.username, proxyManager.activeAuth.password);
         else callback();
       });
+      const macSelfReplace = proc.platform === 'darwin'
+        ? require('./mac-unsigned-updater').createMacUnsignedUpdater({
+          execPath: proc.execPath,
+          pid: proc.pid,
+          platform: proc.platform,
+          arch: proc.arch,
+          quitApp: () => app.quit(),
+        })
+        : null;
       installer = require('./app-update-installer').createUpdateInstaller({
         updater,
         currentVersion: APP_VERSION,
         isEnabled: () => !IS_PREVIEW && getCurrentSettings().app_updates_enabled !== false,
         installBlocker: getInstallBlocker,
         emit: state => sendToRenderer('app-update-state', state),
+        macSelfReplace,
       });
       setAppUpdateInstallerRef(installer);
     }
