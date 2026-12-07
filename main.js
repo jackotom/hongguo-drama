@@ -1943,9 +1943,10 @@ ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => 
   const entry = seriesRegistry.find(item => String(item.series_id) === String(seriesId));
   if (!entry) return { success: false, results: [], error: '未找到该剧档案，请先打开剧集详情。' };
   const deadline = Date.now() + 22000;
+  const direction = options?.direction === 'prev' ? 'prev' : 'next';
   return seriesSearch.findSeriesSequels(entry, seriesRegistry.filter(item => !item.forgotten),
     (kw, call) => searchAtSource(kw, { source: watchHistory.sourceOf(String(entry.series_id)), deadline, ...(call || {}) }),
-    { localOnly: options?.localOnly === true, deadline });
+    { localOnly: options?.localOnly === true, direction, deadline });
 });
 
 // 搜索选中某部剧后，拉取完整分集并登记档案

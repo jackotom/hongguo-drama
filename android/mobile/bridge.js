@@ -251,10 +251,12 @@ Object.assign(api, {
     await api.savePlaybackPosition(id,ep.vid_index,row.currentTime,{duration:row.duration});
     return api.playSeries({seriesId:String(id),vidIndex:ep.vid_index,resume:true});
   }),
-  findSeriesSequels: guarded(async id => {
+  findSeriesSequels: guarded(async (id, options = {}) => {
     const series = seriesFor(id); if (!series) throw new Error('剧集未登记');
+    const isPrev = options?.direction === 'prev';
+    if (isPrev && history.seasonOf(series) <= 1) return { success:true, results:[], atFirstSeason:true };
     const result = await api.searchSeries(history.sequelKeyword(series));
-    return { success:true, results:history.findSequels(series,result.results || []) };
+    return { success:true, results:(isPrev ? history.findPrequels : history.findSequels)(series,result.results || []) };
   }),
   getPlaybackPosition: async id => clone(state.playback[id] || null),
   savePlaybackPosition: guarded(async (id, index, seconds, metadata) => {

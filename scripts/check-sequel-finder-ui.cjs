@@ -181,3 +181,49 @@ test('a hanging query times out with retry instead of spinning forever', async (
   await ui.flush();
   assert.doesNotMatch(ui.text(), /查询超时/);
 });
+
+test('previous-season discovery passes direction prev, shows prequel copy, and switches cleanly with next-season', async () => {
+  const ui = mount({
+    findSeriesSequels: async (id, options) => {
+      ui.calls.push(['find', id, options ? JSON.parse(JSON.stringify(options)) : null]);
+      return options?.direction === 'prev'
+        ? { success: true, results: [{ series_id: 'P', series_title: '烬九州第一季' }] }
+        : { success: true, results: [{ series_id: 'B', series_title: '烬九州第三季' }] };
+    },
+  });
+  await ui.flush();
+  assert.ok(ui.button('查找上一季'));
+  assert.ok(ui.button('查找下一季'));
+  await ui.button('查找上一季').props.onClick();
+  await ui.flush();
+  assert.deepEqual(ui.calls, [['find', 'A', { localOnly: true, direction: 'prev' }], ['find', 'A', { direction: 'prev' }]]);
+  assert.match(ui.text(), /可能的前作，请核对剧名/);
+  assert.ok(ui.find(node => node.type === 'button' && textOf(node).includes('烬九州第一季')));
+  assert.ok(ui.button('重新查找'));
+  assert.ok(ui.button('查找下一季'));
+
+  await ui.button('查找下一季').props.onClick();
+  await ui.flush();
+  assert.match(ui.text(), /可能的续作，请核对剧名/);
+  assert.ok(ui.find(node => node.type === 'button' && textOf(node).includes('烬九州第三季')));
+  assert.ok(ui.button('查找上一季'));
+});
+
+test('previous-season short-circuits when already at season 1 without remote call', async () => {
+  const ui = mount({
+    findSeriesSequels: async (id, options) => {
+      ui.calls.push(['find', id, options ? JSON.parse(JSON.stringify(options)) : null]);
+      return { success: true, results: [], atFirstSeason: true };
+    },
+  });
+  await ui.flush();
+  await ui.button('查找上一季').props.onClick();
+  await ui.flush();
+  assert.deepEqual(ui.calls, [['find', 'A', { localOnly: true, direction: 'prev' }]]);
+  assert.match(ui.text(), /当前已是第一季，没有上一季/);
+  assert.doesNotMatch(ui.text(), /暂未找到/);
+});
+
+function textOf(node) {
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : node?.children?.map(textOf).join('') || '';
+}

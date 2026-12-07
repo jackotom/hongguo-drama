@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { transformSync } = require('esbuild');
 const file = path.join(__dirname, '../src/native/series-search.js');
-const { findSequels } = require('../src/native/watch-history');
+const { findSequels, findPrequels } = require('../src/native/watch-history');
 const first = { series_id: '1000001', series_title: '双子房客' };
 const second = { series_id: '1000002', series_title: '双子房客第二季' };
 const third = { series_id: '1000003', series_title: '双子房客第三季' };
@@ -140,7 +140,57 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
       assert.equal(missing.success, false); assert.equal(calls.length, 0);
       const unsupported = await handlers['search-series']({}, '双子房客', { source: 'unknown' });
       assert.equal(unsupported.success, false); assert.equal(calls.length, 0);
+      hemaSeries[1].dismissed = false; hemaSeries[2].dismissed = false; hemaSeries[2].forgotten = false;
+      const localPrev = await handlers['find-series-sequels']({}, 'hema:3', { localOnly: true, direction: 'prev' });
+      assert.equal(localPrev.success, true);
+      assert.deepEqual(localPrev.results.map(item => item.series_id), ['hema:2', 'hema:1']);
+      const firstPrev = await handlers['find-series-sequels']({}, 'hema:1', { direction: 'prev' });
+      assert.equal(firstPrev.success, true); assert.equal(firstPrev.atFirstSeason, true); assert.deepEqual(firstPrev.results, []); assert.equal(calls.length, 0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  await check('prequel matching filters unrelated titles and orders nearest previous season first', () => {
+    const jin1 = { series_id: '2000001', series_title: '烬九州' };
+    const jin1Explicit = { series_id: '2000002', series_title: '烬九州第一季' };
+    const jin2 = { series_id: '2000003', series_title: '烬九州第二季' };
+    const jin3 = { series_id: '2000004', series_title: '烬九州第三季' };
+    const noise = [
+      { series_id: '2000010', series_title: '烬九州之风起' },
+      { series_id: '2000011', series_title: '九州风云' },
+      { series_id: '2000012', series_title: '烬九州番外' },
+      { series_id: 'hema:99', series_title: '烬九州' },
+      jin3,
+    ];
+    assert.deepEqual(findPrequels(jin3, [...noise, jin1, jin2, jin1Explicit]).map(item => item.series_id), ['2000003', '2000001', '2000002']);
+    assert.deepEqual(findPrequels(jin1, [jin2, jin3]), []);
+  });
+  await check('prequel search supplements missing previous season when base search is noisy and short-circuits season 1', async () => {
+    const jin1 = { series_id: '2000001', series_title: '烬九州第一季' };
+    const jin2 = { series_id: '2000002', series_title: '烬九州第二季' };
+    const calls = [];
+    const result = await searchModule().findSeriesSequels(jin2, [], async kw => {
+      calls.push(kw);
+      return ok(kw === '烬九州'
+        ? [{ series_id: '2000099', series_title: '九州异闻录' }, { series_id: '2000098', series_title: '烬九州番外' }]
+        : kw === '烬九州第一季' ? [jin1] : []);
+    }, { direction: 'prev' });
+    assert.deepEqual(calls, ['烬九州', '烬九州第一季', '烬九州第1季']);
+    assert.equal(result.success, true);
+    assert.deepEqual(result.results.map(item => item.series_id), [jin1.series_id]);
+
+    const gapCalls = [];
+    const gap = await searchModule().findSeriesSequels(fourth, [first], async kw => {
+      gapCalls.push(kw);
+      return ok(kw === '双子房客' ? [first, fourth] : kw === '双子房客第三季' ? [third] : []);
+    }, { direction: 'prev' });
+    assert.deepEqual(gapCalls, ['双子房客', '双子房客第三季', '双子房客第3季']);
+    assert.deepEqual(gap.results.map(item => item.series_id), [third.series_id, first.series_id]);
+
+    let firstCalls = 0;
+    const atFirst = await searchModule().findSeriesSequels(first, [second], async () => { firstCalls++; return ok([]); }, { direction: 'prev' });
+    assert.equal(firstCalls, 0);
+    assert.equal(atFirst.success, true);
+    assert.equal(atFirst.atFirstSeason, true);
+    assert.deepEqual(atFirst.results, []);
   });
   if (failures) process.exitCode = 1;
 })();

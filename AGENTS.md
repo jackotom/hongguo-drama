@@ -1,5 +1,11 @@
 # 红果短剧项目规则
 
+## 全云端构建、不再公证签名（2026-12-07 长期规则）
+
+- 用户已明确决定：**本项目以后不再进行 Apple Developer ID 签名与公证**。
+- 四平台附件（macOS arm64、macOS x64、Windows x64、Linux x64 AppImage）统一由 GitHub Actions 云端虚拟机构建（`.github/workflows/macos.yml`、`windows.yml`、`linux.yml`），并通过 `.github/workflows/upload-cloud-assets.yml` 直接校验并上传到 Draft Release，再统一公开并设 Latest；不再在本地构建、签名、公证或中转大文件。
+- 发行说明与 README 须如实标注 macOS 与 Windows 安装包为未签名／未公证版，并保留 `xattr -cr /Applications/红果短剧.app` 首次打开指引。
+
 ## 8.6 正式发行（2026-12-05）
 
 - 从公开 8.5 增加 0.1 至 8.6，内部 `8.6.0`、桌面构建 `8.6.1`，运行代码冻结 `49afb546db2a15e7e8c347cb97be89349f5fc9a1`，标签 `v8.6`，2026-12-05 正式公开并设 Latest；`v8.5` Release 与 Tag 已按用户要求删除。合并 PR #225（`@tenyi` 繁體中文（台灣）與 macOS 多語系名稱）、PR #226（`@GreenLv` macOS 播放兼容回退与 Anime4K 资源释放，关闭 #224），修复 #223（`@SunMoonStar2000` Linux Wayland 小窗消失）与封面预览破图；四平台（含未签名 macOS arm64/x64）全部由 GitHub Actions 云端构建并直传（详见 `docs/release-8.6.md`）。

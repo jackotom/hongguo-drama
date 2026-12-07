@@ -54,33 +54,30 @@
 
 ## 下载与安装
 
-**当前正式版：8.6**（内部 `8.6.0`，桌面构建 `8.6.1`）。
+**当前正式版：8.7**（内部 `8.7.0`，桌面构建 `8.7.1`）。
 
-本次更新修复了以下已知问题：
+本次更新内容（8.6 → 8.7）：
 
-- 新增**繁體中文（台灣）**語系與 macOS 多語系名稱支援（#225，感谢 [@tenyi](https://github.com/tenyi)）。
-- 修复 macOS 连播黑屏、反复转码，以及 Anime4K WebGPU 切集后的资源释放问题（#224、#226，感谢 [@GreenLv](https://github.com/GreenLv)）。
-- 修复 Linux Wayland 会话下开启隐身小窗后界面消失、无法唤回的问题（#223，感谢 [@SunMoonStar2000](https://github.com/SunMoonStar2000)）。
-- 修复发现页详情弹窗与观看记录中的封面预览破图。
-- 四平台统一由 GitHub Actions 云端构建并直传发行页。
+- 播放页底部「剧评与收藏」新增 **「查找上一季」** 选项（#228）：同来源精确按基础剧名筛选更低季数（离当前季最近的排在最前），短剧名搜索干扰多时自动补搜缺失的上一季，当前已在第一季时直接提示不发多余请求。
+- 四平台（含未签名／未公证 macOS arm64 与 x64、Windows x64、Linux x64 AppImage）统一由 GitHub Actions 云端构建并直传发行页。
 
-| 平台 | 8.6 正式附件 | 说明 |
+| 平台 | 8.7 正式附件 | 说明 |
 |---|---|---|
-| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/Hongguo-8.6-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/Hongguo-8.6-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-win-x64.zip) | 云端构建；EXE 未签名 |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
+| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/Hongguo-8.7-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/Hongguo-8.7-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-win-x64.zip) | 云端构建；EXE 未签名 |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-downloader-8.7-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
 
-[8.6 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v8.6) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/SHA256SUMS.txt) · [精确源码](https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-drama-8.6-source.zip)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
+[8.7 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v8.7) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/SHA256SUMS.txt) · [精确源码](https://github.com/jackotom/hongguo-drama/releases/download/v8.7/hongguo-drama-8.7-source.zip)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护；版本、兼容性与测试状态以该项目发布页为准，不计入本项目的四平台附件或验收。
 
 ### 首次启动与系统提示
 
 > [!WARNING]
-> **macOS 用户必看（v8.6 为未签名／未公证版）**
+> **macOS 用户必看（v8.7 为未签名／未公证版）**
 >
-> v8.6 的 **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
+> v8.7 的 **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
 >
 > 1. 打开下载的 `.dmg`，将 **红果短剧.app** 拖入 **应用程序（Applications）**。
 > 2. 打开 **终端（Terminal）**，执行：
@@ -92,7 +89,7 @@
 | 平台 | 首次启动方式 |
 | --- | --- |
 | **Windows** | 安装版与便携版 EXE 均未签名；如遇 Microsoft Defender SmartScreen 蓝色拦截弹窗，点击 **「更多信息」→「仍要运行」** 即可。 |
-| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-8.6-linux-x64.AppImage && ./hongguo-downloader-8.6-linux-x64.AppImage` |
+| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-8.7-linux-x64.AppImage && ./hongguo-downloader-8.7-linux-x64.AppImage` |
 
 ## 快速上手
 
