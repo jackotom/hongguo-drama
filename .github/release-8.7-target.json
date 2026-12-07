@@ -1,0 +1,13 @@
+{
+  "publicVersion": "8.7",
+  "internalVersion": "8.7.0",
+  "desktopBuild": "8.7.1",
+  "platforms": [
+    "macOS arm64 (unsigned)",
+    "macOS x64 (unsigned)",
+    "Windows x64",
+    "Linux x64 AppImage"
+  ],
+  "status": "published",
+  "frozenSha": "92ae25018c8afcab86e4628038e8ce9459bc2597"
+}
