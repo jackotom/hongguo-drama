@@ -172,5 +172,18 @@
   "本集取源失败（所选清晰度 {0}，未降级）：App：连接失败，请稍后重试。请重试或在官方 App 确认可播情况。": "Could not retrieve a source for this episode (selected quality: {0}; no downgrade): App: Connection failed. Try again later. Retry, or confirm playback in the official app.",
   "本集取源失败（所选清晰度 {0}，未降级）：App：匿名播放设备注册失败（连接失败），请检查网络，10 秒后重试。请重试或在官方 App 确认可播情况。": "Could not retrieve a source for this episode (selected quality: {0}; no downgrade): App: Anonymous playback device registration failed (Connection failed). Check your network and retry in 10 seconds. Retry, or confirm playback in the official app.",
   "本集取源失败（所选清晰度 {0}，未降级）：App：TLS 证书或握手失败，请稍后重试。请重试或在官方 App 确认可播情况。": "Could not retrieve a source for this episode (selected quality: {0}; no downgrade): App: TLS certificate verification or handshake failed. Try again later. Retry, or confirm playback in the official app.",
-  "本集取源失败（所选清晰度 {0}，未降级）：App：匿名播放设备注册失败（TLS 证书或握手失败），请检查网络，10 秒后重试。请重试或在官方 App 确认可播情况。": "Could not retrieve a source for this episode (selected quality: {0}; no downgrade): App: Anonymous playback device registration failed (TLS certificate verification or handshake failed). Check your network and retry in 10 seconds. Retry, or confirm playback in the official app."
+  "本集取源失败（所选清晰度 {0}，未降级）：App：匿名播放设备注册失败（TLS 证书或握手失败），请检查网络，10 秒后重试。请重试或在官方 App 确认可播情况。": "Could not retrieve a source for this episode (selected quality: {0}; no downgrade): App: Anonymous playback device registration failed (TLS certificate verification or handshake failed). Check your network and retry in 10 seconds. Retry, or confirm playback in the official app.",
+  "导入预览：{0}": "Import preview: {0}",
+  "可新增 {0} 条": "{0} to add",
+  "跳过重复 {0} 条": "{0} duplicates skipped",
+  "忽略无效 {0} 条": "{0} invalid skipped",
+  "超出上限忽略 {0} 条（最多 {1} 条）": "{0} over limit skipped (max {1})",
+  "已选 {0} / {1} 条": "{0} of {1} selected",
+  "当前自定义源数量已达上限（最多 {0} 条），请先移除不需要的来源后再导入。": "Custom source limit reached (max {0}). Remove unused sources before importing.",
+  "查看被忽略的条目原因（展示前 {0} 条）": "View skipped reasons (showing first {0})",
+  "确认导入 ({0})": "Import ({0})",
+  "已导入 {0} 个来源，可在搜索、发现和摇一摇中选择。": "Imported {0} sources. They are now available in Search, Discover, and Shake.",
+  "已导入 {0} 个来源（跳过重复 {1} 个，超出上限忽略 {2} 个）。": "Imported {0} sources ({1} duplicates skipped, {2} over limit skipped).",
+  "已导出 {0} 个来源至 {1}。文件含完整接口地址，分享前请留意是否包含私密参数。": "Exported {0} sources to {1}. The file contains full endpoint URLs; check for private query parameters before sharing.",
+  "已保存 {0} 个自定义源": "{0} saved custom sources"
 }

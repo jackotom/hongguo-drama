@@ -5,8 +5,165 @@ const { isPublicMediaUrl, webMediaRequestOptions } = require('./web-media-guard'
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 const ID = /^\d{1,30}$/;
 const USER_AGENT = 'Mozilla/5.0';
+const DIRECT_MEDIA_EXTENSIONS = /\.(mp4|m3u8|webm|mov|flv|ts|mkv)$/i;
+const NATIVE_FIRST_FORMATS = new Set(['mp4', 'hls', 'webm', 'mov']);
 const activeRequests = new Map();
 const plainText = value => typeof value === 'string' ? value.replace(/<[^>]*>/g, '').trim() : '';
+
+function decodeXmlPlainSegment(value) {
+  return String(value || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&(lt|gt|amp|quot|apos);/g, (_m, name) => ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[name] || ''));
+}
+
+// Keep CDATA literal text intact; decode XML entities only outside CDATA blocks.
+function decodeXmlEntities(value) {
+  const input = String(value || '');
+  let result = '';
+  let cursor = 0;
+  while (cursor < input.length) {
+    const start = input.indexOf('<![CDATA[', cursor);
+    if (start === -1) {
+      result += decodeXmlPlainSegment(input.slice(cursor));
+      break;
+    }
+    if (start > cursor) result += decodeXmlPlainSegment(input.slice(cursor, start));
+    const end = input.indexOf(']]>', start + 9);
+    if (end === -1) {
+      result += input.slice(start + 9);
+      break;
+    }
+    result += input.slice(start + 9, end);
+    cursor = end + 3;
+  }
+  return result;
+}
+
+// Linear-time tag scanner avoids catastrophic regex backtracking on malformed/unclosed XML.
+function scanXmlElements(xml, tagName, maxCount = 500) {
+  const lower = xml.toLowerCase();
+  const openToken = `<${tagName.toLowerCase()}`;
+  const closeToken = `</${tagName.toLowerCase()}>`;
+  const results = [];
+  let cursor = 0;
+  while (cursor < xml.length) {
+    const openPos = lower.indexOf(openToken, cursor);
+    if (openPos === -1) break;
+    const afterName = openPos + openToken.length;
+    const boundary = lower[afterName];
+    if (boundary && !/[\s>/]/.test(boundary)) {
+      cursor = afterName;
+      continue;
+    }
+    const openEnd = xml.indexOf('>', afterName);
+    if (openEnd === -1) break;
+    if (xml[openEnd - 1] === '/') {
+      cursor = openEnd + 1;
+      continue;
+    }
+    const closePos = lower.indexOf(closeToken, openEnd + 1);
+    if (closePos === -1) break;
+    results.push({
+      attrs: xml.slice(afterName, openEnd),
+      body: xml.slice(openEnd + 1, closePos),
+    });
+    cursor = closePos + closeToken.length;
+    if (results.length > maxCount) break;
+  }
+  return results;
+}
+
+function readXmlTag(xml, tagName) {
+  const [first] = scanXmlElements(xml, tagName, 1);
+  return first ? decodeXmlEntities(first.body).trim() : '';
+}
+
+function readXmlAttr(attrs, name) {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs || '');
+  return decodeXmlPlainSegment(match ? (match[1] ?? match[2] ?? '') : '').trim();
+}
+
+function parseMacCmsXml(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!text.startsWith('<')) return null;
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(text)) throw new Error('自定义源 XML 包含不受支持的声明');
+  const [listElement] = scanXmlElements(text, 'list', 1);
+  if (!listElement) return null;
+
+  const videoElements = scanXmlElements(listElement.body, 'video', 500);
+  if (videoElements.length > 500) throw new Error('自定义源返回的苹果 CMS 数据无效');
+  const list = videoElements.map(({ body: block }) => {
+    const flags = [];
+    const urls = [];
+    for (const dd of scanXmlElements(block, 'dd', 32).slice(0, 32)) {
+      const flag = readXmlAttr(dd.attrs, 'flag');
+      const content = decodeXmlEntities(dd.body).trim();
+      if (content) {
+        flags.push(flag);
+        urls.push(content);
+      }
+    }
+    return {
+      vod_id: readXmlTag(block, 'id'),
+      vod_name: readXmlTag(block, 'name'),
+      vod_pic: readXmlTag(block, 'pic'),
+      type_name: readXmlTag(block, 'type'),
+      vod_content: readXmlTag(block, 'des'),
+      vod_total: Number.parseInt(readXmlTag(block, 'note').replace(/[^\d]/g, ''), 10) || 0,
+      vod_play_from: flags.join('$$$'),
+      vod_play_url: urls.join('$$$'),
+    };
+  });
+
+  const classes = [];
+  const [classElement] = scanXmlElements(text, 'class', 1);
+  if (classElement) {
+    for (const ty of scanXmlElements(classElement.body, 'ty', 500).slice(0, 500)) {
+      classes.push({
+        type_id: readXmlAttr(ty.attrs, 'id'),
+        type_name: decodeXmlEntities(ty.body).trim(),
+      });
+    }
+  }
+
+  const pageAttr = readXmlAttr(listElement.attrs, 'page');
+  const pageCountAttr = readXmlAttr(listElement.attrs, 'pagecount');
+  const totalAttr = readXmlAttr(listElement.attrs, 'recordcount');
+  return {
+    code: 1,
+    page: pageAttr ? Number.parseInt(pageAttr, 10) : undefined,
+    pagecount: pageCountAttr ? Number.parseInt(pageCountAttr, 10) : 0,
+    total: totalAttr ? Number.parseInt(totalAttr, 10) : list.length,
+    list,
+    class: classes,
+  };
+}
+
+function parseMacCmsPayload(rawText) {
+  const trimmed = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (trimmed.startsWith('<')) {
+    const xmlData = parseMacCmsXml(trimmed);
+    if (!xmlData) throw new Error('自定义源返回的苹果 CMS 数据无效');
+    return xmlData;
+  }
+  let data;
+  try {
+    data = JSON.parse(trimmed);
+  } catch (_) {
+    throw Object.assign(new Error('自定义源未返回有效 JSON 或 XML'), { xmlFallbackEligible: true });
+  }
+  if (!data || Number(data.code) !== 1 || !Array.isArray(data.list) || data.list.length > 500) {
+    throw new Error('自定义源返回的苹果 CMS 数据无效');
+  }
+  return data;
+}
 
 function validateSource(draft) {
   if (!draft || typeof draft !== 'object') throw new Error('自定义源配置无效');
@@ -51,14 +208,17 @@ function cancelRequests(value) {
   if (requests) for (const controller of requests) controller.abort();
 }
 
-async function request(source, params, draft = false) {
+async function requestOnce(source, params, draft = false, formatMode = 'json') {
   const check = () => {
     if (!draft && assertEnabled(source.id).url !== source.url) throw new Error('来源配置已变更，请重新加载');
   };
   check();
   const url = new URL(source.url);
   for (const key of ['ac', 'pg', 't', 'wd', 'ids', 'at']) url.searchParams.delete(key);
-  for (const [key, value] of Object.entries({ ac: 'detail', at: 'json', ...params })) url.searchParams.set(key, String(value));
+  const query = { ac: 'detail', ...params };
+  if (formatMode === 'json') query.at = 'json';
+  else if (formatMode === 'xml') query.at = 'xml';
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
   const guard = webMediaRequestOptions(url.href);
   const controller = new AbortController();
   const requests = activeRequests.get(source.id) || new Set();
@@ -70,7 +230,7 @@ async function request(source, params, draft = false) {
       ...guard, adapter: 'http', timeout: 12000, signal: controller.signal,
       maxContentLength: 8 * 1024 * 1024, maxBodyLength: 1024,
       responseType: 'text', transformResponse: [data => data],
-      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+      headers: { Accept: formatMode === 'xml' ? 'application/xml, text/xml, */*' : 'application/json, application/xml, text/xml', 'User-Agent': USER_AGENT },
       lookup(hostname, options, callback) {
         try { check(); } catch (error) { callback(error); return; }
         guard.lookup(hostname, options, (error, ...result) => {
@@ -82,12 +242,7 @@ async function request(source, params, draft = false) {
       beforeRedirect(options, response, request) { check(); guard.beforeRedirect(options, response, request); },
     });
     check();
-    let data;
-    try { data = JSON.parse(response.data); } catch (_) { throw new Error('自定义源未返回有效 JSON'); }
-    if (!data || Number(data.code) !== 1 || !Array.isArray(data.list) || data.list.length > 500) {
-      throw new Error('自定义源返回的苹果 CMS 数据无效');
-    }
-    return data;
+    return parseMacCmsPayload(response.data);
   } catch (error) {
     // Never forward remote messages or Axios diagnostics containing signed URLs.
     if (/^(自定义源|该自定义源|来源配置)/.test(error.message)) throw error;
@@ -96,6 +251,20 @@ async function request(source, params, draft = false) {
   } finally {
     clearTimeout(timer); requests.delete(controller);
     if (!requests.size && activeRequests.get(source.id) === requests) activeRequests.delete(source.id);
+  }
+}
+
+async function request(source, params, draft = false) {
+  const prefersXml = /\/at\/xml\/?$/i.test(new URL(source.url).pathname)
+    || new URL(source.url).searchParams.get('at')?.toLowerCase() === 'xml';
+  if (prefersXml) return requestOnce(source, params, draft, 'xml');
+  try {
+    return await requestOnce(source, params, draft, 'json');
+  } catch (error) {
+    if (error.xmlFallbackEligible) {
+      return await requestOnce(source, params, draft, 'xml');
+    }
+    throw error;
   }
 }
 
@@ -169,17 +338,22 @@ function mediaLines(item) {
       if (split < 1) return null;
       const title = plainText(entry.slice(0, split)), value = entry.slice(split + 1).trim();
       if (!title || !isPublicMediaUrl(value)) return null;
-      const url = new URL(value), extension = url.pathname.match(/\.(mp4|m3u8)$/i)?.[1].toLowerCase();
+      const url = new URL(value), extension = url.pathname.match(DIRECT_MEDIA_EXTENSIONS)?.[1].toLowerCase();
       if (!extension) return null;
-      return { title, key: episodeKey(title), url: url.href, format: extension === 'm3u8' ? 'hls' : 'mp4', line: lineIndex, episode: episodeIndex };
+      return { title, key: episodeKey(title), url: url.href, format: extension === 'm3u8' ? 'hls' : extension, line: lineIndex, episode: episodeIndex };
     }).filter(Boolean),
   })).filter(line => line.episodes.length);
 }
 
 async function fetchEpisodeList(seriesId) {
   const { id, source, item } = await detail(seriesId);
-  const lines = mediaLines(item).sort((a, b) => b.episodes.length - a.episodes.length);
-  if (!lines.length) throw new Error('该剧没有可直接播放的 MP4 或 M3U8 分集，不支持网页解析');
+  const lines = mediaLines(item).sort((a, b) => {
+    const aNative = a.episodes.some(ep => NATIVE_FIRST_FORMATS.has(ep.format)) ? 1 : 0;
+    const bNative = b.episodes.some(ep => NATIVE_FIRST_FORMATS.has(ep.format)) ? 1 : 0;
+    if (b.episodes.length !== a.episodes.length) return b.episodes.length - a.episodes.length;
+    return bNative - aNative;
+  });
+  if (!lines.length) throw new Error('该剧没有可直接播放的视频直链分集，不支持网页解析');
   const normalized = normalizeItem(item, source), seen = new Set();
   const episodes = lines[0].episodes.filter(episode => {
     if (seen.has(episode.key)) return false; seen.add(episode.key); return true;
@@ -214,5 +388,5 @@ async function testCustomSource(draft) {
   } catch (error) { return { success: false, error: error.message }; }
 }
 
-module.exports = { validateSource, validateCustomSource: validateSource, testCustomSource, assertEnabled, cancelRequests,
+module.exports = { validateSource, validateCustomSource: validateSource, parseMacCmsXml, testCustomSource, assertEnabled, cancelRequests,
   fetchCatalog, browseList: fetchCatalog, searchSeries, fetchEpisodeList, fetchPlayUrlSingle };

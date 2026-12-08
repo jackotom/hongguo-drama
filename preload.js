@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveCustomSource: draft => ipcRenderer.invoke('save-custom-source',draft),
   deleteCustomSource: id => ipcRenderer.invoke('delete-custom-source',id),
   testCustomSource: draft => ipcRenderer.invoke('test-custom-source',draft),
+  pickCustomSourcesImportFile: () => ipcRenderer.invoke('pick-custom-sources-import-file'),
+  previewCustomSourcesImport: text => ipcRenderer.invoke('preview-custom-sources-import', text),
+  fetchCustomSourcesImportUrl: url => ipcRenderer.invoke('fetch-custom-sources-import-url', url),
+  importCustomSources: payload => ipcRenderer.invoke('import-custom-sources', payload),
+  exportCustomSources: () => ipcRenderer.invoke('export-custom-sources'),
   getMediaSources: () => ipcRenderer.invoke('get-media-sources'),
   setBuiltinSourceEnabled: (id, enabled) => ipcRenderer.invoke('set-builtin-source-enabled', id, enabled),
   onMediaSourcesChanged: cb => {

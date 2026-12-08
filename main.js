@@ -227,10 +227,21 @@ function deleteOnlineCacheEntry(key) {
 function checkCustomAccess(vid) {
   if (String(vid).startsWith('custom:')) require('./src/native/custom-source').assertEnabled(vid);
 }
+const REQUIRES_MP4_REMUX = new Set(['hls', 'webm', 'mov', 'flv', 'ts', 'mkv']);
+const needsMp4Remux = info => REQUIRES_MP4_REMUX.has(info?.format);
+
 async function prepareHlsFile(playInfo, output, options = {}) {
-  try { return await require('./src/native/hls-media').remuxHls({ url:playInfo.url, output, ffmpeg:resolveFfmpeg('ffmpeg'),
-    headers:{ ...(playInfo.userAgent ? {'User-Agent':playInfo.userAgent} : {}), ...(playInfo.referer ? {Referer:playInfo.referer} : {}) },
-    useProxy:!String(playInfo.vid).startsWith('custom:'), ...options, checkAccess:() => checkCustomAccess(playInfo.vid) }); }
+  const hlsMedia = require('./src/native/hls-media');
+  const common = {
+    url: playInfo.url, output, ffmpeg: resolveFfmpeg('ffmpeg'),
+    headers: { ...(playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {}), ...(playInfo.referer ? { Referer: playInfo.referer } : {}) },
+    useProxy: !String(playInfo.vid).startsWith('custom:'), ...options, checkAccess: () => checkCustomAccess(playInfo.vid),
+  };
+  try {
+    return playInfo.format === 'hls'
+      ? await hlsMedia.remuxHls(common)
+      : await hlsMedia.remuxDirectMedia({ ...common, extension: playInfo.format });
+  }
   catch (error) {
     checkCustomAccess(playInfo.vid);
     if (!options.signal?.aborted && !options.cancelToken?.reason) error.mediaRetryable = true;
@@ -1081,7 +1092,7 @@ async function executeHongguoDownload(task) {
       notifyQuality(Math.min(Number(playInfo.width), Number(playInfo.height)));
       task.progress = 0; task.receivedBytes = 0; task.totalBytes = 0;
       sendToRenderer('download-progress', { id, progress: 0, receivedBytes: 0, totalBytes: 0 });
-      if (playInfo.format === 'hls') {
+      if (needsMp4Remux(playInfo)) {
         await prepareHlsFile(playInfo,tmpPath,{cancelToken:source.token,onProgress:received => { task.receivedBytes = received; sendToRenderer('download-progress',{id,progress:0,receivedBytes:received,totalBytes:0}); }});
         task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
         await temporary.checkInput();
@@ -1603,6 +1614,110 @@ ipcMain.handle('delete-custom-source', async (_event,id) => {
 ipcMain.handle('test-custom-source', async (_event,draft) => {
   try { return await require('./src/native/custom-source').testCustomSource(draft); }
   catch (error) { return {success:false,error:error.message}; }
+});
+ipcMain.handle('pick-custom-sources-import-file', async () => {
+  try {
+    const { MAX_IMPORT_FILE_BYTES, planCustomSourceImport } = require('./src/native/custom-source-import');
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: '选择自定义播放源列表文件',
+      buttonLabel: '读取列表',
+      filters: [
+        { name: '播放源列表 (JSON / TXT / CSV)', extensions: ['json', 'txt', 'csv'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (selection.canceled || !selection.filePaths?.[0]) return { success: false, canceled: true };
+    const filePath = selection.filePaths[0];
+    let fh;
+    let rawText = '';
+    try {
+      fh = await fs.promises.open(filePath, 'r');
+      const stat = await fh.stat();
+      if (!stat.isFile()) return { success: false, error: '请选择有效的列表文件' };
+      if (stat.size > MAX_IMPORT_FILE_BYTES) return { success: false, error: '导入文件过大，单个文件请勿超过 1 MB' };
+      const buf = Buffer.allocUnsafe(MAX_IMPORT_FILE_BYTES + 1);
+      let offset = 0;
+      while (offset < buf.length) {
+        const { bytesRead } = await fh.read(buf, offset, buf.length - offset, null);
+        if (bytesRead <= 0) break;
+        offset += bytesRead;
+      }
+      if (offset > MAX_IMPORT_FILE_BYTES) return { success: false, error: '导入文件过大，单个文件请勿超过 1 MB' };
+      rawText = buf.subarray(0, offset).toString('utf8');
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+    const preview = planCustomSourceImport(rawText, getCurrentSettings().custom_sources || []);
+    return { success: true, fileName: path.basename(filePath), preview };
+  } catch (error) {
+    return { success: false, error: error.message || '读取导入文件失败，请检查文件格式' };
+  }
+});
+ipcMain.handle('preview-custom-sources-import', async (_event, rawText) => {
+  try {
+    const { planCustomSourceImport } = require('./src/native/custom-source-import');
+    const preview = planCustomSourceImport(rawText, getCurrentSettings().custom_sources || []);
+    return { success: true, preview };
+  } catch (error) {
+    return { success: false, error: error.message || '列表内容解析失败，请检查格式' };
+  }
+});
+ipcMain.handle('fetch-custom-sources-import-url', async (_event, rawUrl) => {
+  try {
+    if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。' };
+    const { fetchCustomSourceListFromUrl } = require('./src/native/custom-source-import');
+    const result = await fetchCustomSourceListFromUrl(rawUrl, getCurrentSettings().custom_sources || []);
+    return { success: true, fileName: result.sourceLabel, preview: result.preview };
+  } catch (error) {
+    return { success: false, error: error.message || '无法拉取订阅链接，请确认公网地址可访问' };
+  }
+});
+ipcMain.handle('import-custom-sources', async (_event, payload = {}) => {
+  try {
+    const { commitCustomSourceImport } = require('./src/native/custom-source-import');
+    const settings = getCurrentSettings();
+    const existing = settings.custom_sources || [];
+    const result = commitCustomSourceImport(existing, payload?.items, {
+      enableImported: payload?.enableImported !== false,
+      makeId: randomUUID,
+    });
+    if (result.addedCount > 0) {
+      store.saveSettings({ ...settings, custom_sources: result.nextSources });
+      for (const win of new Set([mainWindow, ...(BrowserWindow?.getAllWindows?.() || [])])) {
+        if (win?.webContents && !win.webContents.isDestroyed()) win.webContents.send('media-sources-changed');
+      }
+    }
+    return {
+      success: true,
+      addedCount: result.addedCount,
+      duplicateCount: result.duplicateCount,
+      invalidCount: result.invalidCount,
+      overflowCount: result.overflowCount,
+      maxTotal: result.maxTotal,
+      sources: result.nextSources,
+    };
+  } catch (error) {
+    return { success: false, error: error.message || '批量导入失败，请重试' };
+  }
+});
+ipcMain.handle('export-custom-sources', async () => {
+  try {
+    const sources = getCurrentSettings().custom_sources || [];
+    if (!sources.length) return { success: false, error: '当前没有可导出的自定义播放源' };
+    const { serializeCustomSourcesForExport } = require('./src/native/custom-source-import');
+    const selection = await dialog.showSaveDialog(mainWindow, {
+      title: '导出自定义播放源列表',
+      defaultPath: 'hongguo-custom-sources.json',
+      buttonLabel: '导出',
+      filters: [{ name: 'JSON 文件', extensions: ['json'] }],
+    });
+    if (selection.canceled || !selection.filePath) return { success: false, canceled: true };
+    await fs.promises.writeFile(selection.filePath, serializeCustomSourcesForExport(sources), 'utf8');
+    return { success: true, count: sources.length, fileName: path.basename(selection.filePath) };
+  } catch (error) {
+    return { success: false, error: error.message || '导出播放源列表失败，请检查保存路径权限' };
+  }
 });
 
 
@@ -3497,7 +3612,7 @@ function registerStreamProtocol() {
           if (session.mediaStarted && session.mediaIdentity !== identity) throw new Error('片源已变化，请重新连接播放');
         };
         checkIdentity();
-        if (playInfo.format === 'hls') {
+        if (needsMp4Remux(playInfo)) {
           if (!entry.hlsJob) {
             entry.hlsIdentity = identity;
             entry.hlsJob = trackOnlineWork(controller, (async () => {
@@ -3688,7 +3803,7 @@ async function fetchDecryptedEpisode(vid, onProgress, seriesId, playInfo, signal
 async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, signal, maxBytes = ONLINE_MAX_BYTES) {
   maxBytes = Math.min(maxBytes, ONLINE_MAX_BYTES);
   const tooLarge = () => Object.assign(new Error('本集过大，请下载后播放'), { code: 'MEDIA_TOO_LARGE' });
-  if (playInfo?.format === 'hls') throw new Error('HLS 视频必须先准备为本地媒体文件');
+  if (needsMp4Remux(playInfo)) throw new Error('非 MP4 流媒体必须先准备为本地 MP4 文件');
   if (!playInfo?.url) throw new Error(playInfo?.error || '未获取到有效播放地址');
   if (signal?.aborted) throw new Error('已取消播放');
   if (playInfo.contentKey && !/^[a-f\d]{32}$/i.test(playInfo.contentKey)) throw new Error('片源解密密钥格式无效');
@@ -3792,7 +3907,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
           const prepared = await withMediaRecovery(sourceVid,seriesId,{playInfo:checkedPlayInfo,quality,allowLowerQuality,
             content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
             const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
-            if (playInfo.format === 'hls') await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
+            if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
             else if (!prefetch && !playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
             else {
               entry.buffer = await fetchDecryptedEpisodeOnce(sourceVid,progress,seriesId,playInfo,controller.signal);
@@ -4207,7 +4322,7 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
         const playInfo = /^(custom|reelshort|dramabox):/.test(String(vid)) ? await hongguo.fetchPlayUrlSingle(String(vid),seriesId,{force:!!force,quality}) : null;
         tmpInput = path.join(getCompatDir(), `.tmp_${randomUUID()}.mp4`);
         if (playInfo) await withMediaRecovery(vid,seriesId,{playInfo,signal,quality},async candidate => {
-          if (candidate.format === 'hls') await prepareHlsFile(candidate,tmpInput,{signal});
+          if (needsMp4Remux(candidate)) await prepareHlsFile(candidate,tmpInput,{signal});
           else {
             const buf = await fetchDecryptedEpisodeOnce(String(vid),()=>{},seriesId,candidate,signal);
             checkCancelled(); fs.writeFileSync(tmpInput,buf);

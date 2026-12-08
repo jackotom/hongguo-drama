@@ -167,4 +167,135 @@ async function remuxHls({ url, output, ffmpeg, signal, cancelToken, request = re
     finally { diskJobs.delete(diskJob); }
   }
 }
-module.exports = { remuxHls };
+async function remuxDirectMedia({
+  url,
+  output,
+  ffmpeg,
+  extension = 'mkv',
+  signal,
+  cancelToken,
+  request = requestHls,
+  checkAccess = () => {},
+  headers = {},
+  onProgress,
+  tempCapacityBytes,
+  useProxy = true,
+}) {
+  if (!ffmpeg) throw new Error('未找到 FFmpeg，无法转换该视频格式');
+  webMediaRequestOptions(url);
+  const safeExt = /^(?:webm|mov|flv|ts|mkv)$/i.test(String(extension || '')) ? String(extension).toLowerCase() : 'mkv';
+  const controller = new AbortController();
+  let temporary, child, failure, killed, killTimer, spaceTimer, diskJob, writer, upstream;
+  let received = 0, lastProgress = 0, stagedBytes = 0, committedBytes = 0, remuxing = false;
+  let lastStatfsAt = 0, lastStatfsBytes = 0;
+  const capacityBytes = Number.isFinite(tempCapacityBytes) && tempCapacityBytes >= 0 ? tempCapacityBytes : Infinity;
+  const stopChild = () => {
+    if (!child || killed) return;
+    killed = true; child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
+  };
+  const fail = error => { failure ||= error; controller.abort(); stopChild(); };
+  const abort = () => fail(new Error('已取消视频格式转换'));
+  const check = () => {
+    if (signal?.aborted || cancelToken?.reason) abort();
+    if (failure) throw failure;
+    checkAccess();
+  };
+  const ensureCapacity = (extra, forceStatfs = false) => {
+    if (stagedBytes + extra > capacityBytes) throw new Error('视频暂存空间不足，已停止');
+    const now = Date.now();
+    if (!forceStatfs && extra > 0 && now - lastStatfsAt < 250 && stagedBytes + extra - lastStatfsBytes < 1024 * 1024) return;
+    lastStatfsAt = now;
+    lastStatfsBytes = stagedBytes + extra;
+    const stat = fs.statfsSync(temporary), free = Number(stat.bsize) * Number(stat.bavail);
+    const needed = [...diskJobs].filter(job => job.device === diskJob.device)
+      .reduce((sum, job) => sum + job.remaining(job === diskJob ? extra : 0), DISK_RESERVE);
+    if (!Number.isFinite(free) || free < needed) throw new Error('视频暂存或输出空间不足，已停止');
+  };
+  const runFfmpeg = args => new Promise((resolve, reject) => {
+    killed = false;
+    child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv() });
+    child.stderr.on('data', () => {});
+    child.once('error', () => reject(new Error('无法启动 FFmpeg')));
+    child.once('close', code => {
+      clearTimeout(killTimer);
+      child = null;
+      if (failure) reject(failure);
+      else if (code === 0) resolve();
+      else reject(new Error('视频封装转换失败'));
+    });
+    if (controller.signal.aborted) stopChild();
+  });
+
+  signal?.addEventListener('abort', abort, { once: true }); cancelToken?.subscribe(abort);
+  const deadline = setTimeout(() => fail(new Error('视频转换超时，请重试')), 10 * 60 * 1000);
+  try {
+    check();
+    const outputDir = path.dirname(output);
+    await fsp.mkdir(outputDir, { recursive: true });
+    temporary = await fsp.mkdtemp(path.join(outputDir, '.hongguo-remux-'));
+    diskJob = { device: fs.statSync(temporary).dev, remaining(extra = 0) {
+      const pending = Math.max(0, stagedBytes - committedBytes - (writer?.bytesWritten || 0));
+      let outputBytes = 0;
+      if (remuxing) { try { outputBytes = fs.statSync(output).size; } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+      return pending + extra + Math.max(0, Math.ceil((stagedBytes + extra) * 1.15) + 1024 * 1024 - outputBytes);
+    } };
+    diskJobs.add(diskJob);
+    if (!(capacityBytes > 0)) throw new Error('视频暂存空间不足');
+    ensureCapacity(0);
+
+    const localInput = path.join(temporary, `input.${safeExt}`);
+    upstream = await request(url, { signal: controller.signal, headers: { ...headers, 'Accept-Encoding': 'identity' }, useProxy });
+    check();
+    if (upstream.status !== 200) throw new Error('视频直链请求失败或内容不完整');
+    const contentType = String(upstream.headers['content-type'] || '');
+    if (/text\/html|application\/json|application\/xml|text\/xml/i.test(contentType)) throw new Error('视频直链返回了错误页面');
+    let bytes = 0;
+    upstream.data.on('data', chunk => {
+      try { ensureCapacity(chunk.length); }
+      catch (error) { fail(error); upstream.data.destroy(error); return; }
+      stagedBytes += chunk.length; bytes += chunk.length; received += chunk.length;
+      if (Date.now() - lastProgress >= 150) { onProgress?.(received); lastProgress = Date.now(); }
+    });
+    writer = fs.createWriteStream(localInput, { mode: 0o600 });
+    await pipeline(upstream.data, writer, { signal: controller.signal });
+    committedBytes = stagedBytes; writer = null;
+    if (!bytes || (Number(upstream.headers['content-length']) && bytes !== Number(upstream.headers['content-length']))) {
+      throw new Error('视频直链下载不完整');
+    }
+    onProgress?.(received);
+    check(); ensureCapacity(0);
+
+    remuxing = true;
+    spaceTimer = setInterval(() => { try { ensureCapacity(0); } catch (error) { fail(error); } }, 1000);
+    // Fast lossless remux first; fall back to H.264/AAC transcode only when source codecs cannot fit MP4.
+    try {
+      await runFfmpeg([
+        '-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file',
+        '-i', localInput, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output,
+      ]);
+    } catch (remuxError) {
+      if (failure || controller.signal.aborted) throw failure || remuxError;
+      try { fs.unlinkSync(output); } catch (_) {}
+      check();
+      await runFfmpeg([
+        '-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file',
+        '-i', localInput, '-map', '0:v:0', '-map', '0:a?',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-f', 'mp4', output,
+      ]);
+    }
+    check();
+    if (!fs.existsSync(output) || !fs.statSync(output).size) throw new Error('视频转换后没有生成有效 MP4');
+  } catch (error) {
+    try { fs.unlinkSync(output); } catch (_) {}
+    throw failure || error;
+  } finally {
+    upstream?.data?.destroy();
+    clearTimeout(deadline); clearTimeout(killTimer); clearInterval(spaceTimer);
+    signal?.removeEventListener('abort', abort); cancelToken?.unsubscribe(abort); controller.abort();
+    try { if (temporary) await fsp.rm(temporary, { recursive: true, force: true }); }
+    finally { diskJobs.delete(diskJob); }
+  }
+}
+
+module.exports = { remuxHls, remuxDirectMedia };
