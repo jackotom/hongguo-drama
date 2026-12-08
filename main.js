@@ -6053,4 +6053,3 @@ app.on('before-quit', event => {
     else dialog.showErrorBox('退出未完成', '任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。');
   });
 });
-

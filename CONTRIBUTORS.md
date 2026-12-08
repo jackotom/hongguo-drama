@@ -164,4 +164,3 @@
 本轮公开查询快照随源码及桌面包保存在 `src/native/community-credits.json`；当前查询未返回的历史贡献继续在本文及NOTICE保留。既有上游、组件和算法作者的署名继续保留在 README、NOTICE、THIRD-PARTY-NOTICES.md 及相应许可文件中。
 
 GitHub 仓库右侧 Contributors 由平台根据实际提交历史生成，无法通过这份名单指定。Issue 反馈者和未采用 PR 的作者在此公开致谢，不伪造提交作者、共同作者或合并记录。
-

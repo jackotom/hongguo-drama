@@ -1,5 +1,9 @@
 # 红果短剧项目规则
 
+## 8.9 正式发行（2026-12-08）
+
+- 从公开 8.8 增加 0.1 至 8.9，内部 `8.9.0`、桌面构建 `8.9.1`，运行代码冻结 `94f4deadb5af1d62da8afad6da2490cf84d4b434`，标签 `v8.9`，2026-12-08 正式公开并设 Latest。新增自定义播放源批量导入与导出（#229，支持本地文件、公网订阅链接与粘贴列表、预览勾选确认、防 SSRF / 流式 1 MB 限流与增量去重）、苹果 CMS V10 XML 自动兼容（线性防 ReDoS / XXE）与多格式直链（WebM/FLV/TS/MKV/MOV）本地 FFmpeg 自动重封装为标准 MP4；四平台全部由 GitHub Actions 云端构建并直传（详见 `docs/release-8.9.md`）。
+
 ## 8.8 正式发行（2026-12-07）
 
 - 从公开 8.7 增加 0.1 至 8.8，内部 `8.8.0`、桌面构建 `8.8.1`，运行代码冻结 `7b0008868fb32d4f83dc0863638b56382d3e4cfa`，标签 `v8.8`，2026-12-07 正式公开并设 Latest。新增 macOS 未签名应用内自替换更新（`src/native/mac-unsigned-updater.js`，绕开 `Squirrel.Mac` 强制签名校验，SHA512 + Bundle ID/版本/架构校验 + 原子替换回滚 + 自动清 `xattr` 重启）；四平台全部由 GitHub Actions 云端构建并直传（详见 `docs/release-8.8.md`）。
