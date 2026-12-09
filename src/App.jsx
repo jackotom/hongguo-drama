@@ -1,7 +1,7 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Film, Download, Settings, Play, Home, Search, Clock, User } from './components/icons';
+import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
@@ -48,6 +48,9 @@ export default function App({ platformPages = {} }) {
   const [episodesOpen, setEpisodesOpen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
+  const [lightsOffEnabled, setLightsOffEnabled] = useState(false);
+  const [lightsDimmed, setLightsDimmed] = useState(false);
+  const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
   const layoutLock = useRef(false);
   const [page, setPage] = useState('browse');
   const pageRef = useRef('browse');
@@ -69,9 +72,41 @@ export default function App({ platformPages = {} }) {
   useEffect(() => {
     window.electronAPI.getWindowLayout?.().then(setLayout);
     window.electronAPI.getAlwaysOnTop?.().then(setAlwaysOnTop);
+    window.electronAPI.getSettings?.().then((settings) => {
+      if (settings) setLightsOffEnabled(!mobile && settings.lights_off_mode === true);
+    }).catch(() => {});
     window.electronAPI.getAppInfo().then((info) => {
       setAppInfo(info);
     });
+  }, [mobile]);
+
+  useEffect(() => {
+    if (typeof window.addEventListener !== 'function') return undefined;
+    const sync = (event) => {
+      const s = event?.detail;
+      if (!s || !Object.hasOwn(s, 'lights_off_mode')) return;
+      setLightsOffEnabled(!mobile && s.lights_off_mode === true);
+    };
+    window.addEventListener('hongguo-playback-settings', sync);
+    return () => window.removeEventListener?.('hongguo-playback-settings', sync);
+  }, [mobile]);
+
+  useEffect(() => {
+    if (page !== 'player' || !lightsOffEnabled || stealthMode) setLightsDimmed(false);
+  }, [page, lightsOffEnabled, stealthMode]);
+
+  useEffect(() => {
+    if (!lightsDimmed) {
+      setLightsButtonSettled(false);
+      return undefined;
+    }
+    setLightsButtonSettled(false);
+    const timer = setTimeout(() => setLightsButtonSettled(true), 1000);
+    return () => clearTimeout(timer);
+  }, [lightsDimmed]);
+
+  const toggleLightsDimmed = useCallback((nextValue) => {
+    setLightsDimmed(prev => (typeof nextValue === 'boolean' ? nextValue : !prev));
   }, []);
 
   useEffect(() => window.electronAPI.onStorageError?.((data) => {
@@ -128,7 +163,7 @@ export default function App({ platformPages = {} }) {
       case 'browse':
         return <Browse active={page === id} onNavigate={navigate} />;
       case 'player':
-        return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} /> : null;
+        return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
       case 'calendar':
@@ -234,6 +269,12 @@ export default function App({ platformPages = {} }) {
               }}>{t(actionsHidden || borderless && layout === 'portrait' ? '显示按钮' : '隐藏按钮')}</button>}
             {page === 'player' && layout === 'portrait' && <button className="btn btn-outline btn-sm borderless-toggle" aria-pressed={borderless}
               onClick={() => setBorderless(value => !value)}>{t(borderless ? '恢复边框' : '去掉边框')}</button>}
+            {!mobile && page === 'player' && lightsOffEnabled && <button type="button" className={`btn btn-outline btn-sm lights-toggle ${lightsDimmed ? 'lights-toggle-on' : ''} ${lightsDimmed && lightsButtonSettled ? 'lights-toggle-settled' : ''}`}
+              aria-pressed={lightsDimmed} aria-label={t(lightsDimmed ? '开灯' : '关灯')}
+              title={t(lightsDimmed ? '开灯（恢复周围亮度，也可按 Esc）' : '关灯：压暗周边界面，聚焦画面')}
+              onClick={() => toggleLightsDimmed(!lightsDimmed)}>
+              {lightsDimmed ? <Sun size={15} /> : <Moon size={15} />}{t(lightsDimmed ? '开灯' : '关灯')}
+            </button>}
             <button className="btn btn-outline btn-sm pin-toggle" aria-pressed={alwaysOnTop} disabled={pinBusy}
               aria-label={t(alwaysOnTop ? '取消置顶' : '置顶')} title={t(alwaysOnTop ? '取消置顶' : '置顶')}
               onClick={async () => {

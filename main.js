@@ -49,6 +49,7 @@ const { boundedSignal, throwIfAborted } = require('./src/native/request-signal')
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./src/native/download-quality');
 const { decryptInWorker } = require('./src/native/decrypt-worker.cjs');
 const { convertBytevc2 } = require('./src/native/bytevc2');
+const { createCompatQueue } = require('./src/native/compat-queue');
 const hardwareEncoding = require('./src/native/hardware-encoder');
 const { createDownloadTemporary, downloadTemporaryOwner, inspectDownloadTemporary, cleanupDownloadTemporary } = require('./src/native/download-temporary');
 const { readFileIdentity, readFileIdentityAsync, sameFileObject } = require('./src/native/file-identity');
@@ -274,6 +275,10 @@ function getDefaultSettings() {
     auto_delete_watched: false,
     // 兼容模式：本机无法解码 HEVC 时自动转码为 H.264（解决「黑屏有声」）
     compat_mode: true,
+    // 缓存后续剧集时在后台预转码为 H.264（默认关闭）
+    background_compat_transcode: false,
+    // 播放页关灯模式：压暗周围界面（默认关闭）
+    lights_off_mode: false,
     fast_conversion: false,
     cache_next_episode: true,
     picture_in_picture_mode: 'custom',
@@ -354,6 +359,8 @@ function getCurrentSettings() {
   const merged = { ...getDefaultSettings(), ...saved };
   merged.stealth_wake_region = normalizeStealthWakeRegion(merged.stealth_wake_region);
   merged.fast_conversion = merged.fast_conversion === true;
+  merged.lights_off_mode = merged.lights_off_mode === true;
+  merged.background_compat_transcode = merged.background_compat_transcode === true;
   // 保证并发数合法
   const mc = parseInt(merged.max_concurrent, 10);
   MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 10 ? mc : 3;
@@ -4206,12 +4213,45 @@ async function pickH264Encoder(ffmpegPath, task) {
  */
 const compatPreparing = new Map();
 const compatRequests = new Map();
+const compatQueue = createCompatQueue();
 let compatClearing = null;
 const compatCancelled = () => ({ success: false, cancelled: true, error: '已取消转码' });
+function hasForegroundCompatRequest(job) {
+  if (!job?.requests) return true;
+  for (const request of job.requests.values()) {
+    if (!request.cancelled && !request.prefetch) return true;
+  }
+  return false;
+}
 function cancelCompatJob(job) {
   job.cancelled = true;
   job.controller.abort();
 }
+ipcMain.handle('check-compat-cache', async (_event, payload = {}) => {
+  if (!payload.seriesId || payload.vidIndex == null) return { success: false, ready: false };
+  let out;
+  try { out = compatPathFor(payload.seriesId, payload.vidIndex, playbackQuality(payload.quality, payload.vid || payload.seriesId)); }
+  catch (error) { return { success: false, ready: false, error: safeErrorText(error.message) }; }
+  try {
+    if (isRegularFile(out)) {
+      const stat = fs.statSync(out);
+      if (stat.size > 1024 * 100) {
+        try { fs.utimesSync(out, new Date(), new Date()); } catch (_) {}
+        return { success: true, ready: true, url: localPlayUrl(out, () => isRegularFile(out)), size: stat.size, cached: true };
+      }
+    }
+  } catch (_) {}
+  return { success: true, ready: false };
+});
+ipcMain.handle('promote-transcode-for-playback', async (_event, payload = {}) => {
+  const request = payload.requestId ? compatRequests.get(String(payload.requestId)) : null;
+  if (!request || request.cancelled) return { success: true, promoted: false };
+  request.prefetch = false;
+  if (request.job?.progress) {
+    sendToRenderer('transcode-progress', { ...request.job.progress, requestId: request.requestId });
+  }
+  return { success: true, promoted: true };
+});
 ipcMain.handle('cancel-transcode-for-playback', async (_event, payload = {}) => {
   if (!payload.seriesId || payload.vidIndex == null) return { success: false };
   let key;
@@ -4234,14 +4274,19 @@ ipcMain.handle('transcode-for-playback', async (event, payload = {}) => {
   try { key = compatPathFor(payload.seriesId, payload.vidIndex, playbackQuality(payload.quality, payload.vid || payload.seriesId)); }
   catch (error) { return { success: false, error: error.message }; }
   const requestId = String(payload.requestId || randomUUID());
+  const prefetch = payload.prefetch === true;
   const existing = compatRequests.get(requestId);
-  if (existing) return existing.key === key ? existing.promise : { success: false, error: '请求标识已用于其他剧集' };
+  if (existing) {
+    if (existing.key !== key) return { success: false, error: '请求标识已用于其他剧集' };
+    if (!prefetch) existing.prefetch = false;
+    return existing.promise;
+  }
   // Register before every await, including permission lookup and a cancelled predecessor.
   const previous = compatPreparing.get(key);
   let job = previous;
   if (job && !job.cancelled && job.sourceVid !== String(payload.vid || '')) return { success: false, error: '该集已有不同来源的准备请求，请稍后重试' };
   if (!job || job.cancelled) {
-    job = { controller: new AbortController(), cancelled: false, requests: new Map(), files: new Set(), sourceVid: String(payload.vid || '') };
+    job = { controller: new AbortController(), cancelled: false, requests: new Map(), files: new Set(), sourceVid: String(payload.vid || ''), progress: null };
     const clearing = compatClearing;
     job.promise = Promise.resolve().then(async () => {
       if (previous) await previous.promise;
@@ -4253,9 +4298,12 @@ ipcMain.handle('transcode-for-playback', async (event, payload = {}) => {
     });
     compatPreparing.set(key, job);
   }
-  const request = { key, job, requestId, cancelled: false };
+  const request = { key, job, requestId, cancelled: false, prefetch };
   job.requests.set(requestId, request);
   compatRequests.set(requestId, request);
+  if (!prefetch && job.progress) {
+    sendToRenderer('transcode-progress', { ...job.progress, requestId });
+  }
   request.promise = job.promise.then(result => ({ ...(request.cancelled ? compatCancelled() : result), requestId })).finally(() => {
     job.requests.delete(requestId);
     if (compatRequests.get(requestId) === request) compatRequests.delete(requestId);
@@ -4276,9 +4324,10 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
     child.once('close', () => clearTimeout(timer));
   };
   const reportProgress = data => {
+    job.progress = data;
     if (!job.requests) return sendToRenderer('transcode-progress', { ...data, requestId: payload.requestId });
     for (const request of job.requests.values()) {
-      if (!request.cancelled) sendToRenderer('transcode-progress', { ...data, requestId: request.requestId });
+      if (!request.cancelled && !request.prefetch) sendToRenderer('transcode-progress', { ...data, requestId: request.requestId });
     }
   };
   signal.addEventListener('abort', abortPreparation, { once: true });
@@ -4310,6 +4359,16 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
     const ffmpegPath = resolveFfmpeg('ffmpeg');
     const ffprobePath = resolveFfmpeg('ffprobe');
     if (!ffmpegPath) return { success: false, error: '未找到 ffmpeg，无法转码' };
+
+    if (compatQueue.isBusy()) {
+      reportProgress({ seriesId: String(seriesId), vidIndex: Number(vidIndex), percent: 0, phase: 'queued' });
+    }
+    const releaseQueue = await compatQueue.acquire({
+      signal,
+      getPriority: () => (hasForegroundCompatRequest(job) ? 2 : 1),
+    });
+    try {
+    checkCancelled();
 
     // 1) 优先本地原件；强制重建时跳过在线缓存，重新获取输入。
     let inputPath = filePath || null;
@@ -4354,11 +4413,13 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
       checkCancelled();
       const notice = conversionNotice({ fastConversion, encoder, hardwareFallbackReason });
       if (notice) reportProgress({ seriesId: String(seriesId), vidIndex: Number(vidIndex), percent: 0, notice });
-      // 2) 转码（硬件编码器用各自推荐的参数）
+      // 2) 转码（硬件编码器用各自推荐的参数；后台静默预转限制 CPU 线程避免抢占当前播放）
+      const backgroundOnly = !hasForegroundCompatRequest(job);
       const encArgs = fastConversion && encoder !== 'libx264'
         ? hardwareEncoding.hardwareEncoderArgs(encoder)
         : encoder === 'libx264'
-        ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.2']
+        ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.2',
+          ...(backgroundOnly ? ['-threads:v', '2', '-x264-params', 'lookahead_threads=1'] : [])]
         : encoder === 'h264_videotoolbox'
         ? ['-c:v', 'h264_videotoolbox', '-b:v', '6M', '-pix_fmt', 'yuv420p']
         : encoder === 'h264_nvenc'
@@ -4461,6 +4522,9 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
     reportProgress({ seriesId: String(seriesId), vidIndex: Number(vidIndex), percent: 100, done: true });
     return { success: true, url: localPlayUrl(out, () => isRegularFile(out)), size, elapsed: Number(elapsed), encoder,
       fastConversion, hardwareFallbackReason };
+    } finally {
+      releaseQueue();
+    }
   } catch (error) {
     if (signal.aborted) return compatCancelled();
     console.error('[Compat] 转码失败:', error.message);
@@ -4883,7 +4947,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -4899,6 +4963,8 @@ function settingsForRenderer(settings) {
 function applyEditableSettings(current, incoming) {
   const source = normalizeProxySettings(incoming && typeof incoming === 'object' ? incoming : {});
   if (Object.prototype.hasOwnProperty.call(source, 'fast_conversion') && typeof source.fast_conversion !== 'boolean') throw new Error('显卡加速设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'lights_off_mode') && typeof source.lights_off_mode !== 'boolean') throw new Error('关灯模式设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'background_compat_transcode') && typeof source.background_compat_transcode !== 'boolean') throw new Error('后台预转码设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'picture_in_picture_mode')
     && !['native', 'custom'].includes(source.picture_in_picture_mode)) throw new Error('不支持的画中画小窗模式');
   const merged = { ...current };

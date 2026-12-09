@@ -680,6 +680,31 @@
 .layout-portrait .player-now-sub, .layout-portrait .player-now-status { display: none; }
 .player-stage.player-window-fill { position: fixed; inset: 48px 0 0; width: 100%; height: calc(100% - 48px); max-height: none; aspect-ratio: auto; margin: 0; z-index: 15; border-radius: 0; }
 
+/* 关灯模式：暗幕不拦截滚动与选集交互，顶栏开灯按钮与视频舞台浮于暗幕之上 */
+.player-lights-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.player-lights-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.88);
+  pointer-events: none;
+  animation: proxy-mask-in 0.18s ease-out;
+}
+
+.player-stage.player-lights-stage {
+  z-index: 45;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 18px 60px rgba(0, 0, 0, 0.72);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-lights-scrim { animation: none; }
+}
+
 /* Width mode follows the available width; only the stage clips the picture. */
 .player-stage[data-picture-mode] .player-video { object-fit: contain; }
 .player-stage[data-picture-mode="width"] .player-video,

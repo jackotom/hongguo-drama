@@ -18,6 +18,7 @@
 .player-controls.controls-hidden .player-controls-bar { pointer-events: none; }
 .player-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 36px; min-height: 36px; padding: 5px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .player-controls button:hover { background: rgba(255, 255, 255, .16); }
+.player-controls button.player-control-active { background: rgba(255, 255, 255, .2); color: #ffd97d; }
 .player-controls button:disabled { opacity: .45; cursor: default; }
 .player-controls button:focus-visible, .player-controls input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .player-controls input[type="range"] { accent-color: var(--accent); cursor: pointer; }

@@ -124,7 +124,7 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
       default: 'VideoEnhancement', usePlaybackGpuState: () => null, useVideoEnhancement: () => ({}),
     },
     './Player.css': {},
-    './icons': Object.fromEntries(['Play', 'Film', 'Download', 'Check', 'RefreshCw', 'Layers', 'X', 'Trash2', 'ChevronDown', 'Zap'].map(name => [name, name])),
+    './icons': Object.fromEntries(['Play', 'Film', 'Download', 'Check', 'RefreshCw', 'Layers', 'X', 'Trash2', 'ChevronDown', 'Zap', 'Moon', 'Sun'].map(name => [name, name])),
   };
   const module = { exports: {} };
   const source = transformSync(fs.readFileSync(new URL('../Player.jsx', import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
@@ -134,6 +134,7 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
   });
   const documentMock = {
     baseURI: 'file:///software/',
+    body: {},
     querySelector: () => null,
     fullscreenElement: null,
     pictureInPictureElement: null,
@@ -290,7 +291,7 @@ function mountSettings() {
       if (id === './danmakuSource.mjs') return { useDanmakuSource: () => 'official', writeDanmakuSource() {} };
       if (id === './useDialogKeyboard') return () => {};
       if (id === './Settings.css') return {};
-      if (id === './icons') return Object.fromEntries(['Settings', 'Folder', 'Check', 'Globe', 'X', 'RefreshCw', 'AlertCircle'].map(name => [name, name]));
+      if (id === './icons') return Object.fromEntries(['Settings', 'Folder', 'Check', 'Globe', 'X', 'RefreshCw', 'AlertCircle', 'Moon', 'Zap'].map(name => [name, name]));
       if (/^\.\/(?:AppearanceSettings|ShortcutSettings|StealthWakeRegion\.jsx|SourcePackSettings|CustomSources|BuiltinSources|AnnouncementSettings)$/.test(id)) {
         return { default: id.replace('./', '') };
       }
@@ -437,4 +438,101 @@ test('a saved decoder position is not overwritten by the parent cleanup after de
   page.unmount();
   assert.ok(saved.length > 0, 'a position was persisted before unmount');
   assert.ok(saved.every(seconds => seconds === 37.25), `only the logical position is saved, got ${JSON.stringify(saved)}`);
+});
+
+test('settings checkboxes for lights-off mode and background pre-transcode default to off and save immediately', async () => {
+  const page = mountSettings();
+  const events = [];
+  page.window.addEventListener('hongguo-playback-settings', event => events.push(event.detail));
+  await tick();
+  page.render();
+  const lightsBox = page.find(node => node.type === 'input' && node.props['aria-label'] === '播放页关灯模式');
+  const bgBox = page.find(node => node.type === 'input' && node.props['aria-label'] === '缓存时后台预转码');
+  assert.ok(lightsBox, 'settings renders lights-off checkbox');
+  assert.ok(bgBox, 'settings renders background pre-transcode checkbox');
+  assert.equal(lightsBox.props.checked, false, 'lights-off defaults to off');
+  assert.equal(bgBox.props.checked, false, 'background pre-transcode defaults to off');
+  await lightsBox.props.onChange({ target: { checked: true } });
+  page.render();
+  assert.equal(events.at(-1)?.lights_off_mode, true);
+  await bgBox.props.onChange({ target: { checked: true } });
+  page.render();
+  assert.equal(events.at(-1)?.background_compat_transcode, true);
+});
+
+test('player hides lights control when disabled in settings, and toggling lights-off does not overwrite settings', async () => {
+  const saved = [];
+  const api = playerApi({
+    getSettings: async () => ({ lights_off_mode: false }),
+    saveSettings: async patch => { saved.push(patch); return { success: true }; },
+  });
+  const page = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, autoplay: true } }, { api });
+  await tick(); await tick();
+  page.render();
+  assert.equal(playerControls(page).props.onToggleLightsOff, undefined, 'control bar lights icon is hidden when disabled');
+  assert.equal(page.find(node => node.props?.className === 'player-lights-scrim'), undefined);
+  // Enable lights-off mode from settings sync
+  page.window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { lights_off_mode: true } }));
+  page.render();
+  const toggle = playerControls(page).props.onToggleLightsOff;
+  assert.equal(typeof toggle, 'function', 'control bar lights toggle appears after enabling in settings');
+  // Turn lights off
+  toggle(true);
+  page.render();
+  assert.ok(page.find(node => node.props?.className === 'player-lights-scrim'), 'renders backdrop scrim');
+  // Turn lights back on: scrim disappears, control stays available, settings untouched
+  playerControls(page).props.onToggleLightsOff(false);
+  page.render();
+  assert.equal(page.find(node => node.props?.className === 'player-lights-scrim'), undefined);
+  assert.equal(typeof playerControls(page).props.onToggleLightsOff, 'function', 'lights toggle stays available after turning lights back on');
+  assert.equal(saved.length, 0, 'turning lights on/off does not overwrite settings');
+  // Disable in settings again -> control disappears
+  page.window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { lights_off_mode: false } }));
+  page.render();
+  assert.equal(playerControls(page).props.onToggleLightsOff, undefined, 'lights control disappears when disabled in settings');
+  page.unmount();
+});
+
+test('background pre-transcode transcodes prefetched HEVC episodes silently and reuses ready URL on switch', async () => {
+  const transcodeCalls = [];
+  const api = playerApi({
+    getSettings: async () => ({ cache_next_episode: true, compat_mode: true, background_compat_transcode: true }),
+    getSeriesEpisodes: async () => ({ success: true, data: {
+      series_id: 's1', series_title: '剧', total: 2, completedCount: 1,
+      episodes: [
+        { vid: 'v1', vid_index: 1, status: 'completed', fileUrl: 'hongguo-local://f/ep1', locked: false },
+        { vid: 'v2', vid_index: 2, status: 'missing', locked: false },
+      ],
+    } }),
+    prepareOnlinePlay: async payload => ({
+      success: true,
+      url: `hongguo-stream://play/${payload.vid}`,
+      streamId: `stream-${payload.vid}`,
+      codec: 'hevc',
+    }),
+    transcodeForPlayback: async payload => {
+      transcodeCalls.push(payload);
+      return { success: true, url: `hongguo-local://f/compat-${payload.vidIndex}`, size: 204800, elapsed: 1.2 };
+    },
+  });
+  const page = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, autoplay: true } }, { api });
+  await tick(); await tick();
+  page.render();
+  const videoNode = page.video();
+  const media = videoNode.props.ref.current;
+  media.paused = false;
+  videoNode.props.onLoadedMetadata({ currentTarget: media });
+  videoNode.props.onPlaying({ currentTarget: media });
+  await tick(); await tick(); await tick();
+  page.render();
+  assert.equal(transcodeCalls.length, 1, 'triggers one background pre-transcode for prefetched HEVC episode 2');
+  assert.equal(transcodeCalls[0].vidIndex, 2);
+  assert.equal(transcodeCalls[0].prefetch, true);
+  // Switch to episode 2 via PlayerControls and verify instant playback from pre-transcoded URL
+  playerControls(page).props.onEpisodeChange(2);
+  await tick(); await tick();
+  page.render();
+  assert.equal(page.video().props.src, 'hongguo-local://f/compat-2');
+  assert.equal(transcodeCalls.length, 1, 'reuses ready background transcode without starting a second ffmpeg job');
+  page.unmount();
 });

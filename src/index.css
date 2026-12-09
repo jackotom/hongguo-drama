@@ -180,3 +180,8 @@ h2, .browse-title h2, .hero-text h2, .settings-header h2, .dm-title h2, .player-
 .layout-portrait .toolbar-actions .btn { flex-shrink: 0; }
 .layout-portrait .toolbar-actions .pin-toggle { width: 30px; padding-inline: 5px; }
 .toolbar-actions .portrait-episodes-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.toolbar-actions .lights-toggle { display: inline-flex; align-items: center; gap: 5px; transition: background .25s ease, color .25s ease, border-color .25s ease, box-shadow .25s ease, opacity .25s ease; }
+.app-layout.player-lights-off.layout-portrait.player-focused .window-toolbar { z-index: auto; }
+.toolbar-actions .lights-toggle.lights-toggle-on { position: relative; z-index: 46; background: rgba(34, 34, 34, 0.92); color: #ffd97d; border-color: rgba(255, 217, 125, 0.55); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
+.toolbar-actions .lights-toggle.lights-toggle-on.lights-toggle-settled { background: transparent; color: rgba(255, 255, 255, 0.14); border-color: transparent; box-shadow: none; }
+.toolbar-actions .lights-toggle.lights-toggle-on:hover, .toolbar-actions .lights-toggle.lights-toggle-on:focus-visible { background: rgba(50, 50, 50, 0.96); color: #fff3c4; border-color: rgba(255, 217, 125, 0.75); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
