@@ -145,4 +145,3 @@ For platform packaging, FFmpeg/x264 GPLv3 corresponding source packages, and rel
 ## License & Acknowledgments
 
 Licensed under **[GPL-3.0](LICENSE)**. See [NOTICE](NOTICE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [CONTRIBUTORS.md](CONTRIBUTORS.md) for upstream attributions and contributor credits.
-

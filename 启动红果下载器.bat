@@ -17,3 +17,4 @@ for %%F in ("dist\hongguo-downloader-*-win-x64-setup.exe") do (
 )
 echo 未找到已打包的程序。请先执行 npm run build，或双击「开发模式.bat」。
 pause
+

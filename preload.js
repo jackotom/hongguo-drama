@@ -310,3 +310,4 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('download-queue-changed', listener);
   },
 });
+
