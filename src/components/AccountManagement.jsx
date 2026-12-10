@@ -10,6 +10,7 @@ export default function AccountManagement({ active = true }) {
   const [favorites, setFavorites] = useState([]);
   const [query, setQuery] = useState('');
   const [favoriteQuery, setFavoriteQuery] = useState('');
+  const [favoriteFolder, setFavoriteFolder] = useState('all');
   const [qr, setQr] = useState(null);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -23,7 +24,13 @@ export default function AccountManagement({ active = true }) {
   const generation = useRef(0);
   const pollTimer = useRef(null);
   const visibleRows = rows.filter(row => !query.trim() || row.series_title.includes(query.trim()));
-  const visibleFavorites = favorites.filter(row => !favoriteQuery.trim() || row.series_title.includes(favoriteQuery.trim()));
+  const favoriteFolders = [...new Set(favorites.map(row => row.folderName).filter(Boolean))];
+  const hasUnfiledFavorites = favorites.some(row => !row.folderName);
+  const visibleFavorites = favorites.filter(row => {
+    const folderOk = favoriteFolder === 'all'
+      || (favoriteFolder === 'unfiled' ? !row.folderName : row.folderName === favoriteFolder);
+    return folderOk && (!favoriteQuery.trim() || row.series_title.includes(favoriteQuery.trim()));
+  });
 
   // 官方收藏夹（账号云端书架），与本机收藏列表是两回事。
   const loadFavorites = async () => {
@@ -149,7 +156,7 @@ export default function AccountManagement({ active = true }) {
       if (!result?.success) throw new Error(result?.error || '退出账号失败');
       historyRequest.current++;
       favoritesRequest.current++;
-      setAccount(null); setRows([]); setFavorites([]); setQuery(''); setFavoriteQuery('');
+      setAccount(null); setRows([]); setFavorites([]); setQuery(''); setFavoriteQuery(''); setFavoriteFolder('all');
       setStatus('已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }
@@ -212,7 +219,7 @@ export default function AccountManagement({ active = true }) {
           <div className="account-summary">
             <span>{t("官方收藏夹")}</span>
             <strong>{t(favoritesLoading && !favorites.length ? '读取中' : `${favorites.length} 部`)}</strong>
-            <small>{t("红果 App「我的 → 收藏」里的云端书架")}</small>
+            <small>{t("红果 App「我的 → 收藏」里的云端书架与收藏夹")}</small>
           </div>
         </div>
         <div className="account-page-actions">
@@ -253,6 +260,11 @@ export default function AccountManagement({ active = true }) {
           <section className="account-column" aria-label={t("官方收藏夹")}>
             <div className="account-history-heading">
               <h3>{t("官方收藏夹")}</h3>
+              {(favoriteFolders.length > 0 || hasUnfiledFavorites) && <label>{t("收藏夹")}<select className="input-field" value={favoriteFolder} onChange={event => setFavoriteFolder(event.target.value)}>
+                <option value="all">{t("全部")}</option>
+                {hasUnfiledFavorites && <option value="unfiled">{t("未分类")}</option>}
+                {favoriteFolders.map(name => <option key={name} value={name}>{name}</option>)}
+              </select></label>}
               <label>{t("搜索")}<input className="input-field" type="search" value={favoriteQuery} onChange={event => setFavoriteQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
             </div>
             {t(favoritesLoading && !favorites.length ? <div className="account-history-empty" role="status">{t("正在读取官方收藏…")}</div>
@@ -266,7 +278,7 @@ export default function AccountManagement({ active = true }) {
                   </span>
                   <span className="account-history-copy">
                     <strong>{row.series_title}</strong>
-                    <small>{row.total ? t(`共 ${row.total} 集`) : t('集数未知')}{row.intro ? ` · ${row.intro}` : ''}</small>
+                    <small>{row.folderName ? `${row.folderName} · ` : ''}{row.total ? t(`共 ${row.total} 集`) : t('集数未知')}{row.intro ? ` · ${row.intro}` : ''}</small>
                     <small>{t(row.collectedAt ? new Date(row.collectedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '收藏时间未知')}</small>
                   </span>
                   <span className="account-history-action"><Play size={14} />{t("打开")}</span>
