@@ -32,33 +32,86 @@
 @media (max-width: 600px) { .drama-feed-player { width: 168px; } }
 @media (max-width: 400px) { .drama-feed-player { width: 150px; } }
 
-/* 整屏沉浸式：视频铺满窗口，信息与分类以浮层叠加 */
-.drama-immersive { position: fixed; inset: 0; z-index: 60; background: #000; overflow: hidden; }
-.drama-immersive .drama-feed-player { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-.drama-immersive .drama-feed-player-video { object-fit: contain; }
+/* ============ 整屏沉浸式 ============ */
+.drama-immersive {
+  position: fixed; inset: 0; z-index: 60; overflow: hidden;
+  background: #000; color: #fff;
+}
+.drama-immersive .drama-feed-player {
+  position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0;
+}
+.drama-immersive .drama-feed-player-video { object-fit: contain; background: #000; }
 .drama-immersive .drama-feed-player-poster { width: 100%; height: 100%; }
-.drama-immersive .drama-feed-player-controls { justify-content: center; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+
 .drama-immersive-empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 16px; color: #eee; background: #000; text-align: center;
+  gap: 16px; color: #eee; background: #000; text-align: center; padding: 24px;
 }
+.drama-immersive-empty p { max-width: 60ch; color: rgba(255,255,255,.85); }
+
 .drama-immersive-top {
-  position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px;
-  align-items: flex-start; justify-content: space-between; padding: 14px 18px;
-  background: linear-gradient(rgba(0,0,0,.62), transparent);
+  position: absolute; top: 0; left: 0; right: 0; z-index: 4;
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 16px 22px 26px;
+  background: linear-gradient(rgba(0,0,0,.78), rgba(0,0,0,0));
+  pointer-events: none;
 }
-.drama-immersive-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-.drama-immersive-tabs .browse-cat { background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
-.drama-immersive-tabs .browse-cat.active { background: var(--accent); color: #fff; }
+.drama-immersive-top > * { pointer-events: auto; }
+.drama-immersive-tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.drama-immersive-tabs .browse-cat {
+  padding: 8px 15px; margin: 0; border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+  background: rgba(20,20,20,.5); color: #f5f5f5; font-size: 13px; font-weight: 500; line-height: 1.2;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.drama-immersive-tabs .browse-cat:hover { background: rgba(255,255,255,.2); color: #fff; }
+.drama-immersive-tabs .browse-cat.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+
 .drama-immersive-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.drama-immersive-source { color: #fff; }
-.drama-immersive-source select { background: rgba(255,255,255,.14); color: #fff; border: 0; }
-.drama-immersive-info {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-width: 760px;
-  padding: 26px 22px 84px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.8));
+.drama-immersive-source { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-size: 12px; }
+.drama-immersive-source select {
+  padding: 7px 10px; border-radius: 8px; color: #fff; font-size: 12px;
+  background: rgba(20,20,20,.55); border: 1px solid rgba(255,255,255,.28);
 }
-.drama-immersive-info h3 { margin: 4px 0 6px; font-size: 22px; }
-.drama-immersive-info .drama-feed-rank, .drama-immersive-info .drama-feed-tags { color: rgba(255,255,255,.82); }
-.drama-immersive-info .drama-feed-intro { color: rgba(255,255,255,.78); max-width: 660px; }
-.drama-immersive-info .drama-feed-actions { margin-top: 10px; }
+.drama-immersive .btn-outline {
+  color: #fff; border-color: rgba(255,255,255,.4); background: rgba(20,20,20,.45);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.drama-immersive .btn-outline:hover { background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.6); }
+.drama-immersive .btn-primary { color: #fff; }
+
+.drama-immersive .drama-feed-player-controls {
+  padding: 16px 20px; background: linear-gradient(transparent, rgba(0,0,0,.55));
+}
+.drama-immersive .drama-feed-player-hint { display: none; }
+.drama-immersive .drama-feed-player-btn {
+  padding: 8px 14px; font-size: 12px; color: #fff;
+  background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.25);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.drama-immersive .drama-feed-player-btn:hover { background: rgba(0,0,0,.68); }
+
+.drama-immersive-info {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+  max-width: min(780px, 72vw); padding: 44px 24px 96px;
+  background: linear-gradient(transparent, rgba(0,0,0,.86));
+  text-shadow: 0 1px 4px rgba(0,0,0,.75);
+  pointer-events: none;
+}
+.drama-immersive-info .drama-feed-actions,
+.drama-immersive-info a,
+.drama-immersive-info button { pointer-events: auto; }
+.drama-immersive-info .drama-feed-rank { margin: 0; font-size: 13px; color: rgba(255,255,255,.82); }
+.drama-immersive-info h3 { margin: 4px 0 8px; font-size: 26px; font-weight: 700; color: #fff; }
+.drama-immersive-info .drama-feed-tags { margin: 0 0 8px; color: rgba(255,255,255,.85); }
+.drama-immersive-info .drama-feed-intro {
+  margin: 0; color: rgba(255,255,255,.85); max-width: 62ch;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.drama-immersive-info .drama-feed-actions { margin-top: 12px; gap: 10px; }
 .drama-immersive-info .drama-feed-notice { color: rgba(255,255,255,.85); }
+
+@media (max-width: 760px) {
+  .drama-immersive-info { max-width: 100%; padding: 32px 16px 92px; }
+  .drama-immersive-info h3 { font-size: 21px; }
+  .drama-immersive-top { padding: 12px 14px 22px; }
+}
