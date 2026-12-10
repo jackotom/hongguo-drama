@@ -2,6 +2,7 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import RandomDrama, { DramaPoster } from './RandomDrama';
+import DramaFeedPlayer from './DramaFeedPlayer';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
@@ -250,7 +251,9 @@ function DramaFeed({ active = true, onNavigate }) {
       </div>}
       {selected && <>
         <div className="drama-feed-feature">
-          <DramaPoster item={selected} />
+          <DramaFeedPlayer key={selected.series_id} item={selected} active={active && !random}
+            hasPrev={index > 0} hasNext={index < items.length - 1}
+            onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)} />
           <div className="drama-feed-copy">
             <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
             <h3>{selected.series_title}</h3>

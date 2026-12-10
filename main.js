@@ -2087,7 +2087,8 @@ ipcMain.handle('search-resolve', async (event, seriesId, options = {}) => {
   try {
     if (!seriesId) return { success: false, error: '缺少 series_id' };
     const data = await hongguo.fetchEpisodeList(String(seriesId), options);
-    upsertSeriesRegistry(data);
+    // 热播推荐里的竖屏试播传 ephemeral：只取分集用于试播，不登记进「我的剧库」。
+    if (options?.ephemeral !== true) upsertSeriesRegistry(data);
     return { success: true, data };
   } catch (error) {
     console.error('[Search] 拉取分集失败:', error.message);
