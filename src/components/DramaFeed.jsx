@@ -43,10 +43,19 @@ function DramaFeed({ active = true, onNavigate }) {
   const [immersive, setImmersive] = useState(() => {
     try { return localStorage.getItem('hongguo.feed.immersive') !== '0'; } catch { return true; }
   });
-  const setImmersiveMode = next => {
-    setImmersive(next);
-    try { localStorage.setItem('hongguo.feed.immersive', next ? '1' : '0'); } catch { /* 仅影响本次体验 */ }
-  };
+  // 布局是设置项（默认沉浸式）；挂载时读取一次，保证设置页修改后回到热播推荐即生效。
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const settings = await window.electronAPI?.getSettings?.();
+        if (cancelled || !settings || typeof settings.feed_immersive !== 'boolean') return;
+        setImmersive(settings.feed_immersive);
+        try { localStorage.setItem('hongguo.feed.immersive', settings.feed_immersive ? '1' : '0'); } catch { /* 仅缓存 */ }
+      } catch { /* 读取失败保持当前布局 */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   const listController = useRef(null);
   const playController = useRef(null);
   const selectedIdRef = useRef('');
@@ -225,8 +234,7 @@ function DramaFeed({ active = true, onNavigate }) {
   </div>;
 
   if (immersive && !random) {
-    return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}
-      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setImmersiveMode(false); } }}>
+    return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}>
       {selected
         ? <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
             hasPrev={index > 0} hasNext={index < items.length - 1}
@@ -246,7 +254,6 @@ function DramaFeed({ active = true, onNavigate }) {
             {mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}
           </select></label>
           <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
-          <button className="btn btn-outline btn-sm" onClick={() => setImmersiveMode(false)}>{t("退出沉浸")}</button>
         </div>
       </div>
       {selected && <div className="drama-immersive-info">
@@ -274,7 +281,6 @@ function DramaFeed({ active = true, onNavigate }) {
         </select></label>}
         {ranking && !random && <label className="source-control">{t("目录线路")}<select className="input-field" aria-label={t("推荐目录线路")} value={catalogChannel} onChange={event => switchCatalogChannel(event.target.value)}><option value="app">{t("App（快速 · 部分片单）")}</option><option value="web">{t("官网（完整目录）")}</option></select></label>}
         <button className="btn btn-outline" disabled={!random && (sourcesLoading || !source || (loading && !items.length))} onClick={() => random ? setRandomRefresh(value => value + 1) : loadList(true)}><RefreshCw size={15} />{t("刷新片单")}</button>
-        {!random && <button className="btn btn-outline" onClick={() => setImmersiveMode(true)}>{t("沉浸模式")}</button>}
       </div>
     </header>
     {categoriesNode}

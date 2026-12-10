@@ -609,6 +609,8 @@
   "沉浸模式": "Immersive mode",
   "退出沉浸": "Exit immersive",
   "刷新": "Refresh",
+  "热播推荐使用沉浸式视频流": "Use immersive video feed for Trending",
+  "默认开启。开启后「热播推荐」整屏竖屏视频流，左侧栏保留；关闭则使用经典列表卡片。保存后回到热播推荐生效。": "On by default. When enabled, Trending shows a full-screen vertical video feed with the left sidebar kept; turn off to use the classic card list. Takes effect when you return to Trending after saving.",
   "来源列表更新失败，暂用上次列表；可在设置重新保存来源后重试。": "Could not refresh sources; using the previous list. Save sources again in Settings and retry.",
   "红果 App 热播榜": "Hongguo app trending",
   "红果官网热播榜": "Hongguo website trending",

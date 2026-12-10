@@ -34,7 +34,7 @@
 
 /* ============ 整屏沉浸式 ============ */
 .drama-immersive {
-  position: fixed; inset: 0; z-index: 60; overflow: hidden;
+  position: absolute; inset: 0; z-index: 1; overflow: hidden;
   background: #000; color: #fff;
 }
 .drama-immersive .drama-feed-player {
@@ -112,6 +112,5 @@
 
 @media (max-width: 760px) {
   .drama-immersive-info { max-width: 100%; padding: 32px 16px 92px; }
-  .drama-immersive-info h3 { font-size: 21px; }
   .drama-immersive-top { padding: 12px 14px 22px; }
 }

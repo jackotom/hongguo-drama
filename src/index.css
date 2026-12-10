@@ -185,3 +185,7 @@ h2, .browse-title h2, .hero-text h2, .settings-header h2, .dm-title h2, .player-
 .toolbar-actions .lights-toggle.lights-toggle-on { position: relative; z-index: 46; background: rgba(34, 34, 34, 0.92); color: #ffd97d; border-color: rgba(255, 217, 125, 0.55); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
 .toolbar-actions .lights-toggle.lights-toggle-on.lights-toggle-settled { background: transparent; color: rgba(255, 255, 255, 0.14); border-color: transparent; box-shadow: none; }
 .toolbar-actions .lights-toggle.lights-toggle-on:hover, .toolbar-actions .lights-toggle.lights-toggle-on:focus-visible { background: rgba(50, 50, 50, 0.96); color: #fff3c4; border-color: rgba(255, 217, 125, 0.75); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
+
+/* 热播推荐整屏沉浸式：只铺满右侧内容区，保留左侧导航栏与顶部工具栏 */
+.main-content { position: relative; }
+.main-content:has(> .drama-immersive) { padding: 0; overflow: hidden; }
