@@ -810,15 +810,21 @@ function createAccountService({
       if (!before.success) return before;
       const row = before.results.find(item => item.series_id === String(seriesId));
       if (!row && favorite) return { success: false, error: '未找到这部官方收藏' };
+      if (!row) return { ...before, confirmed: true, favorite: false };
+      let writeError = null;
       if (favorite) {
-        responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/bookshelf/video/update/v1/', {}, {
-          payload: favoriteUpdatePayload(seriesId, true),
-        }));
+        try {
+          responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/bookshelf/video/update/v1/', {}, {
+            payload: favoriteUpdatePayload(seriesId, true),
+          }));
+        } catch (error) { writeError = error; }
       } else {
         if (row.onShelf) {
-          responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/bookshelf/video/update/v1/', {}, {
-            payload: favoriteUpdatePayload(seriesId, false),
-          }));
+          try {
+            responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/bookshelf/video/update/v1/', {}, {
+              payload: favoriteUpdatePayload(seriesId, false),
+            }));
+          } catch (error) { writeError = error; }
         }
         const folderItems = new Map();
         for (const membership of row.folderMemberships || []) {
@@ -829,9 +835,11 @@ function createAccountService({
         }
         for (const [itemId, folderIds] of folderItems) {
           const membership = row.folderMemberships.find(item => String(item.itemId) === itemId);
-          responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, {
-            payload: folderRemovePayload(itemId, folderIds, membership || row),
-          }));
+          try {
+            responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, {
+              payload: folderRemovePayload(itemId, folderIds, membership || row),
+            }));
+          } catch (error) { writeError ||= error; }
         }
       }
       if (token !== generation) return { success: false, signedIn: false, error: '账号已切换，请刷新收藏' };
@@ -842,7 +850,10 @@ function createAccountService({
         ...after,
         confirmed,
         favorite: favorite === true,
-        ...(confirmed ? {} : { success: false, error: favorite ? '加入收藏结果未确认，请刷新后重试' : '取消收藏结果未确认，请刷新后重试' }),
+        ...(confirmed ? {} : {
+          success: false,
+          error: safeMessage(writeError, favorite ? '加入收藏结果未确认，请刷新后重试' : '取消收藏结果未确认，请刷新后重试'),
+        }),
       };
     },
 
@@ -851,7 +862,10 @@ function createAccountService({
       if (!current || !profile) return { success: false, signedIn: false, error: '请先登录红果账号' };
       const token = generation;
       const payload = folderMovePayload({ itemId, sourceFolderId, targetFolderId, content_type, book_type });
-      responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, { payload }));
+      let writeError = null;
+      try {
+        responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, { payload }));
+      } catch (error) { writeError = error; }
       if (token !== generation) return { success: false, signedIn: false, error: '账号已切换，请刷新收藏' };
       const after = await this.favorites();
       const row = after.results.find(item => (
@@ -864,7 +878,7 @@ function createAccountService({
       return {
         ...after,
         confirmed,
-        ...(confirmed ? {} : { success: false, error: '移动收藏夹结果未确认，请刷新后重试' }),
+        ...(confirmed ? {} : { success: false, error: safeMessage(writeError, '移动收藏夹结果未确认，请刷新后重试') }),
       };
     },
 
