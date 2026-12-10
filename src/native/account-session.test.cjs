@@ -6,6 +6,7 @@ const { test } = require('node:test');
 const {
   createAccountService, secureSessionStore, parseQr, parseHistory, parseFavorites,
   parseBookshelfFolders, parseBookshelfFolderItem, mergeFavorites,
+  favoriteUpdatePayload, folderMovePayload, folderRemovePayload,
 } = require('./account-session');
 const { preserveLargeJsonIntegers } = require('./app-source');
 
@@ -139,6 +140,115 @@ test('mergeFavorites de-duplicates by series and keeps folder + shelf metadata',
   assert.equal(first.cover, 'https://x/c.jpg');
   assert.equal(first.collectedAt, 1700000000000);
   assert.equal(merged[0].series_id, '1');
+});
+
+test('official favorite writes use the shelf add/remove contract', () => {
+  const add = favoriteUpdatePayload('9999999999999999999', true, 1234);
+  assert.equal(add.update_bookshelf_video_list[0].book_id, '9999999999999999999');
+  assert.equal(add.update_bookshelf_video_list[0].video_shelf_operate_type, 0);
+  assert.equal(add.update_bookshelf_video_list[0].modify_time, 1234);
+  assert.ok(add.shark_extra);
+  const remove = favoriteUpdatePayload('9999999999999999999', false, 5678);
+  assert.equal(remove.update_bookshelf_video_list[0].video_shelf_operate_type, 1);
+  assert.equal(remove.update_bookshelf_video_list[0].group_name, '');
+  assert.equal(remove.shark_extra, undefined);
+});
+
+test('official favorite folder moves and removals preserve string item ids', () => {
+  const move = folderMovePayload({
+    itemId: '9999999999999999999', sourceFolderId: '7', targetFolderId: '8', content_type: 1, modifyTime: 1234,
+  });
+  assert.deepEqual(move.operators[0], {
+    operate_type: 3,
+    item_id: '9999999999999999999',
+    folder_id: 8,
+    book_type: 2,
+    content_type: 1,
+    origin_folder_id: 7,
+    modify_time: 1234,
+  });
+  const remove = folderRemovePayload('9999999999999999999', ['7', '8', '8'], { content_type: 1 });
+  assert.deepEqual(remove.operators.map(op => [op.operate_type, op.folder_id]), [[2, 7], [2, 8]]);
+});
+
+test('official favorite mutations write once and verify by reading the account again', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorite-write-'));
+  const shelf = new Set(['1001']);
+  const folders = new Map([
+    ['7', new Map([['2001', '1001']])],
+    ['8', new Map()],
+  ]);
+  const accountRequest = async (url, options) => {
+    const target = new URL(url);
+    const pathname = target.pathname;
+    const body = options.data ? JSON.parse(Buffer.from(options.data).toString('utf8')) : null;
+    if (pathname.includes('/bookshelf/video/list/v1/')) {
+      return { code: 0, data: { video_shelf_info: [...shelf].map(id => ({
+        series_title: `剧 ${id}`, collect_time: 1700000000,
+        video_data: { series_id: id, title: `剧 ${id}`, episode_cnt: 20 },
+      })) } };
+    }
+    if (pathname.includes('/bookshelf/video/info/v1/')) return { code: 0, data: null };
+    if (pathname.includes('/bookshelf_folder/list/v1/')) {
+      return { code: 0, data: { folders: [
+        { folder_id: 7, folder_name: '来源夹', item_count: folders.get('7').size },
+        { folder_id: 8, folder_name: '目标夹', item_count: folders.get('8').size },
+      ], has_more: false } };
+    }
+    if (pathname.includes('/bookshelf_folder/detail/v1/')) {
+      const folderId = String(body.folder_id);
+      return { code: 0, data: {
+        folder_id: Number(folderId),
+        folder_name: folderId === '7' ? '来源夹' : '目标夹',
+        items: [...folders.get(folderId)].map(([itemId, seriesId]) => ({
+          item_id: itemId, book_type: 2, content_type: 1,
+          video_detail: { video_data: { series_id: seriesId, title: `剧 ${seriesId}`, episode_cnt: 20 } },
+        })),
+        has_more: false,
+      } };
+    }
+    if (pathname.includes('/bookshelf/video/update/v1/')) {
+      const op = body.update_bookshelf_video_list[0];
+      if (op.video_shelf_operate_type === 0) shelf.add(op.book_id);
+      else shelf.delete(op.book_id);
+      return { code: 0, data: {} };
+    }
+    if (pathname.includes('/bookshelf_folder/item/update/v1/')) {
+      for (const op of body.operators) {
+        if (op.operate_type === 2) folders.get(String(op.folder_id)).delete(op.item_id);
+        if (op.operate_type === 3) {
+          const item = folders.get(String(op.origin_folder_id)).get(op.item_id);
+          folders.get(String(op.origin_folder_id)).delete(op.item_id);
+          folders.get(String(op.folder_id)).set(op.item_id, item);
+        }
+      }
+      return { code: 0, data: {} };
+    }
+    throw new Error(`Unexpected account request: ${pathname}`);
+  };
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest,
+    });
+    await service.completeWebLogin('sessionid=fixture');
+
+    const moved = await service.moveFavorite({
+      itemId: '2001', sourceFolderId: '7', targetFolderId: '8', content_type: 1, book_type: 2,
+    });
+    assert.equal(moved.success, true);
+    assert.equal(moved.confirmed, true);
+    assert.deepEqual(moved.results[0].folderIds, ['8']);
+
+    const removed = await service.setFavorite('1001', false);
+    assert.equal(removed.success, true);
+    assert.equal(removed.confirmed, true);
+    assert.deepEqual(removed.results, []);
+    assert.equal(shelf.has('1001'), false);
+    assert.equal(folders.get('8').has('2001'), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('large account episode IDs stay exact strings', () => {  const raw = '{"vid":7390123456789012345,"other":7390123456789012345}';

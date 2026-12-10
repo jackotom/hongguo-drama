@@ -398,8 +398,10 @@ const ACCOUNT_API_ALLOWLIST = [
     '/reading/bookapi/multi-detail/v1/',
     '/reading/bookapi/bookshelf/video/info/v1/',
     '/reading/bookapi/bookshelf/video/list/v1/',
+    '/reading/bookapi/bookshelf/video/update/v1/',
     '/reading/distribution/bookshelf_folder/list/v1/',
     '/reading/distribution/bookshelf_folder/detail/v1/',
+    '/reading/distribution/bookshelf_folder/item/update/v1/',
 ];
 function signedAccountRequest(apiPath, values = {}, identity, { payload = null, gzip = false, host = 'api5-normal-sinfonlinea.fqnovel.com' } = {}) {
     if (!ACCOUNT_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的账号接口');

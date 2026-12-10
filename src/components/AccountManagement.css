@@ -73,3 +73,26 @@
 
 /* 收藏迁到「收藏与上新」后，红果账号页只剩观看记录一列 */
 .account-columns.single { grid-template-columns: minmax(0, 1fr); }
+
+.official-favorite-heading { flex-wrap: wrap; align-items: flex-end; }
+.official-favorite-heading label { flex: 0 1 auto; }
+.official-favorite-heading .input-field { width: auto; min-width: 130px; }
+.official-favorite-group-toggle { white-space: nowrap; }
+.official-favorite-group-toggle input { margin: 0; }
+.official-favorite-item { padding-bottom: 10px; }
+.official-favorite-open { border-radius: 8px 8px 0 0 !important; }
+.official-favorite-intro { display: -webkit-box; overflow: hidden; color: var(--text-secondary); font-size: 12px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.official-favorite-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 8px 4px 74px; }
+.official-favorite-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.official-favorite-actions .input-field { width: auto; min-width: 118px; }
+.official-favorite-remove { color: var(--danger); }
+.official-favorite-groups { display: flex; flex-direction: column; gap: 18px; margin-top: 14px; }
+.official-favorite-group > h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0; padding: 0 8px 8px; font-size: 14px; }
+.official-favorite-group > h4 span { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.official-favorite-group .account-history-list { margin-top: 0; }
+
+@media (max-width: 860px) {
+  .official-favorite-heading label { flex: 1 1 180px; }
+  .official-favorite-heading .input-field { width: 100%; }
+  .official-favorite-actions { justify-content: flex-start; padding-left: 8px; }
+}
