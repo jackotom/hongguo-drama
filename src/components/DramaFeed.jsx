@@ -61,7 +61,6 @@ function DramaFeed({ active = true, onNavigate }) {
     })();
     return () => { cancelled = true; };
   }, []);
-  const [formalPlayback, setFormalPlayback] = useState(false);
   const listController = useRef(null);
   const playController = useRef(null);
   const autoLoadRef = useRef(0);
@@ -92,7 +91,6 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const switchFeed = (nextSource, nextCategory) => {
     if (source === nextSource && category === nextCategory) return;
-    setFormalPlayback(false);
     stopRequests();
     setError(''); setNotice('');
     setLoading(nextCategory !== 'random');
@@ -233,9 +231,25 @@ function DramaFeed({ active = true, onNavigate }) {
     finally { if (!controller.signal.aborted) setResolving(false); }
   };
 
+  // 试播结束/双击：登记剧目后打开「我的剧库」同款正式播放页，从指定分集开始。
+  const openFormalPlayback = async vidIndex => {
+    if (!active || !selected || resolving) return;
+    setPlayError(''); setResolving(true);
+    try {
+      const api = window.electronAPI;
+      const registered = await api.registerPreviewSeries?.(String(selected.series_id));
+      if (registered && registered.success === false) throw new Error(registered.error || '登记剧目失败，请重试');
+      const result = await api.playSeries({ seriesId: String(selected.series_id), vidIndex: Number(vidIndex) || 0, resume: false });
+      if (!result?.success) throw new Error(result?.error || '打开播放页失败，请重试');
+    } catch (cause) {
+      setPlayError(cause.message || '打开播放页失败，请重试');
+    } finally {
+      setResolving(false);
+    }
+  };
+
   const selectItem = next => {
     if (resolving || next < 0 || next >= items.length) return;
-    setFormalPlayback(false);
     setPlayError(''); setIndex(next);
   };
 
@@ -252,7 +266,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   if (immersive && !random) {
     return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}>
-      {!formalPlayback && <div className="drama-immersive-top">
+      <div className="drama-immersive-top">
         <div className="drama-immersive-tabs">{categoriesNode}</div>
         <div className="drama-immersive-tools">
           <label className="source-control drama-immersive-source">{t("来源")}<select aria-label={t("推荐来源")} value={source} onChange={event => switchFeed(event.target.value, 'hot-drama')}>
@@ -260,7 +274,7 @@ function DramaFeed({ active = true, onNavigate }) {
           </select></label>
           <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
         </div>
-      </div>}
+      </div>
       <div className="drama-immersive-stage">
         {selected
           ? <>
@@ -268,16 +282,16 @@ function DramaFeed({ active = true, onNavigate }) {
                 hasPrev={index > 0} hasNext={index < items.length - 1}
                 onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)}
                 onSeriesEnd={() => { if (index < items.length - 1) selectItem(index + 1); }}
-                onFormalChange={setFormalPlayback} />
-              {!formalPlayback && <div className="drama-immersive-info">
+                onFormalRequest={openFormalPlayback} />
+              <div className="drama-immersive-info">
                 <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
                 <h3>{selected.series_title}</h3>
                 <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
                 {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
-                <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动连播下一集')}</p>
+                <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动进入正式播放')}</p>
                 {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
                 {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
-              </div>}
+              </div>
             </>
           : <div className="drama-immersive-empty" role="status">
               <RefreshCw size={26} className={loading || sourcesLoading ? 'spin' : ''} />

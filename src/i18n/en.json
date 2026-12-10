@@ -1512,5 +1512,6 @@
   "试播地址获取失败，可下滑切换": "Could not fetch the preview address. Swipe to switch.",
   "试播播放失败，可下滑切换": "Preview playback failed. Swipe to switch.",
   "正式播放": "Now playing",
-  "退出": "Exit"
+  "退出": "Exit",
+  "单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动进入正式播放": "Tap to play/pause · Scroll or swipe to switch · Opens the full player when this episode ends"
 }
