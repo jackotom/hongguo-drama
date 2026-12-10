@@ -3900,15 +3900,23 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
 
 // 热播推荐快速试播：优先取官网公开 H.264 明文直链，直接流式起播，避免整集下载/解密带来的等待与失败。
 ipcMain.handle('prepare-preview-stream', async (event, payload) => {
-  const { vid, seriesId } = payload || {};
+  const { vid, seriesId, vidIndex, requestId } = payload || {};
   if (!vid) return { success: false, error: '缺少 vid' };
   try {
     const info = await hongguo.fetchPlayUrlFromWeb(String(vid), String(seriesId || ''));
-    if (info?.url && info.codec === 'h264' && !info.contentKey && !info.isHls) {
-      return { success: true, url: info.url, external: true };
+    if (!info?.url || info.codec !== 'h264' || info.contentKey || info.isHls) {
+      return { success: false, error: '该剧暂不支持快速试播，可下滑切换' };
     }
-    return { success: false, error: '该剧暂不支持快速试播，可下滑切换' };
+    // 走 hongguo-stream 代理：由主进程带上正确的 UA/Referer 并支持 Range，
+    // 避免把 CDN 直链交给渲染进程后因 Referer/防盗链整片加载失败。
+    const streamId = randomUUID();
+    const entry = { quality: 'web', codec: info.codec, size: 0, lastUsed: Date.now(),
+      seriesId: String(seriesId || ''), vidIndex: Number(vidIndex) || 0, source: 'hongguo', playInfo: info };
+    onlineSessions.set(streamId, { vid: String(vid), seriesId: String(seriesId || ''), vidIndex: Number(vidIndex) || 0,
+      cacheKey: null, requestId: String(requestId || ''), prefetch: false, requests: new Set(), entry });
+    return { success: true, url: `${STREAM_SCHEME}://play/${streamId}`, streamId };
   } catch (error) {
+    console.error('[Preview] 获取试播直链失败:', error.message);
     return { success: false, error: error.message || '试播地址获取失败，可下滑切换' };
   }
 });

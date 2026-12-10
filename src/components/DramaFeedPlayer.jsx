@@ -54,6 +54,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
         if (!mountedRef.current || token !== generation.current) return;
         if (!preview?.success || !preview.url) throw new Error(preview?.error || '该剧暂不支持快速试播，可下滑切换');
         release();
+        sessionRef.current = preview.streamId ? { requestId: null, streamId: preview.streamId } : null;
         setUrl(preview.url);
         setStatus('ready');
         return;
