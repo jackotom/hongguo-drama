@@ -501,6 +501,13 @@ function createAccountService({
       return restored.signedIn ? publicAccount() : restored;
     },
 
+    // 仅供主进程内部使用：把登录态 Cookie 交给官方推荐请求做账号个性化。
+    // 不通过 IPC 暴露给渲染层，也不写日志。
+    async sessionCookie() {
+      await ensureRestored();
+      return profile && typeof credentials?.cookie === 'string' && credentials.cookie ? credentials.cookie : '';
+    },
+
     async completeWebLogin(cookie) {
       if (typeof cookie !== 'string' || !cookie.trim() || cookie.length > 32768 || /[\r\n\0]/.test(cookie)) {
         throw new Error('登录态无效，请重新登录');

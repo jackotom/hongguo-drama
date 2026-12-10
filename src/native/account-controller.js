@@ -226,6 +226,10 @@ function createAccountController({
     takeResumePosition,
     peekWebSession: () => webSession,
     ready: () => webSessionReady,
+    // 官方推荐只在已登录时附带账号 Cookie（由主进程内部调用，不暴露到渲染层）。
+    recommendCookie: async () => {
+      try { return await getService().sessionCookie(); } catch { return ''; }
+    },
   };
 }
 

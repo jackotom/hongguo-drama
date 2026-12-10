@@ -145,3 +145,28 @@ test('recommendFeed reports no-new when batches only return seen ids', async () 
   assert.equal(second.success, false);
   assert.equal(second.code, 'APP_NO_NEW');
 });
+
+test('recommendFeed forwards the account cookie but falls back to anonymous after 110', async () => {
+  resetRecommendFeed();
+  const cookies = [];
+  const fetch = async (path, values, signal, cookie) => {
+    cookies.push(cookie || '');
+    if (cookie) return { code: 110, message: 'ILLEGAL_ACCESS' };
+    return tabPayload([row('7700000000000000011', '匿名推荐')], { bottomUnlimited: false });
+  };
+  const result = await recommendFeed({ fetch, forceRefresh: true, cookie: 'sessionid=secret; uid_tt=1' });
+  assert.equal(result.success, true);
+  assert.deepEqual(cookies, ['sessionid=secret; uid_tt=1', '']);
+});
+
+test('recommendFeed keeps account cookie when the server accepts it', async () => {
+  resetRecommendFeed();
+  const cookies = [];
+  const fetch = async (path, values, signal, cookie) => {
+    cookies.push(cookie || '');
+    return tabPayload([row('7700000000000000012', '账号推荐')], { bottomUnlimited: false });
+  };
+  const result = await recommendFeed({ fetch, forceRefresh: true, cookie: 'sessionid=ok' });
+  assert.equal(result.success, true);
+  assert.deepEqual(cookies, ['sessionid=ok']);
+});

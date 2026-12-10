@@ -1762,7 +1762,10 @@ function relaxedHongguoQueries(keyword) {
 ipcMain.handle('recommend-feed', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。' };
   try {
-    return await require('./src/native/hongguo-app-recommend').recommendFeed(options || {});
+    // 仅当本机已登录时附带账号 Cookie（主进程内部取得，不经过渲染层），由官方接口决定是否个性化；
+    // 若服务端拒绝（110），推荐模块会自动退回匿名只读。
+    const cookie = accountController?.recommendCookie ? await accountController.recommendCookie() : '';
+    return await require('./src/native/hongguo-app-recommend').recommendFeed({ ...(options || {}), cookie });
   } catch (error) {
     return { success: false, error: error?.message || '推荐加载失败，请稍后重试', code: error?.code, results: [] };
   }

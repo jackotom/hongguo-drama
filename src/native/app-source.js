@@ -404,10 +404,11 @@ const recommendDevice = {
     update_version_code: '74332', pv_player: '74332',
     iid: localId(), device_id: localId(), cdid: crypto.randomUUID(),
 };
-function signedRecommendRequest(apiPath, values = {}, { hostIndex = 0 } = {}) {
+function signedRecommendRequest(apiPath, values = {}, { hostIndex = 0, cookie = '' } = {}) {
     if (![RECOMMEND_TAB_API, RECOMMEND_CELL_API].includes(apiPath)) throw new Error('不支持的 App 推荐接口');
     const host = RECOMMEND_HOSTS[Math.abs(Number(hostIndex) || 0) % RECOMMEND_HOSTS.length];
     const signed = signPlaybackV5({ base: `${host}${apiPath}`, values: { ...recommendDevice, ...values }, body: null, now: Date.now() });
+    const safeCookie = typeof cookie === 'string' && cookie.length <= 32768 && !/[\r\n\u0000]/.test(cookie) ? cookie.trim() : '';
     return {
         url: signed.url,
         headers: {
@@ -416,6 +417,7 @@ function signedRecommendRequest(apiPath, values = {}, { hostIndex = 0 } = {}) {
             Accept: 'application/json',
             'X-XS-From-Web': '0',
             'Sdk-Version': '2',
+            ...(safeCookie ? { Cookie: safeCookie } : {}),
         },
         method: 'GET',
     };

@@ -24,7 +24,7 @@ let state = null; // { session, offset, cellFlow:{cellId,planId,versionTag}, see
 let inflight = null;
 
 function newState() {
-    return { session: '', offset: 0, cellFlow: null, seen: new Set(), page: 0 };
+    return { session: '', offset: 0, cellFlow: null, seen: new Set(), page: 0, accountBlocked: false };
 }
 
 function resetRecommendFeed() {
@@ -113,10 +113,10 @@ function itemsOf(rows) {
     return items;
 }
 
-async function requestOnce(path, values, signal) {
+async function requestOnce(path, values, signal, cookie = '') {
     let lastError = null;
     for (let host = 0; host < HOST_ATTEMPTS; host += 1) {
-        const signed = signedRecommendRequest(path, values, { hostIndex: host });
+        const signed = signedRecommendRequest(path, values, { hostIndex: host, cookie });
         try {
             return await requestJson(signed.url, {
                 method: signed.method, headers: signed.headers,
@@ -152,10 +152,11 @@ function batchValues(current) {
     return { path: TAB_API, values };
 }
 
-async function fetchBatch(current, signal, fetchImpl) {
+async function fetchBatch(current, signal, fetchImpl, cookie = '') {
     const { path, values } = batchValues(current);
-    const payload = await fetchImpl(path, values, signal);
+    const payload = await fetchImpl(path, values, signal, cookie);
     if (!payload || typeof payload !== 'object' || !Object.hasOwn(payload, 'code')) throw appError('推荐返回异常数据');
+    if (Number(payload.code) === 110 && cookie) throw appError('账号推荐被拒绝（110），回退只读匿名推荐', 'APP_ACCOUNT_REJECTED');
     if (Number(payload.code) !== 0) throw appError('推荐服务暂不可用（错误码 ' + payload.code + '）', 'APP_BUSINESS');
     const data = payload.data;
     if (!data || typeof data !== 'object') throw appError('推荐缺少列表数据');
@@ -191,8 +192,8 @@ async function fetchBatch(current, signal, fetchImpl) {
  * @param {{ forceRefresh?: boolean, signal?: AbortSignal }} options
  */
 async function recommendFeed(options = {}) {
-    const { forceRefresh = false, signal, fetch } = options || {};
-    const fetchImpl = typeof fetch === 'function' ? fetch : (path, values, sig) => requestOnce(path, values, sig);
+    const { forceRefresh = false, signal, fetch, cookie = '' } = options || {};
+    const fetchImpl = typeof fetch === 'function' ? fetch : (path, values, sig, ck) => requestOnce(path, values, sig, ck);
     if (forceRefresh) resetRecommendFeed();
     if (!state) state = newState();
     if (inflight) {
@@ -200,10 +201,19 @@ async function recommendFeed(options = {}) {
         resetRecommendFeed();
         state = newState();
     }
+    const requestCookie = typeof cookie === 'string' ? cookie : '';
     const run = (async () => {
         const current = state;
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-            const batch = await fetchBatch(current, signal, fetchImpl);
+            // 账号 Cookie 只在未被告知 110 时附带；一旦被拒，本会话退回匿名只读。
+            const activeCookie = current.accountBlocked ? '' : requestCookie;
+            let batch;
+            try {
+                batch = await fetchBatch(current, signal, fetchImpl, activeCookie);
+            } catch (error) {
+                if (error?.code === 'APP_ACCOUNT_REJECTED') { current.accountBlocked = true; continue; }
+                throw error;
+            }
             const items = itemsOf(batch.rows);
             const fresh = items.filter(item => !current.seen.has(item.series_id));
             for (const item of items) current.seen.add(item.series_id);
