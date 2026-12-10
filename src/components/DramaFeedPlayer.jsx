@@ -4,8 +4,6 @@ import { Play, RefreshCw, VideoChannel } from './icons';
 import { DramaPoster } from './RandomDrama';
 import './DramaFeedPlayer.css';
 
-const PREVIEW_SECONDS = 15;
-
 const ONLINE_QUALITY = () => {
   try {
     const value = window.localStorage.getItem('hongguo:online-quality');
@@ -14,19 +12,25 @@ const ONLINE_QUALITY = () => {
 };
 
 // 「热播推荐」内嵌竖屏试播：默认有声音自动播放首集，单击播放/暂停，滚轮或上下滑切换。
-// 预览满 PREVIEW_SECONDS 秒后自动进入剧目正式播放（onPreviewEnd）。
-export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext, onPreviewEnd }) {
+// 本集播放完后在当前页继续连播下一集（不跳转剧库）；整部播完由 onSeriesEnd 切到下一部试播。
+export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext, onSeriesEnd }) {
   useLanguage();
   const videoRef = useRef(null);
   const sessionRef = useRef(null);
   const generation = useRef(0);
+  const mountedRef = useRef(true);
   const wheelRef = useRef(0);
   const dragRef = useRef(null);
-  const previewDoneRef = useRef(false);
+  const episodesRef = useRef([]);
+  const episodeIndexRef = useRef(0);
+  const onSeriesEndRef = useRef(onSeriesEnd);
+  onSeriesEndRef.current = onSeriesEnd;
   const [status, setStatus] = useState('loading'); // loading | ready | error | empty | idle
   const [error, setError] = useState('');
   const [url, setUrl] = useState('');
   const [needsTap, setNeedsTap] = useState(false);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const release = useCallback(() => {
     const s = sessionRef.current;
@@ -36,10 +40,36 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     }
   }, []);
 
+  const prepareEpisode = useCallback(async index => {
+    const token = generation.current;
+    const ep = episodesRef.current[index];
+    if (!ep) { onSeriesEndRef.current?.(); return; }
+    const api = window.electronAPI;
+    try {
+      setStatus('loading'); setError('');
+      const requestId = (window.crypto?.randomUUID?.() || String(Date.now()));
+      const prepared = await api.prepareOnlinePlay({
+        requestId, vid: ep.vid, seriesId: String(item.series_id), vidIndex: Number(ep.vid_index),
+        contentType: ep.content_type || item.content_type || '', quality: ONLINE_QUALITY(), allowLowerQuality: true,
+      });
+      if (!mountedRef.current || token !== generation.current) {
+        if (prepared?.streamId) api.releaseOnlinePlay?.({ requestId, streamId: prepared.streamId })?.catch?.(() => {});
+        return;
+      }
+      if (!prepared?.success) throw new Error(prepared?.error || '试播准备失败，可重试');
+      release();
+      sessionRef.current = { requestId, streamId: prepared.streamId };
+      setUrl(prepared.url);
+      setStatus('ready');
+    } catch (cause) {
+      if (mountedRef.current && token === generation.current) { setStatus('error'); setError(cause?.message || '试播暂不可用'); }
+    }
+  }, [item.series_id, item.content_type, release]);
+
   useEffect(() => {
     const token = ++generation.current;
-    let cancelled = false;
-    previewDoneRef.current = false;
+    episodesRef.current = [];
+    episodeIndexRef.current = 0;
     release();
     setUrl('');
     setStatus('loading');
@@ -47,34 +77,25 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     setNeedsTap(false);
     if (!active || !item?.series_id) { setStatus('idle'); return undefined; }
     const api = window.electronAPI;
+    let cancelled = false;
     (async () => {
       try {
         if (!api?.searchResolve || !api?.prepareOnlinePlay) { if (!cancelled) setStatus('empty'); return; }
         const resolved = await api.searchResolve(String(item.series_id), { contentType: item.content_type, ephemeral: true });
         if (cancelled || token !== generation.current) return;
         if (!resolved?.success) throw new Error(resolved?.error || '读取分集失败，可重试');
-        const episodes = Array.isArray(resolved.data?.episodes) ? resolved.data.episodes : [];
-        const first = episodes.find(ep => ep && !ep.locked && Number(ep.vid_index) > 0 && ep.vid);
-        if (!first) { if (!cancelled) { setStatus('empty'); setError('这部剧暂无可试播分集'); } return; }
-        const requestId = (window.crypto?.randomUUID?.() || String(Date.now()));
-        const prepared = await api.prepareOnlinePlay({
-          requestId, vid: first.vid, seriesId: String(item.series_id), vidIndex: Number(first.vid_index),
-          contentType: first.content_type || item.content_type || '', quality: ONLINE_QUALITY(), allowLowerQuality: true,
-        });
-        if (cancelled || token !== generation.current) {
-          if (prepared?.streamId) api.releaseOnlinePlay?.({ requestId, streamId: prepared.streamId })?.catch?.(() => {});
-          return;
-        }
-        if (!prepared?.success) throw new Error(prepared?.error || '试播准备失败，可重试');
-        sessionRef.current = { requestId, streamId: prepared.streamId };
-        setUrl(prepared.url);
-        setStatus('ready');
+        const episodes = (Array.isArray(resolved.data?.episodes) ? resolved.data.episodes : [])
+          .filter(ep => ep && !ep.locked && Number(ep.vid_index) > 0 && ep.vid);
+        if (!episodes.length) { if (!cancelled) { setStatus('empty'); setError('这部剧暂无可试播分集'); } return; }
+        episodesRef.current = episodes;
+        episodeIndexRef.current = 0;
+        await prepareEpisode(0);
       } catch (cause) {
         if (!cancelled && token === generation.current) { setStatus('error'); setError(cause?.message || '试播暂不可用'); }
       }
     })();
     return () => { cancelled = true; release(); };
-  }, [item?.series_id, item?.content_type, active, release]);
+  }, [item?.series_id, item?.content_type, active, release, prepareEpisode]);
 
   // 有声音自动播放；被浏览器策略拦截时转为「点击播放」。
   useEffect(() => {
@@ -95,12 +116,14 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     else video.pause?.();
   };
 
-  const onTimeUpdate = () => {
-    const video = videoRef.current;
-    if (!video || previewDoneRef.current) return;
-    if (video.currentTime >= PREVIEW_SECONDS) {
-      previewDoneRef.current = true;
-      onPreviewEnd?.();
+  // 本集播完 → 同页连播下一集；整部播完 → 切到下一部。
+  const onEnded = () => {
+    const next = episodeIndexRef.current + 1;
+    if (next < episodesRef.current.length) {
+      episodeIndexRef.current = next;
+      prepareEpisode(next);
+    } else {
+      onSeriesEndRef.current?.();
     }
   };
 
@@ -130,8 +153,8 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     <div className={`drama-feed-player ${variant === 'immersive' ? 'is-immersive' : ''}`} tabIndex={0} role="group" aria-label={t('竖屏试播')}
       onWheel={onWheel} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onKeyDown={onKeyDown}>
       {status === 'ready' && url
-        ? <video ref={videoRef} className="drama-feed-player-video" src={url} loop playsInline autoPlay
-            onTimeUpdate={onTimeUpdate}
+        ? <video ref={videoRef} className="drama-feed-player-video" src={url} playsInline autoPlay
+            onEnded={onEnded}
             onError={() => { release(); setStatus('error'); setError('试播播放失败，可重试'); }} />
         : <DramaPoster item={item} className="drama-feed-player-poster" />}
       {status === 'loading' && <div className="drama-feed-player-state"><RefreshCw size={20} className="spin" /><span>{t('试播准备中…')}</span></div>}

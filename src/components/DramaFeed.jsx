@@ -262,13 +262,13 @@ function DramaFeed({ active = true, onNavigate }) {
               <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
                 hasPrev={index > 0} hasNext={index < items.length - 1}
                 onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)}
-                onPreviewEnd={startItem} />
+                onSeriesEnd={() => { if (index < items.length - 1) selectItem(index + 1); }} />
               <div className="drama-immersive-info">
                 <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
                 <h3>{selected.series_title}</h3>
                 <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
                 {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
-                <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 预览 15 秒后自动播放全集')}</p>
+                <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动连播下一集')}</p>
                 {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
                 {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
               </div>

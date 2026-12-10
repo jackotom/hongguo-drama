@@ -37,12 +37,9 @@
   position: absolute; inset: 0; z-index: 1; overflow: hidden;
   background: #000; color: #fff;
 }
-.drama-immersive-stage {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-}
+.drama-immersive-stage { position: absolute; inset: 0; }
 .drama-immersive-stage .drama-feed-player {
-  position: relative; inset: auto; height: 100%; width: auto; aspect-ratio: 9 / 16;
-  max-width: 100%; border-radius: 10px; box-shadow: 0 12px 48px rgba(0,0,0,.55);
+  position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0;
 }
 .drama-immersive-stage .drama-feed-player-video { object-fit: contain; background: #000; }
 .drama-immersive-stage .drama-feed-player-poster { width: 100%; height: 100%; }
