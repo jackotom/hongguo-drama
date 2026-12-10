@@ -131,3 +131,28 @@
 .drama-formal-progress { flex: 1; min-width: 80px; accent-color: var(--accent); cursor: pointer; }
 .drama-formal-time { color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .drama-formal-ep { color: rgba(255,255,255,.85); flex-shrink: 0; }
+
+/* 正式播放：选集面板、清晰度/倍速 */
+.drama-formal-bar { flex-wrap: wrap; row-gap: 8px; }
+.drama-formal-field { display: inline-flex; align-items: center; gap: 5px; color: rgba(255,255,255,.85); flex-shrink: 0; }
+.drama-formal-field select {
+  padding: 4px 6px; border-radius: 6px; background: rgba(20,20,20,.7); color: #fff;
+  border: 1px solid rgba(255,255,255,.3); font-size: 12px;
+}
+.drama-formal-episodes {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 66px; z-index: 7;
+  width: min(92%, 620px); max-height: 46%; display: flex; flex-direction: column;
+  background: rgba(12,12,12,.94); border: 1px solid rgba(255,255,255,.18); border-radius: 12px;
+  color: #fff; padding: 10px 12px; box-shadow: 0 10px 40px rgba(0,0,0,.6); pointer-events: auto;
+}
+.drama-formal-episodes-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+.drama-formal-episodes-head button {
+  border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px;
+}
+.drama-formal-episodes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; overflow-y: auto; }
+.drama-formal-ep {
+  padding: 6px 0; border-radius: 6px; border: 1px solid rgba(255,255,255,.18);
+  background: rgba(255,255,255,.06); color: #eee; font-size: 12px; cursor: pointer;
+}
+.drama-formal-ep:hover { background: rgba(255,255,255,.18); }
+.drama-formal-ep.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
