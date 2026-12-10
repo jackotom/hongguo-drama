@@ -70,3 +70,6 @@
   .account-history-heading label, .account-history-heading .input-field { width: 100%; }
   .account-history-action { display: none; }
 }
+
+/* 收藏迁到「收藏与上新」后，红果账号页只剩观看记录一列 */
+.account-columns.single { grid-template-columns: minmax(0, 1fr); }

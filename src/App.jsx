@@ -188,7 +188,7 @@ export default function App({ platformPages = {} }) {
           } finally {
             if (version === calendarRequest.current) { calendarOpeningRef.current = false; setCalendarOpening(''); }
           }
-        }} />;
+        }} onNavigate={navigate} />;
       case 'history':
         return <WatchHistory active={page === id} onNavigate={navigate} />;
       case 'account':
