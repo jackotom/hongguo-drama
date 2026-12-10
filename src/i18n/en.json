@@ -1513,5 +1513,6 @@
   "试播播放失败，可下滑切换": "Preview playback failed. Swipe to switch.",
   "正式播放": "Now playing",
   "退出": "Exit",
-  "单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动进入正式播放": "Tap to play/pause · Scroll or swipe to switch · Opens the full player when this episode ends"
+  "单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动进入正式播放": "Tap to play/pause · Scroll or swipe to switch · Opens the full player when this episode ends",
+  "返回推荐": "Back to feed"
 }

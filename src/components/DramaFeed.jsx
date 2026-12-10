@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import RandomDrama, { DramaPoster } from './RandomDrama';
 import DramaFeedPlayer from './DramaFeedPlayer';
+import Player from './Player';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
@@ -61,6 +62,8 @@ function DramaFeed({ active = true, onNavigate }) {
     })();
     return () => { cancelled = true; };
   }, []);
+  const [embeddedPlayback, setEmbeddedPlayback] = useState(null);
+  const [embeddedEpisodesOpen, setEmbeddedEpisodesOpen] = useState(false);
   const listController = useRef(null);
   const playController = useRef(null);
   const autoLoadRef = useRef(0);
@@ -91,6 +94,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const switchFeed = (nextSource, nextCategory) => {
     if (source === nextSource && category === nextCategory) return;
+    setEmbeddedPlayback(null);
     stopRequests();
     setError(''); setNotice('');
     setLoading(nextCategory !== 'random');
@@ -239,8 +243,8 @@ function DramaFeed({ active = true, onNavigate }) {
       const api = window.electronAPI;
       const registered = await api.registerPreviewSeries?.(String(selected.series_id));
       if (registered && registered.success === false) throw new Error(registered.error || '登记剧目失败，请重试');
-      const result = await api.playSeries({ seriesId: String(selected.series_id), vidIndex: Number(vidIndex) || 0, resume: false });
-      if (!result?.success) throw new Error(result?.error || '打开播放页失败，请重试');
+      setEmbeddedEpisodesOpen(false);
+      setEmbeddedPlayback({ seriesId: String(selected.series_id), vidIndex: Number(vidIndex) || 0 });
     } catch (cause) {
       setPlayError(cause.message || '打开播放页失败，请重试');
     } finally {
@@ -250,6 +254,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const selectItem = next => {
     if (resolving || next < 0 || next >= items.length) return;
+    setEmbeddedPlayback(null);
     setPlayError(''); setIndex(next);
   };
 
@@ -266,7 +271,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   if (immersive && !random) {
     return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}>
-      <div className="drama-immersive-top">
+      {!embeddedPlayback && <div className="drama-immersive-top">
         <div className="drama-immersive-tabs">{categoriesNode}</div>
         <div className="drama-immersive-tools">
           <label className="source-control drama-immersive-source">{t("来源")}<select aria-label={t("推荐来源")} value={source} onChange={event => switchFeed(event.target.value, 'hot-drama')}>
@@ -274,9 +279,16 @@ function DramaFeed({ active = true, onNavigate }) {
           </select></label>
           <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
         </div>
-      </div>
+      </div>}
       <div className="drama-immersive-stage">
-        {selected
+        {embeddedPlayback
+          ? <div className="drama-embedded-player">
+              <Player target={embeddedPlayback} active={true} actionsHidden={true} episodesOpen={embeddedEpisodesOpen}
+                setEpisodesOpen={setEmbeddedEpisodesOpen} onNavigate={onNavigate} onSeriesSelected={() => {}}
+                onFloatingChange={() => {}} />
+              <button type="button" className="drama-embedded-close" onClick={() => setEmbeddedPlayback(null)}>{t('返回推荐')}</button>
+            </div>
+          : selected
           ? <>
               <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
                 hasPrev={index > 0} hasNext={index < items.length - 1}
