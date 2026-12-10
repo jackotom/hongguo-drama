@@ -5906,6 +5906,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 热播推荐竖屏试播默认带声音自动播放，无需先有一次用户手势。
+      autoplayPolicy: 'no-user-gesture-required',
     },
   };
   mainWindow = process.platform === 'darwin' ? new BaseWindow(options) : new BrowserWindow(options);

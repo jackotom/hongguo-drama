@@ -30,7 +30,10 @@ function DramaFeed({ active = true, onNavigate }) {
     catch (_) { return 'app'; }
   });
   const { sources: mediaSources, revision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
-  const [category, setCategory] = useState('hot-drama');
+  const [category, setCategory] = useState(() => {
+    try { return localStorage.getItem('hongguo.feed.immersive') !== '0' ? 'recommend' : 'hot-drama'; }
+    catch { return 'recommend'; }
+  });
   const [items, setItems] = useState(() => readFeedCache(feedCacheKey(revision, source, category, catalogChannel))?.items || []);
   const [updatedAt, setUpdatedAt] = useState(() => readFeedCache(feedCacheKey(revision, source, category, catalogChannel))?.savedAt || 0);
   const [index, setIndex] = useState(0);
@@ -58,6 +61,7 @@ function DramaFeed({ active = true, onNavigate }) {
   }, []);
   const listController = useRef(null);
   const playController = useRef(null);
+  const autoLoadRef = useRef(0);
   const selectedIdRef = useRef('');
   const itemsRef = useRef([]);
   const revisionRef = useRef(revision);
@@ -179,6 +183,14 @@ function DramaFeed({ active = true, onNavigate }) {
     }
   }, [active, random, recommend, sourcesLoading, source, category, catalogChannel, revision, ranking, mediaSources]);
 
+  // 沉浸式推荐流：滑到快末尾时自动补充下一批，做到「一直滑一直有」。
+  useEffect(() => {
+    if (!immersive || !recommend || loading || !items.length) return;
+    if (index < items.length - 2 || autoLoadRef.current === items.length) return;
+    autoLoadRef.current = items.length;
+    loadList(false, true);
+  }, [immersive, recommend, loading, index, items.length, loadList]);
+
   // 来源配置被编辑后（revision 变化）旧片单不再可信，清空后按新 revision 重新取。
   useEffect(() => {
     if (revisionRef.current === revision) return;
@@ -235,18 +247,6 @@ function DramaFeed({ active = true, onNavigate }) {
 
   if (immersive && !random) {
     return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}>
-      {selected
-        ? <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
-            hasPrev={index > 0} hasNext={index < items.length - 1}
-            onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)} />
-        : <div className="drama-immersive-empty" role="status">
-            <RefreshCw size={26} className={loading || sourcesLoading ? 'spin' : ''} />
-            <p>{t(sourcesError ? '来源列表更新失败，可在设置重新保存来源后重试。' : loading || sourcesLoading ? '正在加载真实片单…' : error ? error : '这个来源暂未返回剧集')}</p>
-            <div className="drama-feed-actions">
-              <button className="btn btn-primary" disabled={!source} onClick={() => loadList(true)}>{t("重新加载")}</button>
-              {onNavigate && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}
-            </div>
-          </div>}
       <div className="drama-immersive-top">
         <div className="drama-immersive-tabs">{categoriesNode}</div>
         <div className="drama-immersive-tools">
@@ -256,19 +256,32 @@ function DramaFeed({ active = true, onNavigate }) {
           <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
         </div>
       </div>
-      {selected && <div className="drama-immersive-info">
-        <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
-        <h3>{selected.series_title}</h3>
-        <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
-        {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
-        <div className="drama-feed-actions">
-          <button className="btn btn-primary" disabled={resolving} onClick={startItem}><Play size={16} />{t(resolving ? '正在打开剧库…' : '在剧库播放')}</button>
-          {recommend && <button className="btn btn-outline" disabled={loading} onClick={() => loadList(false, true)}><RefreshCw size={15} />{t(loading ? '正在加载更多…' : '换一批推荐')}</button>}
-          <button className="btn btn-outline" disabled={index >= items.length - 1} onClick={() => selectItem(index + 1)}>{t("下一部")}</button>
-        </div>
-        {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
-        {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
-      </div>}
+      <div className="drama-immersive-stage">
+        {selected
+          ? <>
+              <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
+                hasPrev={index > 0} hasNext={index < items.length - 1}
+                onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)}
+                onPreviewEnd={startItem} />
+              <div className="drama-immersive-info">
+                <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
+                <h3>{selected.series_title}</h3>
+                <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
+                {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
+                <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 预览 15 秒后自动播放全集')}</p>
+                {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
+                {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
+              </div>
+            </>
+          : <div className="drama-immersive-empty" role="status">
+              <RefreshCw size={26} className={loading || sourcesLoading ? 'spin' : ''} />
+              <p>{t(sourcesError ? '来源列表更新失败，可在设置重新保存来源后重试。' : loading || sourcesLoading ? '正在加载真实片单…' : error ? error : '这个来源暂未返回剧集')}</p>
+              <div className="drama-feed-actions">
+                <button className="btn btn-primary" disabled={!source} onClick={() => loadList(true)}>{t("重新加载")}</button>
+                {onNavigate && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}
+              </div>
+            </div>}
+      </div>
     </div>;
   }
 

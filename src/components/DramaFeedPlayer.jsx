@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { t, useLanguage } from '../i18n';
-import { Play, Pause, RefreshCw, VideoChannel } from './icons';
+import { Play, RefreshCw, VideoChannel } from './icons';
 import { DramaPoster } from './RandomDrama';
 import './DramaFeedPlayer.css';
+
+const PREVIEW_SECONDS = 15;
 
 const ONLINE_QUALITY = () => {
   try {
@@ -11,20 +13,20 @@ const ONLINE_QUALITY = () => {
   } catch { return 'auto'; }
 };
 
-// 「热播推荐」内嵌竖屏试播：自动静音播放首集，上下滑动/按钮切换下一部。
-// 试播不写观看历史或进度；点「在剧库播放」才进入正式剧库记录。
-export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext }) {
+// 「热播推荐」内嵌竖屏试播：默认有声音自动播放首集，单击播放/暂停，滚轮或上下滑切换。
+// 预览满 PREVIEW_SECONDS 秒后自动进入剧目正式播放（onPreviewEnd）。
+export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext, onPreviewEnd }) {
   useLanguage();
   const videoRef = useRef(null);
   const sessionRef = useRef(null);
   const generation = useRef(0);
   const wheelRef = useRef(0);
   const dragRef = useRef(null);
+  const previewDoneRef = useRef(false);
   const [status, setStatus] = useState('loading'); // loading | ready | error | empty | idle
   const [error, setError] = useState('');
-  const [muted, setMuted] = useState(true);
-  const [paused, setPaused] = useState(false);
   const [url, setUrl] = useState('');
+  const [needsTap, setNeedsTap] = useState(false);
 
   const release = useCallback(() => {
     const s = sessionRef.current;
@@ -37,12 +39,12 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
   useEffect(() => {
     const token = ++generation.current;
     let cancelled = false;
+    previewDoneRef.current = false;
     release();
     setUrl('');
     setStatus('loading');
     setError('');
-    setPaused(false);
-    setMuted(true);
+    setNeedsTap(false);
     if (!active || !item?.series_id) { setStatus('idle'); return undefined; }
     const api = window.electronAPI;
     (async () => {
@@ -74,20 +76,40 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     return () => { cancelled = true; release(); };
   }, [item?.series_id, item?.content_type, active, release]);
 
+  // 有声音自动播放；被浏览器策略拦截时转为「点击播放」。
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (active && status === 'ready' && !paused) video.play?.().catch(() => {});
+    if (active && status === 'ready') {
+      video.play?.().then?.(() => setNeedsTap(false)).catch?.(() => setNeedsTap(true));
+    } else {
+      video.pause?.();
+    }
+  }, [active, status, url]);
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setNeedsTap(false);
+    if (video.paused) video.play?.().catch(() => setNeedsTap(true));
     else video.pause?.();
-  }, [active, status, paused, url]);
+  };
+
+  const onTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video || previewDoneRef.current) return;
+    if (video.currentTime >= PREVIEW_SECONDS) {
+      previewDoneRef.current = true;
+      onPreviewEnd?.();
+    }
+  };
 
   const goNext = () => { if (hasNext) onNext?.(); };
   const goPrev = () => { if (hasPrev) onPrev?.(); };
   const onWheel = event => {
-    if (status !== 'ready') return;
     wheelRef.current += event.deltaY;
-    if (wheelRef.current > 80) { wheelRef.current = 0; goNext(); }
-    else if (wheelRef.current < -80) { wheelRef.current = 0; goPrev(); }
+    if (wheelRef.current > 60) { wheelRef.current = 0; goNext(); }
+    else if (wheelRef.current < -60) { wheelRef.current = 0; goPrev(); }
   };
   const onPointerDown = event => { dragRef.current = { y: event.clientY, x: event.clientX }; };
   const onPointerUp = event => {
@@ -95,36 +117,28 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     dragRef.current = null;
     if (!start) return;
     const dy = event.clientY - start.y, dx = event.clientX - start.x;
-    if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) { if (dy < 0) goNext(); else goPrev(); }
+    if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) { if (dy < 0) goNext(); else goPrev(); return; }
+    if (Math.abs(dy) < 8 && Math.abs(dx) < 8) togglePlay();
   };
   const onKeyDown = event => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); goNext(); }
     else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); goPrev(); }
-    else if (event.key === ' ') { event.preventDefault(); setPaused(value => !value); }
+    else if (event.key === ' ') { event.preventDefault(); togglePlay(); }
   };
 
   return (
     <div className={`drama-feed-player ${variant === 'immersive' ? 'is-immersive' : ''}`} tabIndex={0} role="group" aria-label={t('竖屏试播')}
       onWheel={onWheel} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onKeyDown={onKeyDown}>
       {status === 'ready' && url
-        ? <video ref={videoRef} className="drama-feed-player-video" src={url} muted={muted} loop playsInline autoPlay
-            onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
+        ? <video ref={videoRef} className="drama-feed-player-video" src={url} loop playsInline autoPlay
+            onTimeUpdate={onTimeUpdate}
             onError={() => { release(); setStatus('error'); setError('试播播放失败，可重试'); }} />
         : <DramaPoster item={item} className="drama-feed-player-poster" />}
       {status === 'loading' && <div className="drama-feed-player-state"><RefreshCw size={20} className="spin" /><span>{t('试播准备中…')}</span></div>}
       {(status === 'empty' || status === 'error') && <div className="drama-feed-player-state" role="status">
         <VideoChannel size={20} /><span>{t(error || '试播暂不可用')}</span>
-        {hasNext && <button className="btn btn-outline btn-sm" onClick={goNext}>{t('看下一部')}</button>}
       </div>}
-      {status === 'ready' && <div className="drama-feed-player-controls">
-        <button className="drama-feed-player-btn" onClick={() => setPaused(value => !value)} aria-label={t(paused ? '继续播放' : '暂停')}>
-          {paused ? <Play size={16} /> : <Pause size={16} />}
-        </button>
-        <button className="drama-feed-player-btn" onClick={() => setMuted(value => !value)} aria-label={t(muted ? '取消静音' : '静音')}>
-          {muted ? t('静音') : t('有声音')}
-        </button>
-        <span className="drama-feed-player-hint">{t('上下滑动切换')}</span>
-      </div>}
+      {status === 'ready' && needsTap && <button className="drama-feed-player-tap" onClick={togglePlay}><Play size={26} /><span>{t('单击播放')}</span></button>}
     </div>
   );
 }
