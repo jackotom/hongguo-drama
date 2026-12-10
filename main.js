@@ -3898,6 +3898,18 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
   } catch (error) { disposeOnlineDisk(entry); throw error; }
 }
 
+// 试播结束转入正式播放前登记剧目档案，便于写入观看记录/断点续播。
+ipcMain.handle('register-preview-series', async (event, seriesId) => {
+  try {
+    if (!seriesId) return { success: false, error: '缺少 series_id' };
+    const data = await hongguo.fetchEpisodeList(String(seriesId));
+    upsertSeriesRegistry(data);
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error.message || '登记剧目失败' };
+  }
+});
+
 // 热播推荐快速试播：优先取官网公开 H.264 明文直链，直接流式起播，避免整集下载/解密带来的等待与失败。
 ipcMain.handle('prepare-preview-stream', async (event, payload) => {
   const { vid, seriesId, vidIndex, requestId } = payload || {};

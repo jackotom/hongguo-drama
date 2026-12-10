@@ -1510,5 +1510,7 @@
   "后台预转码设置必须为开关值": "Background pre-transcode setting must be a boolean",
   "该剧暂不支持快速试播，可下滑切换": "Quick preview is unavailable for this drama. Swipe to switch.",
   "试播地址获取失败，可下滑切换": "Could not fetch the preview address. Swipe to switch.",
-  "试播播放失败，可下滑切换": "Preview playback failed. Swipe to switch."
+  "试播播放失败，可下滑切换": "Preview playback failed. Swipe to switch.",
+  "正式播放": "Now playing",
+  "退出": "Exit"
 }

@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 在线播放（内存或临时磁盘缓存 + 自定义流协议）
   prepareOnlinePlay: (payload) => ipcRenderer.invoke('prepare-online-play', payload),
   preparePreviewStream: (payload) => ipcRenderer.invoke('prepare-preview-stream', payload),
+  registerPreviewSeries: (seriesId) => ipcRenderer.invoke('register-preview-series', seriesId),
   promoteOnlinePlay: (payload) => ipcRenderer.invoke('promote-online-play', payload),
   releaseOnlinePlay: (payload) => ipcRenderer.invoke('release-online-play', payload),
   onlineCacheStatus: () => ipcRenderer.invoke('online-cache-status'),

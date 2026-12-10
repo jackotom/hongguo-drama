@@ -61,6 +61,7 @@ function DramaFeed({ active = true, onNavigate }) {
     })();
     return () => { cancelled = true; };
   }, []);
+  const [formalPlayback, setFormalPlayback] = useState(false);
   const listController = useRef(null);
   const playController = useRef(null);
   const autoLoadRef = useRef(0);
@@ -91,6 +92,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const switchFeed = (nextSource, nextCategory) => {
     if (source === nextSource && category === nextCategory) return;
+    setFormalPlayback(false);
     stopRequests();
     setError(''); setNotice('');
     setLoading(nextCategory !== 'random');
@@ -118,7 +120,7 @@ function DramaFeed({ active = true, onNavigate }) {
     if (!active || random || sourcesLoading || !source) return;
     if (!recommend && !mediaSources.some(item => item.id === source)) return;
     const key = feedCacheKey(revision, source, category, catalogChannel);
-    const cached = recommend ? null : readFeedCache(key);
+    const cached = readFeedCache(key);
     if (!append && !itemsRef.current.length && cached?.items?.length) {
       setItems(cached.items); setUpdatedAt(cached.savedAt); setIndex(0);
     }
@@ -170,7 +172,7 @@ function DramaFeed({ active = true, onNavigate }) {
         return;
       }
       const savedAt = Date.now();
-      if (!recommend) writeFeedCache(key, nextItems, savedAt);
+      writeFeedCache(key, nextItems, savedAt);
       const keepId = selectedIdRef.current;
       setItems(nextItems);
       setUpdatedAt(savedAt);
@@ -233,6 +235,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const selectItem = next => {
     if (resolving || next < 0 || next >= items.length) return;
+    setFormalPlayback(false);
     setPlayError(''); setIndex(next);
   };
 
@@ -249,7 +252,7 @@ function DramaFeed({ active = true, onNavigate }) {
 
   if (immersive && !random) {
     return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}>
-      <div className="drama-immersive-top">
+      {!formalPlayback && <div className="drama-immersive-top">
         <div className="drama-immersive-tabs">{categoriesNode}</div>
         <div className="drama-immersive-tools">
           <label className="source-control drama-immersive-source">{t("来源")}<select aria-label={t("推荐来源")} value={source} onChange={event => switchFeed(event.target.value, 'hot-drama')}>
@@ -257,15 +260,16 @@ function DramaFeed({ active = true, onNavigate }) {
           </select></label>
           <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
         </div>
-      </div>
+      </div>}
       <div className="drama-immersive-stage">
         {selected
           ? <>
               <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
                 hasPrev={index > 0} hasNext={index < items.length - 1}
                 onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)}
-                onSeriesEnd={() => { if (index < items.length - 1) selectItem(index + 1); }} />
-              <div className="drama-immersive-info">
+                onSeriesEnd={() => { if (index < items.length - 1) selectItem(index + 1); }}
+                onFormalChange={setFormalPlayback} />
+              {!formalPlayback && <div className="drama-immersive-info">
                 <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
                 <h3>{selected.series_title}</h3>
                 <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
@@ -273,7 +277,7 @@ function DramaFeed({ active = true, onNavigate }) {
                 <p className="drama-immersive-hint">{t('单击播放/暂停 · 滚轮或上下滑切换 · 本集播完自动连播下一集')}</p>
                 {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
                 {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
-              </div>
+              </div>}
             </>
           : <div className="drama-immersive-empty" role="status">
               <RefreshCw size={26} className={loading || sourcesLoading ? 'spin' : ''} />

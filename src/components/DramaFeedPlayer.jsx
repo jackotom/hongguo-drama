@@ -13,7 +13,7 @@ const ONLINE_QUALITY = () => {
 
 // 「热播推荐」内嵌竖屏试播：默认有声音自动播放首集，单击播放/暂停，滚轮或上下滑切换。
 // 本集播放完后在当前页继续连播下一集（不跳转剧库）；整部播完由 onSeriesEnd 切到下一部试播。
-export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext, onSeriesEnd }) {
+export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext, onSeriesEnd, onFormalChange }) {
   useLanguage();
   const videoRef = useRef(null);
   const sessionRef = useRef(null);
@@ -25,6 +25,13 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
   const episodeIndexRef = useRef(0);
   const onSeriesEndRef = useRef(onSeriesEnd);
   onSeriesEndRef.current = onSeriesEnd;
+  const onFormalChangeRef = useRef(onFormalChange);
+  onFormalChangeRef.current = onFormalChange;
+  const formalRef = useRef(false);
+  const currentIndexRef = useRef(0);
+  const lastTickRef = useRef(0);
+  const [formal, setFormal] = useState(false);
+  const [progress, setProgress] = useState({ ct: 0, dur: 0 });
   const [status, setStatus] = useState('loading'); // loading | ready | error | empty | idle
   const [error, setError] = useState('');
   const [url, setUrl] = useState('');
@@ -55,6 +62,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
         if (!preview?.success || !preview.url) throw new Error(preview?.error || '该剧暂不支持快速试播，可下滑切换');
         release();
         sessionRef.current = preview.streamId ? { requestId: null, streamId: preview.streamId } : null;
+        currentIndexRef.current = Number(ep.vid_index) || 0;
         setUrl(preview.url);
         setStatus('ready');
         return;
@@ -71,6 +79,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
       if (!prepared?.success) throw new Error(prepared?.error || '试播准备失败，可重试');
       release();
       sessionRef.current = { requestId, streamId: prepared.streamId };
+      currentIndexRef.current = Number(ep.vid_index) || 0;
       setUrl(prepared.url);
       setStatus('ready');
     } catch (cause) {
@@ -84,6 +93,10 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     const token = ++generation.current;
     episodesRef.current = [];
     episodeIndexRef.current = 0;
+    formalRef.current = false;
+    setFormal(false);
+    setProgress({ ct: 0, dur: 0 });
+    currentIndexRef.current = 0;
     release();
     setUrl('');
     setStatus('loading');
@@ -139,16 +152,49 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     else video.pause?.();
   };
 
-  // 本集播完 → 同页连播下一集；整部播完 → 切到下一部。
+  const onTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const now = Date.now();
+    if (now - lastTickRef.current < 300) return;
+    lastTickRef.current = now;
+    setProgress({ ct: video.currentTime || 0, dur: Number.isFinite(video.duration) ? video.duration : 0 });
+  };
+
+  // 本集播完 → 同集页面连播：第一集为试播，第二集起为正式播放。
   const onEnded = () => {
     const next = episodeIndexRef.current + 1;
+    const api = window.electronAPI;
     if (next < episodesRef.current.length) {
+      // 第一集试播结束 → 从第二集起进入正式播放：登记剧目、写观看记录/进度。
+      if (!formalRef.current) {
+        formalRef.current = true;
+        setFormal(true);
+        onFormalChangeRef.current?.(true);
+        try { api?.registerPreviewSeries?.(String(item.series_id))?.catch?.(() => {}); } catch { /* 记录失败不影响播放 */ }
+      }
       episodeIndexRef.current = next;
       prepareEpisode(next);
     } else {
+      saveProgress(true);
       onSeriesEndRef.current?.();
     }
   };
+
+  const saveProgress = ended => {
+    const video = videoRef.current;
+    if (!formalRef.current || !video || currentIndexRef.current <= 0) return;
+    try {
+      window.electronAPI?.savePlaybackPosition?.(String(item.series_id), currentIndexRef.current, Number(video.currentTime) || 0,
+        { duration: Number.isFinite(video.duration) ? video.duration : undefined, ...(ended ? { ended: true } : {}) })?.catch?.(() => {});
+    } catch { /* 记录失败不影响观看 */ }
+  };
+
+  useEffect(() => {
+    if (!formal) return undefined;
+    const timer = setInterval(() => saveProgress(false), 5000);
+    return () => { clearInterval(timer); saveProgress(false); };
+  }, [formal, item.series_id]);
 
   const goNext = () => { if (hasNext) onNext?.(); };
   const goPrev = () => { if (hasPrev) onPrev?.(); };
@@ -177,7 +223,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
       onWheel={onWheel} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onKeyDown={onKeyDown}>
       {status === 'ready' && url
         ? <video ref={videoRef} className="drama-feed-player-video" src={url} playsInline autoPlay
-            onEnded={onEnded}
+            onEnded={onEnded} onTimeUpdate={onTimeUpdate}
             onError={() => { release(); setStatus('error'); setError('试播播放失败，可下滑切换'); }} />
         : <DramaPoster item={item} className="drama-feed-player-poster" />}
       {status === 'loading' && <div className="drama-feed-player-state"><RefreshCw size={20} className="spin" /><span>{t('试播准备中…')}</span></div>}
@@ -185,6 +231,21 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
         <VideoChannel size={20} /><span>{t(error || '试播暂不可用')}</span>
       </div>}
       {status === 'ready' && needsTap && <button className="drama-feed-player-tap" onClick={togglePlay}><Play size={26} /><span>{t('单击播放')}</span></button>}
+      {formal && <div className="drama-formal-bar" onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()}>
+        <span className="drama-formal-badge">{t('正式播放')}</span>
+        <button type="button" className="drama-formal-btn" onClick={togglePlay}>{videoRef.current?.paused ? t('播放') : t('暂停')}</button>
+        <input className="drama-formal-progress" type="range" min="0" max={progress.dur || 0} step="0.1" value={Math.min(progress.ct, progress.dur || 0)}
+          aria-label={t('播放进度')} onChange={event => { const video = videoRef.current; if (video) { video.currentTime = Number(event.target.value); setProgress(prev => ({ ...prev, ct: Number(event.target.value) })); } }} />
+        <span className="drama-formal-time">{formatTime(progress.ct)} / {formatTime(progress.dur)}</span>
+        <span className="drama-formal-ep">{t('第{0}集', [currentIndexRef.current])}</span>
+        <button type="button" className="drama-formal-btn" onClick={() => { formalRef.current = false; setFormal(false); onFormalChangeRef.current?.(false); }}>{t('退出')}</button>
+      </div>}
     </div>
   );
+}
+
+function formatTime(value) {
+  const total = Math.max(0, Math.floor(Number(value) || 0));
+  const m = Math.floor(total / 60), s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }

@@ -111,3 +111,23 @@
   .drama-immersive-info { max-width: 100%; padding: 32px 16px 24px; }
   .drama-immersive-top { padding: 12px 14px 22px; }
 }
+
+/* 正式播放控制条（试播结束进入第二集起显示） */
+.drama-formal-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+  display: flex; align-items: center; gap: 10px; padding: 12px 18px 14px;
+  background: linear-gradient(transparent, rgba(0,0,0,.78));
+  color: #fff; font-size: 12px;
+}
+.drama-formal-badge {
+  padding: 3px 9px; border-radius: 999px; background: var(--accent); color: #fff;
+  font-size: 11px; font-weight: 600; letter-spacing: .5px; flex-shrink: 0;
+}
+.drama-formal-btn {
+  padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35);
+  background: rgba(0,0,0,.35); color: #fff; font-size: 12px; cursor: pointer; flex-shrink: 0;
+}
+.drama-formal-btn:hover { background: rgba(255,255,255,.18); }
+.drama-formal-progress { flex: 1; min-width: 80px; accent-color: var(--accent); cursor: pointer; }
+.drama-formal-time { color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.drama-formal-ep { color: rgba(255,255,255,.85); flex-shrink: 0; }
