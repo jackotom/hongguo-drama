@@ -45,6 +45,19 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     const api = window.electronAPI;
     try {
       setStatus('loading'); setError('');
+      // 优先走官网公开 H.264 直链：直接流式起播，速度快、失败率低。
+      if (typeof api.preparePreviewStream === 'function') {
+        const preview = await api.preparePreviewStream({
+          vid: ep.vid, seriesId: String(item.series_id), vidIndex: Number(ep.vid_index),
+          contentType: ep.content_type || item.content_type || '',
+        });
+        if (!mountedRef.current || token !== generation.current) return;
+        if (!preview?.success || !preview.url) throw new Error(preview?.error || '该剧暂不支持快速试播，可下滑切换');
+        release();
+        setUrl(preview.url);
+        setStatus('ready');
+        return;
+      }
       const requestId = (window.crypto?.randomUUID?.() || String(Date.now()));
       const prepared = await api.prepareOnlinePlay({
         requestId, vid: ep.vid, seriesId: String(item.series_id), vidIndex: Number(ep.vid_index),
@@ -164,7 +177,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
       {status === 'ready' && url
         ? <video ref={videoRef} className="drama-feed-player-video" src={url} playsInline autoPlay
             onEnded={onEnded}
-            onError={() => { release(); setStatus('error'); setError('试播播放失败，可重试'); }} />
+            onError={() => { release(); setStatus('error'); setError('试播播放失败，可下滑切换'); }} />
         : <DramaPoster item={item} className="drama-feed-player-poster" />}
       {status === 'loading' && <div className="drama-feed-player-state"><RefreshCw size={20} className="spin" /><span>{t('试播准备中…')}</span></div>}
       {(status === 'empty' || status === 'error') && <div className="drama-feed-player-state" role="status">

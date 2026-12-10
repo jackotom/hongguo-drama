@@ -3898,6 +3898,21 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
   } catch (error) { disposeOnlineDisk(entry); throw error; }
 }
 
+// 热播推荐快速试播：优先取官网公开 H.264 明文直链，直接流式起播，避免整集下载/解密带来的等待与失败。
+ipcMain.handle('prepare-preview-stream', async (event, payload) => {
+  const { vid, seriesId } = payload || {};
+  if (!vid) return { success: false, error: '缺少 vid' };
+  try {
+    const info = await hongguo.fetchPlayUrlFromWeb(String(vid), String(seriesId || ''));
+    if (info?.url && info.codec === 'h264' && !info.contentKey && !info.isHls) {
+      return { success: true, url: info.url, external: true };
+    }
+    return { success: false, error: '该剧暂不支持快速试播，可下滑切换' };
+  } catch (error) {
+    return { success: false, error: error.message || '试播地址获取失败，可下滑切换' };
+  }
+});
+
 ipcMain.handle('prepare-online-play', async (event, payload) => {
   const { vid, seriesId, vidIndex, requestId, prefetch = false, force = false, allowLowerQuality = false, contentType = '' } = payload || {};
   if (!vid) return { success: false, error: '缺少 vid' };
