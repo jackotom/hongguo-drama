@@ -1,6 +1,11 @@
 <!-- 8.6 official release; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 9.0 官方收藏修复致谢（2026-12-10）
+
+- **[@yueguang2](https://github.com/yueguang2)**：提交 [PR #234](https://github.com/jackotom/hongguo-drama/pull/234)，修复新版官方收藏读取、收藏夹合并、JSON POST 签名与 19 位剧号精度问题；合并记录保留其 3 个原始提交。
+- **[@nnname117](https://github.com/nnname117)**：提交 [Issue #232](https://github.com/jackotom/hongguo-drama/issues/232)，提供收藏夹读取失败、整理需求与参考播放器信息。
+
 ## 8.6 社区代码贡献与问题修复致谢（2026-12-05）
 
 - **[@tenyi](https://github.com/tenyi)**：提交 [PR #225](https://github.com/jackotom/hongguo-drama/pull/225) 新增繁體中文（台灣）語系、完整台灣在地化詞典與 macOS 多語系應用名稱支援。
