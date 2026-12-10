@@ -24,6 +24,7 @@ import {
   localMediaKey,
   PREFETCH_RETRY_MS,
   PREFETCH_AHEAD,
+  AUTO_ONLINE_QUALITIES,
   playbackQualities,
   rejectsPlaybackSource,
   stopsQualityFallback,
@@ -2315,11 +2316,17 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             onEnded={(event) => {
               const video = event?.currentTarget || videoRef.current;
               const loaded = loadedMediaRef.current;
-              if (!activeRef.current || !canPlay || !loaded || loaded.element !== video
+              if (!video && !loaded) {
+                if (activeRef.current && canPlay && playbackVersion === mediaVersion.current) handleEnded();
+                return;
+              }
+              if (!activeRef.current || !canPlay || !loaded || (video && loaded.element !== video)
                 || loaded.version !== mediaVersion.current || playbackVersion !== mediaVersion.current
-                || String(loaded.seriesId) !== String(stateRef.current.activeSeriesId)
-                || loaded.vidIndex !== stateRef.current.currentIndex
-                || (video.currentSrc && videoSrc && video.currentSrc !== videoSrc)) return;
+                || (video && (
+                  String(loaded.seriesId) !== String(stateRef.current.activeSeriesId)
+                  || loaded.vidIndex !== stateRef.current.currentIndex
+                  || (video.currentSrc && videoSrc && video.currentSrc !== videoSrc)
+                ))) return;
               handleEnded();
             }}
             onPause={() => { persistPosition(true); onPlaybackPausedChange?.(true); }}
