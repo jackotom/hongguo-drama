@@ -30,8 +30,6 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
   const [url, setUrl] = useState('');
   const [needsTap, setNeedsTap] = useState(false);
 
-  useEffect(() => () => { mountedRef.current = false; }, []);
-
   const release = useCallback(() => {
     const s = sessionRef.current;
     sessionRef.current = null;
@@ -67,6 +65,8 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
   }, [item.series_id, item.content_type, release]);
 
   useEffect(() => {
+    // StrictMode 会先执行一次清理再重跑；每次进入都重新标记已挂载，避免误判为卸载而卡在准备中。
+    mountedRef.current = true;
     const token = ++generation.current;
     episodesRef.current = [];
     episodeIndexRef.current = 0;
@@ -94,8 +94,17 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
         if (!cancelled && token === generation.current) { setStatus('error'); setError(cause?.message || '试播暂不可用'); }
       }
     })();
-    return () => { cancelled = true; release(); };
+    return () => { cancelled = true; mountedRef.current = false; release(); };
   }, [item?.series_id, item?.content_type, active, release, prepareEpisode]);
+
+  // 加载兜底：准备超过 15 秒仍未就绪就提示，避免一直卡在「试播准备中」。
+  useEffect(() => {
+    if (status !== 'loading') return undefined;
+    const timer = setTimeout(() => {
+      if (mountedRef.current) { setStatus('error'); setError('试播加载超时，可下滑切换或点刷新重试'); }
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [status]);
 
   // 有声音自动播放；被浏览器策略拦截时转为「点击播放」。
   useEffect(() => {
