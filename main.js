@@ -2085,10 +2085,24 @@ ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => 
 });
 
 // 搜索选中某部剧后，拉取完整分集并登记档案
+// 推荐/试播按 series_id 前缀选择对应来源模块，西饭/河马/第三方源也复用同一套分集读取。
+function seriesSourceModule(seriesId) {
+  const id = String(seriesId || '');
+  if (id.startsWith('xifan:')) return require('./src/native/xifan');
+  if (id.startsWith('hema:')) return require('./src/native/hema');
+  if (id.startsWith('reelshort:')) return require('./src/native/reelshort');
+  if (id.startsWith('dramabox:')) return require('./src/native/dramabox');
+  if (id.startsWith('custom:')) return require('./src/native/custom-source');
+  return hongguo;
+}
+
 ipcMain.handle('search-resolve', async (event, seriesId, options = {}) => {
   try {
     if (!seriesId) return { success: false, error: '缺少 series_id' };
-    const data = await hongguo.fetchEpisodeList(String(seriesId), options);
+    const provider = seriesSourceModule(seriesId);
+    const data = provider === hongguo
+      ? await hongguo.fetchEpisodeList(String(seriesId), options)
+      : await provider.fetchEpisodeList(String(seriesId));
     // 热播推荐里的竖屏试播传 ephemeral：只取分集用于试播，不登记进「我的剧库」。
     if (options?.ephemeral !== true) upsertSeriesRegistry(data);
     return { success: true, data };
@@ -3902,7 +3916,10 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
 ipcMain.handle('register-preview-series', async (event, seriesId) => {
   try {
     if (!seriesId) return { success: false, error: '缺少 series_id' };
-    const data = await hongguo.fetchEpisodeList(String(seriesId));
+    const provider = seriesSourceModule(seriesId);
+    const data = provider === hongguo
+      ? await hongguo.fetchEpisodeList(String(seriesId))
+      : await provider.fetchEpisodeList(String(seriesId));
     upsertSeriesRegistry(data);
     return { success: true };
   } catch (error) {

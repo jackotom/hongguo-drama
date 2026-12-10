@@ -58,7 +58,7 @@ export default function DramaFeedPlayer({ item, active = true, variant = 'inline
     const api = window.electronAPI;
     try {
       setStatus('loading'); setError('');
-      if (typeof api.preparePreviewStream === 'function') {
+      if (/^\d{6,30}$/.test(String(item.series_id)) && typeof api.preparePreviewStream === 'function') {
         const preview = await api.preparePreviewStream({
           vid: ep.vid, seriesId: String(item.series_id), vidIndex: Number(ep.vid_index),
           contentType: ep.content_type || item.content_type || '',
