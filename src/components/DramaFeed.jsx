@@ -46,7 +46,8 @@ function DramaFeed({ active = true, onNavigate }) {
   const revisionRef = useRef(revision);
   const selected = items[index];
   const random = category === 'random';
-  const ranking = source === 'hongguo';
+  const recommend = category === 'recommend';
+  const ranking = source === 'hongguo' && !recommend;
   const sourceLabel = mediaSourceLabel(source, mediaSources);
   itemsRef.current = items;
   selectedIdRef.current = selected ? String(selected.series_id) : '';
@@ -90,12 +91,12 @@ function DramaFeed({ active = true, onNavigate }) {
     else setError('已取消加载，可以重试或切换来源。');
   };
 
-  const loadList = useCallback(async (forceRefresh = false) => {
+  const loadList = useCallback(async (forceRefresh = false, append = false) => {
     if (!active || random || sourcesLoading || !source) return;
-    if (!mediaSources.some(item => item.id === source)) return;
+    if (!recommend && !mediaSources.some(item => item.id === source)) return;
     const key = feedCacheKey(revision, source, category, catalogChannel);
-    const cached = readFeedCache(key);
-    if (!itemsRef.current.length && cached?.items?.length) {
+    const cached = recommend ? null : readFeedCache(key);
+    if (!append && !itemsRef.current.length && cached?.items?.length) {
       setItems(cached.items); setUpdatedAt(cached.savedAt); setIndex(0);
     }
     listController.current?.abort();
@@ -104,7 +105,25 @@ function DramaFeed({ active = true, onNavigate }) {
     setLoading(true); setError(''); setNotice('');
     try {
       let nextItems;
-      if (ranking) {
+      if (recommend) {
+        const result = await waitForRequest(window.electronAPI.recommendFeed({ forceRefresh: forceRefresh && !append }), {
+          signal: controller.signal, message: '官方推荐加载超时，请重试',
+        });
+        if (controller.signal.aborted) return;
+        if (!result?.success) throw new Error(result?.error || '官方推荐暂时不可用');
+        const seen = new Set(append ? itemsRef.current.map(item => String(item.series_id)) : []);
+        const fresh = (Array.isArray(result.results) ? result.results : []).filter(item => {
+          const id = String(item?.series_id || '');
+          if (!/^\d{6,30}$/.test(id) || typeof item.series_title !== 'string' || !item.series_title.trim() || seen.has(id)) return false;
+          seen.add(id); return true;
+        });
+        if (append) {
+          if (!fresh.length) { setNotice('暂时没有新的推荐，可稍后再换一批。'); return; }
+          nextItems = [...itemsRef.current, ...fresh];
+        } else {
+          nextItems = fresh;
+        }
+      } else if (ranking) {
         const result = await waitForRequest(window.electronAPI.browseList({
           source, category, page: 1, forceRefresh, catalogChannel,
         }), { signal: controller.signal, message: '热播榜加载超时，请重试' });
@@ -128,7 +147,7 @@ function DramaFeed({ active = true, onNavigate }) {
         return;
       }
       const savedAt = Date.now();
-      writeFeedCache(key, nextItems, savedAt);
+      if (!recommend) writeFeedCache(key, nextItems, savedAt);
       const keepId = selectedIdRef.current;
       setItems(nextItems);
       setUpdatedAt(savedAt);
@@ -141,7 +160,7 @@ function DramaFeed({ active = true, onNavigate }) {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [active, random, sourcesLoading, source, category, catalogChannel, revision, ranking, mediaSources]);
+  }, [active, random, recommend, sourcesLoading, source, category, catalogChannel, revision, ranking, mediaSources]);
 
   // 来源配置被编辑后（revision 变化）旧片单不再可信，清空后按新 revision 重新取。
   useEffect(() => {
@@ -200,14 +219,16 @@ function DramaFeed({ active = true, onNavigate }) {
       </div>
     </header>
     <div className="drama-feed-categories" role="group" aria-label={t("选择推荐方式")}>
-      {ranking ? RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
-        aria-pressed={category === value} onClick={() => switchFeed(source, value)}>{t(label)}</button>)
-        : <button className={`browse-cat ${!random ? 'active' : ''}`} aria-pressed={!random} onClick={() => switchFeed(source, 'hot-drama')}>{t("来源片单")}</button>}
+      {source === 'hongguo' && <button className={`browse-cat ${recommend ? 'active' : ''}`} aria-pressed={recommend}
+        onClick={() => switchFeed('hongguo', 'recommend')}>{t("官方推荐")}</button>}
+      {ranking && RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
+        aria-pressed={category === value} onClick={() => switchFeed(source, value)}>{t(label)}</button>)}
+      {!ranking && !recommend && source !== 'hongguo' && <button className={`browse-cat active`} aria-pressed={true} onClick={() => switchFeed(source, 'hot-drama')}>{t("来源片单")}</button>}
       <button className={`browse-cat drama-random-tab ${random ? 'active' : ''}`} aria-pressed={random} onClick={() => switchFeed(source, 'random')}>{t("摇一摇")}</button>
     </div>
     {random ? <RandomDrama active={active} refreshKey={randomRefresh} onNavigate={onNavigate} /> : <>
       {sourcesError && <p className="drama-feed-hint" role="status">{t("来源列表更新失败，暂用上次列表；可在设置重新保存来源后重试。")}</p>}
-      <div className="drama-feed-list-meta"><p>{t(ranking ? catalogChannel === 'app' ? '红果 App 热播榜' : '红果官网热播榜' : `${sourceLabel} · 来源片单`)}{t(items.length > 0 ? ` · 本次 ${items.length} 部` : '')}</p><span>{t(ranking ? '按来源榜单顺序' : '按来源目录顺序，不代表热播排名')}</span></div>
+      <div className="drama-feed-list-meta"><p>{t(ranking ? catalogChannel === 'app' ? '红果 App 热播榜' : '红果官网热播榜' : recommend ? '红果官方个性化推荐' : `${sourceLabel} · 来源片单`)}{t(items.length > 0 ? ` · 本次 ${items.length} 部` : '')}</p><span>{t(ranking ? '按来源榜单顺序' : recommend ? '按官方推荐流顺序，可持续换一批' : '按来源目录顺序，不代表热播排名')}</span></div>
       {ranking && catalogChannel === 'app' && <p className="drama-feed-hint" role="status">{t("快速线路只显示部分片单；需要更完整的榜单时，可在“目录线路”切换到官网。")}</p>}
       {(loading || sourcesLoading) && items.length === 0 && <div className="drama-feed-state" role="status"><RefreshCw size={24} className="spin" /><p>{t(sourcesLoading ? '正在加载来源列表…' : '正在加载真实片单…')}</p>
         {loading && !sourcesLoading && <button className="btn btn-outline" onClick={cancelLoad}>{t("取消加载")}</button>}
@@ -223,7 +244,7 @@ function DramaFeed({ active = true, onNavigate }) {
       {!loading && !sourcesLoading && !selected && <div className="drama-feed-state" role={error ? 'alert' : 'status'}>
         <Film size={32} /><h3>{t(error ? '暂时没能加载片单' : !source ? '暂无启用的来源，请在设置中添加' : '这个来源暂未返回剧集')}</h3>
         {error && <p>{t(error)}</p>}
-        <p>{t(ranking ? '可在上方切换目录线路或来源，继续发现短剧。' : '可在上方切换来源，继续发现短剧。')}</p>
+        <p>{t(ranking ? '可在上方切换目录线路或来源，继续发现短剧。' : '可在上方切换分类或来源，继续发现短剧。')}</p>
         <div className="drama-feed-actions"><button className="btn btn-primary" disabled={!source} onClick={() => loadList(true)}>{t("重新加载")}</button>
           {onNavigate && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}</div>
       </div>}
@@ -252,8 +273,9 @@ function DramaFeed({ active = true, onNavigate }) {
           {upcoming.map((item, offset) => <button key={item.series_id} className="drama-feed-next" disabled={resolving} onClick={() => selectItem(index + offset + 1)}>
             <DramaPoster item={item} /><span><strong>{item.series_title}</strong><small>{t(ranking && item.rank > 0 ? `榜单第 ${item.rank} 名` : `片单第 ${index + offset + 2} 部`)}</small></span>
           </button>)}
-        </div></div> : <p className="drama-feed-hint">{t("已到本次片单末尾，换个来源，或摇一摇发现新故事。")}</p>}
-        <p className="drama-feed-source">{t(ranking ? `榜单来自${catalogChannel === 'app' ? '红果 App 目录' : '红果官网公开页面'}，不是账号个性化推荐。` : `片单来自${sourceLabel}当前目录，不代表热播排名；播放以来源实际可用分集为准。`)}</p>
+        </div></div> : recommend ? <div className="drama-feed-actions"><button className="btn btn-outline" disabled={loading} onClick={() => loadList(false, true)}><RefreshCw size={15} />{t(loading ? '正在加载更多…' : '换一批推荐')}</button></div>
+          : <p className="drama-feed-hint">{t("已到本次片单末尾，换个来源，或摇一摇发现新故事。")}</p>}
+        <p className="drama-feed-source">{t(ranking ? `榜单来自${catalogChannel === 'app' ? '红果 App 目录' : '红果官网公开页面'}，不是账号个性化推荐。` : recommend ? '推荐来自红果 App 官方推荐流，按官方接口顺序展示；不代表热播排名，也未上报观看行为去训练偏好。' : `片单来自${sourceLabel}当前目录，不代表热播排名；播放以来源实际可用分集为准。`)}</p>
       </>}
     </>}
   </section>;

@@ -41,6 +41,14 @@ const MODEL_APIS = [
     'https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/',
 ];
 const SEARCH_API = 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v';
+// 官方 App 单列推荐（VideoFeed）：首屏走 bookmall/tab，无限续页走 bookmall/cell/change。
+const RECOMMEND_TAB_API = '/reading/bookapi/bookmall/tab/v1/';
+const RECOMMEND_CELL_API = '/reading/bookapi/bookmall/cell/change/v1/';
+const RECOMMEND_HOSTS = [
+    'https://api5-normal-sinfonlinea.fqnovel.com',
+    'https://api5-normal-hl.fqnovel.com',
+    'https://api5-normal-lf.fqnovel.com',
+];
 const VIDEO_UA = 'com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
 const SEARCH_UA = 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 const DEVICE = {
@@ -388,6 +396,31 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
     return { url, headers, body };
 }
 
+// Official App single-column recommendation uses the player (V5) signature family with the
+// 7.4.3.32 request profile. Identity is an anonymous device; the same device is reused across
+// pages so the server-side pagination session stays coherent.
+const recommendDevice = {
+    ...DEVICE, version_code: '74332', version_name: '7.4.3.32', manifest_version_code: '74332',
+    update_version_code: '74332', pv_player: '74332',
+    iid: localId(), device_id: localId(), cdid: crypto.randomUUID(),
+};
+function signedRecommendRequest(apiPath, values = {}, { hostIndex = 0 } = {}) {
+    if (![RECOMMEND_TAB_API, RECOMMEND_CELL_API].includes(apiPath)) throw new Error('不支持的 App 推荐接口');
+    const host = RECOMMEND_HOSTS[Math.abs(Number(hostIndex) || 0) % RECOMMEND_HOSTS.length];
+    const signed = signPlaybackV5({ base: `${host}${apiPath}`, values: { ...recommendDevice, ...values }, body: null, now: Date.now() });
+    return {
+        url: signed.url,
+        headers: {
+            ...signed.headers,
+            'User-Agent': VIDEO_UA.replace('71332', '74332'),
+            Accept: 'application/json',
+            'X-XS-From-Web': '0',
+            'Sdk-Version': '2',
+        },
+        method: 'GET',
+    };
+}
+
 // Account reads/writes use the registered device identity plus the website login cookie.
 // Reads are GET; some collections (official favorites folders) are JSON POST, which need the
 // body folded into the signature and an x-ss-stub digest. `payload` enables that POST shape.
@@ -501,6 +534,9 @@ async function requestJson(url, options, deadline, signal) {
         ? options.preserveLargeIntegerFields : null;
     const requestOptions = { ...options };
     delete requestOptions.preserveLargeIntegerFields;
+    const maxContentLength = Number(options?.maxContentLength) > 0
+        ? Math.min(Number(options.maxContentLength), 16 * 1024 * 1024) : 2 * 1024 * 1024;
+    delete requestOptions.maxContentLength;
     for (let redirects = 0; redirects < 4; redirects++) {
         throwIfAborted(signal);
         url = checkedUrl(url, ['fqnovel.com', 'snssdk.com']);
@@ -511,7 +547,7 @@ async function requestJson(url, options, deadline, signal) {
             response = await axios({
                 ...requestOptions, url, timeout, signal, maxRedirects: 0,
                 responseType: 'text', transformResponse: [(data) => data],
-                maxContentLength: 2 * 1024 * 1024, maxBodyLength: 1024 * 1024,
+                maxContentLength, maxBodyLength: 1024 * 1024,
                 validateStatus: () => true,
             });
         } catch (error) {
@@ -1042,4 +1078,4 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedRecommendRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

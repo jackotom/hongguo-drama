@@ -1748,7 +1748,6 @@ ipcMain.handle('browse-list', async (_event, options) => {
 });
 
 const normalizeSearchTitle = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-
 /** 标点/空格导致原名搜不到时，给出最多两个去标点或取首段的补搜词。 */
 function relaxedHongguoQueries(keyword) {
   const text = String(keyword || '').normalize('NFKC').trim();
@@ -1759,6 +1758,15 @@ function relaxedHongguoQueries(keyword) {
   if (firstClause && firstClause !== text && !candidates.includes(firstClause)) candidates.push(firstClause);
   return candidates.slice(0, 2);
 }
+
+ipcMain.handle('recommend-feed', async (_event, options) => {
+  if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。' };
+  try {
+    return await require('./src/native/hongguo-app-recommend').recommendFeed(options || {});
+  } catch (error) {
+    return { success: false, error: error?.message || '推荐加载失败，请稍后重试', code: error?.code, results: [] };
+  }
+});
 
 let appSearchCooldownUntil = 0;
 const APP_SEARCH_COOLDOWN_MS = 2 * 60 * 1000;
