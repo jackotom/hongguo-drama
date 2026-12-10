@@ -221,7 +221,7 @@ function DramaFeed({ active = true, onNavigate }) {
     <div className="drama-feed-categories" role="group" aria-label={t("选择推荐方式")}>
       {source === 'hongguo' && <button className={`browse-cat ${recommend ? 'active' : ''}`} aria-pressed={recommend}
         onClick={() => switchFeed('hongguo', 'recommend')}>{t("官方推荐")}</button>}
-      {ranking && RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
+      {source === 'hongguo' && RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
         aria-pressed={category === value} onClick={() => switchFeed(source, value)}>{t(label)}</button>)}
       {!ranking && !recommend && source !== 'hongguo' && <button className={`browse-cat active`} aria-pressed={true} onClick={() => switchFeed(source, 'hot-drama')}>{t("来源片单")}</button>}
       <button className={`browse-cat drama-random-tab ${random ? 'active' : ''}`} aria-pressed={random} onClick={() => switchFeed(source, 'random')}>{t("摇一摇")}</button>
