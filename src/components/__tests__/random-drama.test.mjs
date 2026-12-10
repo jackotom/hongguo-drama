@@ -126,3 +126,27 @@ test('a locked or missing saved episode falls back to the first playable one', a
     assert.deepEqual(calls[0], { seriesId: '123', vidIndex: 1, resume: false });
   }
 });
+
+
+test('immersive preparation never sends a main-process navigation', async () => {
+  let navigations = 0;
+  const result = await model.playRecommendedDrama({
+    searchResolve: async () => recommendedDetail,
+    getPlaybackPosition: async () => ({ vid_index: 2 }),
+    playSeries: async () => { navigations++; return { success: true }; },
+  }, { series_id: '123' }, { navigate: false });
+  assert.equal(navigations, 0);
+  assert.deepEqual(result, { seriesId: '123', vidIndex: 2, resume: true });
+});
+
+test('cancelled immersive preparation never commits a late target', async () => {
+  const controller = new AbortController();
+  let resolve;
+  const task = model.playRecommendedDrama({
+    searchResolve: () => new Promise(done => { resolve = done; }),
+    playSeries: async () => { throw new Error('must not navigate'); },
+  }, { series_id: '123' }, { signal: controller.signal, navigate: false });
+  controller.abort();
+  resolve(recommendedDetail);
+  await assert.rejects(task, { name: 'AbortError' });
+});

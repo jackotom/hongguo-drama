@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { DOWNLOAD_QUALITY_OPTIONS } = require('../src/native/download-quality');
 
 const ID = /^[a-f0-9-]{36}$/;
 const SERIES = /^\d{1,30}$/;
@@ -38,7 +39,7 @@ class Storage {
       const seen = new Set();
       for (const task of state.tasks) {
         if (!ID.test(task.id) || seen.has(task.id) || !SERIES.test(task.seriesId) || !['download', 'merge'].includes(task.type) || !statuses.has(task.status)) throw fail('任务记录损坏');
-        if (task.type === 'download' && (!SERIES.test(task.vid) || !Number.isInteger(task.episodeIndex) || task.episodeIndex < 1 || !['auto', '720p', '1080p'].includes(task.quality))) throw fail('下载记录损坏');
+        if (task.type === 'download' && (!SERIES.test(task.vid) || !Number.isInteger(task.episodeIndex) || task.episodeIndex < 1 || !DOWNLOAD_QUALITY_OPTIONS.includes(task.quality))) throw fail('下载记录损坏');
         if (task.type === 'merge' && (!Array.isArray(task.taskIds) || task.taskIds.some(id => !ID.test(id)))) throw fail('合并记录损坏');
         seen.add(task.id);
         if (task.status === 'running') { task.status = 'interrupted'; task.error = '服务已重启，请手动重试'; }
@@ -122,11 +123,12 @@ class Storage {
     return target;
   }
   reconcileCompleted() {
-    const before = [], failed = [];
+    const before = [], failed = [], files = new Map();
     for (const task of this.tasks) {
       if (task.status !== 'completed') continue;
       try {
-        const { fingerprint } = this.artifact(task);
+        const { file, fingerprint } = this.artifact(task);
+        files.set(task.id, file);
         if (!task.artifact) { before.push([task, { ...task }]); task.artifact = fingerprint; }
       } catch (error) {
         if (error.code === 'MOUNT_CHANGED') throw error;
@@ -137,12 +139,12 @@ class Storage {
         delete task.artifact;
       }
     }
-    if (!before.length) return;
+    if (!before.length) return { failed, files };
     try { this.save(); } catch (error) {
       for (const [task, old] of before) { for (const key of Object.keys(task)) delete task[key]; Object.assign(task, old); }
       throw error;
     }
-    return failed;
+    return { failed, files };
   }
   interruptQueued(message) {
     const queued = this.tasks.filter(task => task.type === 'download' && task.status === 'queued');
@@ -155,10 +157,10 @@ class Storage {
     }
     return queued.length;
   }
-  publicTask(task) {
+  publicTask(task, verifiedFile = '') {
     const { id, type, seriesId, seriesTitle, episodeTitle, episodeIndex, status, progress, error, createdAt, updatedAt, quality } = task;
     return { id, type, seriesId, seriesTitle, episodeTitle, episodeIndex, status, progress, error, createdAt, updatedAt, quality,
-      ...(status === 'completed' ? { file: path.relative(this.root, this.artifact(task).file) } : {}) };
+      ...(status === 'completed' ? { file: path.relative(this.root, verifiedFile || this.artifact(task).file) } : {}) };
   }
   save() {
     let stat;

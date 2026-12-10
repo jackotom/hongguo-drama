@@ -42,6 +42,28 @@ test('persistent queue survives restart; running tasks require explicit retry', 
   const loaded = new Storage(path.join(root, 'data'), path.join(root, 'downloads'));
   assert.equal(loaded.tasks[0].status, 'interrupted'); assert.equal(loaded.tasks[1].status, 'queued');
 });
+test('download quality uses the shared desktop and Android tiers', async t => {
+  const { api, root } = await setup(t);
+  const result = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'], quality: '540p' });
+  assert.equal(result.status, 202);
+  assert.equal(result.body.tasks[0].quality, '540p');
+  const loaded = new Storage(path.join(root, 'data'), path.join(root, 'downloads'));
+  assert.equal(loaded.tasks[0].quality, '540p');
+});
+test('task listing reuses each reconciled artifact path', async t => {
+  const { app, api } = await setup(t);
+  const added = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'] });
+  const task = app.store.get(added.body.tasks[0].id);
+  fs.writeFileSync(app.store.output(task), Buffer.alloc(2048));
+  app.store.complete(task);
+  const artifact = app.store.artifact.bind(app.store);
+  let checks = 0;
+  app.store.artifact = task => { checks++; return artifact(task); };
+  const listed = await api('/api/tasks');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.tasks[0].file, path.relative(app.store.root, app.store.artifactPath(task)));
+  assert.equal(checks, 1, 'completed artifacts must be checked once per task-list request');
+});
 test('downloads wait one second after completion and shutdown cancels queued wakeups', async t => {
   let calls = 0;
   const { app, api } = await setup(t, { media: { series: async () => detail, download: async () => { calls++; } } });

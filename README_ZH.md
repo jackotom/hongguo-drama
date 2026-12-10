@@ -54,32 +54,33 @@
 
 ## 下载与安装
 
-**当前正式版：9.0**（内部 `9.0.0`，桌面构建 `9.0.1`）。
+**当前正式版：9.1**（内部 `9.1.0`，桌面构建 `9.1.1`）。
 
-本次更新内容（8.9 → 9.0）：
+本次更新内容（9.0 → 9.1）：
 
-- 新增 **播放页关灯模式**（#230，在 **设置 → 播放与缓存** 中开关，默认关闭、勾选立即生效）：开启后在窗口顶栏置顶按钮左侧及播放器控制条显示「关灯／开灯」按钮，关闭设置即隐藏；关灯后压暗周围界面且不拦截页面上下滚动，顶栏「开灯」按钮 1 秒后自动熄灭融入暗幕（鼠标悬停亮起），按 `Esc` 或点开灯退出且不修改设置。
-- 新增 **缓存时后台预转码**（#230，在 **设置 → 播放与缓存** 及播放页均可开关，默认关闭）：开启后配合「缓存后续 2 集」，在观看当前集时通过单任务低占用队列在后台将后续分集提前转为 H.264 兼容格式，切集直接秒播，前台当前集转码始终优先插队。
-- 包含 v8.9 的 **自定义播放源批量导入导出与 XML／多格式直链兼容**（#229）与 v8.8 的 **macOS 未签名应用内自替换更新**（已安装 v8.8 / v8.9 的 macOS 用户可直接在应用内一键升级至 v9.0）。
-- 四平台（含未签名／未公证 macOS arm64 与 x64、Windows x64、Linux x64 AppImage）统一由 GitHub Actions 云端构建并直传发行页。
+- **红果账号页统一管理**：观看记录与「收藏与上新」合并为同一页面；官方收藏支持收藏夹分页、移动与取消后的云端回读确认，账号切换或读取不完整时不会误报成功。
+- **沉浸刷剧更稳**：保持当前剧目标身份，切换、取消、关注列表变化和“不想看”失败时正确回滚；自动连播期间不再误显示控制层。
+- **播放与兼容缓存加固**：自动连播的暂停/结束事件去重，兼容缓存增加来源与文件身份回执；540P、360P 在桌面、Android、Docker 服务中统一可选。
+- **更新器、窗口与 Android 加固**：macOS 未签名更新器校验可执行文件路径，窗口恢复避开布局切换事件，Android 桥接补齐官方收藏；补齐英文与繁体中文漏译。
+- 四平台（含未签名／未公证 macOS arm64 与 x64、Windows x64、Linux x64 AppImage）统一由 GitHub Actions 云端构建并直传发行页；Release 不主动附带源码包。
 
-| 平台 | 9.0 正式附件 | 说明 |
+| 平台 | 9.1 正式附件 | 说明 |
 |---|---|---|
-| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | 云端构建；EXE 未签名 |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
+| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/Hongguo-9.1-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/Hongguo-9.1-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64.zip) | 云端构建；EXE 未签名 |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
 
-[9.0 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [精确源码](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
+[9.1 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v9.1) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/SHA256SUMS.txt)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护；版本、兼容性与测试状态以该项目发布页为准，不计入本项目的四平台附件或验收。
 
 ### 首次启动与系统提示
 
 > [!WARNING]
-> **macOS 用户必看（v9.0 为未签名／未公证版）**
+> **macOS 用户必看（v9.1 为未签名／未公证版）**
 >
-> v9.0 的 **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
+> v9.1 的 **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
 >
 > 1. 打开下载的 `.dmg`，将 **红果短剧.app** 拖入 **应用程序（Applications）**。
 > 2. 打开 **终端（Terminal）**，执行：
@@ -91,7 +92,7 @@
 | 平台 | 首次启动方式 |
 | --- | --- |
 | **Windows** | 安装版与便携版 EXE 均未签名；如遇 Microsoft Defender SmartScreen 蓝色拦截弹窗，点击 **「更多信息」→「仍要运行」** 即可。 |
-| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-9.0-linux-x64.AppImage && ./hongguo-downloader-9.0-linux-x64.AppImage` |
+| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-9.1-linux-x64.AppImage && ./hongguo-downloader-9.1-linux-x64.AppImage` |
 
 ## 快速上手
 

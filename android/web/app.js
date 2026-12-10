@@ -108,7 +108,7 @@ async function showDiscover() {
         if (generation !== state.generation) return;
         if (state.channel === 'app' || state.websiteOnly) throw error;
         websiteFailure = error.message;
-        if (state.channel !== 'app' && state.page > 1) state.page = 1;
+        if (state.page > 1) state.page = 1;
         result = await browseList({category:state.category,page:state.page}); state.channel = 'app';
         if (!result.success) throw new Error(result.error);
       }

@@ -735,36 +735,40 @@ function createAccountService({
       const targetUserId = String(profile.id || '');
 
       const readShelf = async () => {
-        let listError = null;
         try {
           const params = /^\d{1,30}$/.test(targetUserId) ? { target_user_id: targetUserId } : {};
-          const rows = parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/list/v1/', params));
-          if (rows.length) return rows;
-        } catch (error) { listError = error; }
+          return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/list/v1/', params));
+        } catch (listError) {
+          if (token !== generation) throw listError;
+        }
         try {
           return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/info/v1/'));
-        } catch (error) {
-          throw listError || error;
-        }
+        } catch (error) { throw error; }
       };
 
       const readFolders = async () => {
         const folders = [];
         let offset = 0;
+        let foldersComplete = false;
         for (let page = 0; page < 10; page += 1) {
           const raw = await accountJson(current, '/reading/distribution/bookshelf_folder/list/v1/', {}, {
             payload: { offset, count: 50, preview_items_limit: 4, has_detail: true },
           });
           folders.push(...parseBookshelfFolders(raw));
           const data = responseDataAllowingEmpty(raw) || {};
-          if (data.has_more !== true) break;
+          if (data.has_more !== true) {
+            foldersComplete = true;
+            break;
+          }
           const next = Number(data.next_offset);
           if (!Number.isFinite(next) || next <= offset) break;
           offset = next;
         }
+        if (!foldersComplete) throw new Error('收藏夹分页数据无效，无法确认完整收藏');
         const items = [];
         for (const folder of folders) {
           let itemOffset = 0;
+          let itemsComplete = false;
           for (let page = 0; page < 10; page += 1) {
             const raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
               payload: { folder_id: Number(folder.folder_id), offset: itemOffset, limit: 50, has_detail: true },
@@ -775,16 +779,21 @@ function createAccountService({
               const parsed = parseBookshelfFolderItem(item, folder);
               if (parsed) items.push(parsed);
             }
-            if (data.has_more !== true) break;
+            if (data.has_more !== true) {
+              itemsComplete = true;
+              break;
+            }
             const next = Number(data.next_offset);
             if (!Number.isFinite(next) || next <= itemOffset) break;
             itemOffset = next;
           }
+          if (!itemsComplete) throw new Error(`收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`);
         }
         return { items, folders };
       };
 
       const shelfRows = await readShelf();
+      if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
       let folderRows = [];
       let folders = [];
       let folderError = null;
@@ -799,15 +808,27 @@ function createAccountService({
       // 书架为空且收藏夹读取失败：如实报错，避免把「读取失败」显示成「收藏为空」。
       // 但 404/405 表示该服务器没有收藏夹接口，属正常降级，不应把空书架报成错误。
       if (!merged.length && folderError && ![404, 405].includes(Number(folderError?.status))) throw folderError;
-      return publicAccount({ results: merged.map(row => ({ ...row })), folders });
+      const folderDegraded = folderError && ![404, 405].includes(Number(folderError?.status));
+      return publicAccount({
+        results: merged.map(row => ({ ...row })),
+        folders,
+        complete: !folderDegraded,
+        warning: folderDegraded ? safeMessage(folderError) : '',
+      });
     },
 
     async setFavorite(seriesId, favorite = true) {
       const current = credentials;
       if (!current || !profile) return { success: false, signedIn: false, error: '请先登录红果账号' };
       const token = generation;
-      const before = await this.favorites();
+      let before;
+      try { before = await this.favorites(); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation) return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新收藏' };
       if (!before.success) return before;
+      if (before.complete === false) {
+        return { ...before, success: false, confirmed: false, error: before.warning || '官方收藏读取不完整，未执行修改' };
+      }
       const row = before.results.find(item => item.series_id === String(seriesId));
       if (!row && favorite) return { success: false, error: '未找到这部官方收藏' };
       if (!row) return { ...before, confirmed: true, favorite: false };
@@ -837,17 +858,24 @@ function createAccountService({
           const membership = row.folderMemberships.find(item => String(item.itemId) === itemId);
           try {
             responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, {
-              payload: folderRemovePayload(itemId, folderIds, membership || row),
+              payload: folderRemovePayload(itemId, folderIds, {
+                content_type: membership?.contentType ?? row.contentType,
+                book_type: membership?.bookType ?? row.bookType,
+              }),
             }));
           } catch (error) { writeError ||= error; }
         }
       }
       if (token !== generation) return { success: false, signedIn: false, error: '账号已切换，请刷新收藏' };
-      const after = await this.favorites();
+      let after;
+      try { after = await this.favorites(); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation) return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新收藏' };
       const present = after.results.some(item => item.series_id === String(seriesId));
-      const confirmed = favorite ? present : !present;
+      const confirmed = after.complete !== false && (favorite ? present : !present);
       return {
         ...after,
+        success: confirmed,
         confirmed,
         favorite: favorite === true,
         ...(confirmed ? {} : {
@@ -867,16 +895,20 @@ function createAccountService({
         responseDataAllowingEmpty(await accountJson(current, '/reading/distribution/bookshelf_folder/item/update/v1/', {}, { payload }));
       } catch (error) { writeError = error; }
       if (token !== generation) return { success: false, signedIn: false, error: '账号已切换，请刷新收藏' };
-      const after = await this.favorites();
+      let after;
+      try { after = await this.favorites(); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation) return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新收藏' };
       const row = after.results.find(item => (
         item.itemId === String(itemId)
         || (item.folderMemberships || []).some(membership => String(membership.itemId) === String(itemId))
       ));
       const source = String(sourceFolderId);
       const target = String(targetFolderId);
-      const confirmed = row?.folderIds?.includes(target) && !row.folderIds.includes(source);
+      const confirmed = after.complete !== false && row?.folderIds?.includes(target) && !row.folderIds.includes(source);
       return {
         ...after,
+        success: confirmed,
         confirmed,
         ...(confirmed ? {} : { success: false, error: safeMessage(writeError, '移动收藏夹结果未确认，请刷新后重试') }),
       };

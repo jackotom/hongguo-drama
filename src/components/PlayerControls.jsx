@@ -6,6 +6,7 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, ignoresPlaybackSho
 import { VideoEnhancementControls } from './VideoEnhancement';
 import { DanmakuSettings } from './CommentDanmaku';
 import { formatClock, formatQualityMeta } from '../playerDisplay.mjs';
+import { ONLINE_QUALITY_OPTIONS, onlineQualityLabel } from './qualityModel.mjs';
 
 const formatTime = seconds => {
   const value = Math.max(0, Math.floor(seconds || 0));
@@ -353,18 +354,17 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           </button>}
           {!!episodes.length && <button type="button" ref={episodeButtonRef} aria-label={t("选集")} aria-haspopup="dialog" aria-expanded={episodesOpen || selectionPanel === 'episodes'}
             onClick={() => mobile && !fullscreen && onOpenEpisodes ? onOpenEpisodes() : toggleSelection('episodes')}>{t("选集")}</button>}
-          {!mobile && onQualityChange && <span className="player-quality-anchor">
-            <button type="button" ref={qualityButtonRef} aria-label={t("清晰度")} aria-haspopup="dialog" aria-expanded={selectionPanel === 'quality'}
+          {onQualityChange && <span className="player-quality-anchor">
+            {!mobile && <button type="button" ref={qualityButtonRef} aria-label={t("清晰度")} aria-haspopup="dialog" aria-expanded={selectionPanel === 'quality'}
               onClick={() => toggleSelection('quality')}>{t(onlineQuality === 'compat' ? (mobile ? '兼容' : '老电脑') : onlineQuality === 'auto' ? (media.width > 0 && media.height > 0 ? `${Math.min(media.width, media.height)}P` : '自动') : onlineQuality.toUpperCase())}</button>
+            }
             {selectionPanel === 'quality' && <div className="player-controls-popover player-quality-popover" role="dialog" aria-label={t("清晰度面板")} style={{ maxHeight: selectionHeight }}>
               {!immersive && <div className="player-popover-heading"><strong>{t("清晰度")}</strong></div>}
               {!immersive && <p className="player-quality-current">{t("当前画面：")}{t(media.width > 0 && media.height > 0 ? `${Math.min(media.width, media.height)}P（${media.width} × ${media.height}）` : '等待视频信息')}</p>}
               <div role="group" aria-label={t("选择播放清晰度")}>
-                {(supportsOnlineQuality ? immersive ? ['1080p', '720p', '540p', '360p'] : ['auto', 'compat', '720p', '1080p'] : ['auto']).map(quality => <button type="button" key={quality} aria-label={t('选择 {0}', [t(quality === 'compat' ? '老电脑' : quality === 'auto' ? '自动' : quality.toUpperCase())])}
+                {ONLINE_QUALITY_OPTIONS.filter(quality => supportsOnlineQuality || quality === 'auto').map(quality => <button type="button" key={quality} aria-label={t('选择 {0}', [t(onlineQualityLabel(quality, { mobile, compact: true }))])}
                   aria-pressed={onlineQuality === quality} onClick={() => { setSelectionPanel(null); qualityButtonRef.current?.focus(); if (quality !== onlineQuality) onQualityChange(quality); }}>
-                  <span>{t(immersive
-                    ? quality === 'compat' ? '兼容' : quality === 'auto' ? '自动' : quality.toUpperCase()
-                    : quality === 'compat' ? (mobile ? '兼容片源（H.264优先）' : '老电脑（H.264优先）') : quality === 'auto' ? (supportsOnlineQuality ? '自动（1080P优先）' : '由片源决定') : quality.toUpperCase())}</span><span aria-hidden="true">{t(onlineQuality === quality ? '✓' : '')}</span>
+                  <span>{t(onlineQualityLabel(quality, { mobile, compact: immersive, supported: supportsOnlineQuality }))}</span><span aria-hidden="true">{t(onlineQuality === quality ? '✓' : '')}</span>
                 </button>)}
               </div>
               {!immersive && <p className="player-quality-hint">{t(supportsOnlineQuality ? mobile ? '自动优先1080P，失败后尝试720P与兼容片源；手动指定画质时保持固定。兼容片源优先H.264，画质可能降低。安卓使用系统解码，ByteVC2转换暂未接入。切换保留进度和暂停状态。' : '自动优先1080P，失败后尝试720P和兼容片源。老电脑优先H.264，画质可能降低；开启兼容模式时，已知H.265片源提前转码，CPU较慢仍需等待。手动720P / 1080P保持固定画质；切换保留进度和暂停状态。' : '此来源的清晰度由片源决定，暂不支持指定画质。当前画面分辨率不代表来源的最高画质。')}</p>}
@@ -413,7 +413,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           {menuOpen && <div className="player-controls-menu" style={{ maxHeight: menuHeight }} role="dialog" aria-label={t("播放选项")}>
             {mobile && <>
               {onOpenDownloads && <button type="button" onClick={() => { setMenuOpen(false); onOpenDownloads(); }}>{t("下载管理")}</button>}
-              {onQualityChange && <button type="button" onClick={() => toggleSelection('quality')}>{t("清晰度 · ")}{t(onlineQuality === 'auto' ? '自动' : onlineQuality === 'compat' ? '兼容' : onlineQuality.toUpperCase())}</button>}
+              {onQualityChange && <button type="button" ref={qualityButtonRef} aria-haspopup="dialog" aria-expanded={selectionPanel === 'quality'} onClick={() => toggleSelection('quality')}>{t("清晰度 · ")}{t(onlineQualityLabel(onlineQuality, { mobile, compact: true }))}</button>}
               {onDecoderChange && <label>{t("解码方式")}<select value={decoderMode} disabled={decoderBusy} onChange={event => onDecoderChange(event.target.value)}>
                 <option value="auto">{t("自动（系统解码）")}</option>
                 <option value="software">{t("软件解码（CPU）")}</option>

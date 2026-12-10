@@ -185,5 +185,9 @@
   "已导入 {0} 个来源，可在搜索、发现和摇一摇中选择。": "Imported {0} sources. They are now available in Search, Discover, and Shake.",
   "已导入 {0} 个来源（跳过重复 {1} 个，超出上限忽略 {2} 个）。": "Imported {0} sources ({1} duplicates skipped, {2} over limit skipped).",
   "已导出 {0} 个来源至 {1}。文件含完整接口地址，分享前请留意是否包含私密参数。": "Exported {0} sources to {1}. The file contains full endpoint URLs; check for private query parameters before sharing.",
-  "已保存 {0} 个自定义源": "{0} saved custom sources"
+  "已保存 {0} 个自定义源": "{0} saved custom sources",
+  "已取消收藏《{0}》": "Removed “{0}” from official favorites",
+  "确定将《{0}》移动到“{1}”吗？": "Move “{0}” to “{1}”?",
+  "已将《{0}》移动到“{1}”": "Moved “{0}” to “{1}”",
+  "已隐藏《{0}》": "Hidden “{0}”"
 }

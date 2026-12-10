@@ -1,7 +1,32 @@
-.account-page { max-width: 1080px; margin: 0 auto; }
-.account-page-header { display: flex; align-items: center; gap: 10px; margin-bottom: 30px; }
-.account-page-header h2 { margin: 0 0 6px; font-size: 22px; }
-.account-page-header p { margin: 0; color: var(--text-secondary); }
+.account-page { max-width: 1360px; margin: 0 auto; }
+.account-shell { min-height: 590px; overflow: hidden; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-card); box-shadow: var(--shadow-sm); }
+.account-overview { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 24px 28px 22px; border-bottom: 1px solid var(--border); }
+.account-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.account-heading h2 { margin: 0 0 6px; font-size: 22px; }
+.account-heading p { margin: 0; color: var(--text-secondary); }
+.account-profile-summary { display: flex; align-items: center; gap: 14px; min-width: 0; margin-left: auto; }
+.account-profile-id { min-width: 0; }
+.account-profile-id strong { display: block; font-size: 16px; white-space: nowrap; }
+.account-profile-id small { color: var(--text-secondary); }
+.account-profile-count { display: grid; min-width: 86px; margin-left: 10px; padding-left: 18px; border-left: 1px solid var(--border); text-align: right; }
+.account-profile-count span { color: var(--text-secondary); font-size: 12px; }
+.account-profile-count strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.account-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 28px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); }
+.account-meta-row p { margin: 0; color: var(--text-secondary); font-size: 12px; }
+.account-login-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; padding: 18px 28px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); }
+.account-feedback { padding: 0 28px; }
+.account-workspace { min-width: 0; padding: 20px 28px 26px; }
+.account-tabs { display: flex; gap: 6px; margin: 0 0 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.account-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text-secondary); font-weight: 600; }
+.account-tabs button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.account-tabs button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+.account-tabs button span { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 11px; text-align: center; }
+.account-panel[hidden] { display: none; }
+.account-panel .account-history-heading { margin-top: 0; padding-top: 0; border-top: 0; }
+.account-panel .account-history-list { max-height: calc(100vh - 285px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.account-favorites-panel .release-calendar.is-embedded { max-width: none; }
+.account-favorites-panel .release-toolbar { margin-top: 0; }
+.account-login-row .account-qr { grid-column: 1 / -1; }
 .account-card { padding: 24px 28px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .account-identity { display: flex; align-items: center; gap: 12px; }
 .account-avatar { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
@@ -14,7 +39,7 @@
 .account-summary span { color: var(--text-secondary); }
 .account-summary strong { font-size: 18px; }
 .account-summary small { flex-basis: 100%; }
-.account-page-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.account-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-login-copy h3 { margin: 0; font-size: 18px; }
 .account-login-copy p { max-width: 62ch; }
 .account-qr { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 24px 0 0; }
@@ -56,6 +81,9 @@
 .account-history-action { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 13px; white-space: nowrap; }
 .account-history-empty { padding: 36px 12px; color: var(--text-secondary); text-align: center; }
 @media (max-width: 860px) {
+  .account-overview { align-items: flex-start; }
+  .account-login-row { grid-template-columns: minmax(0, 1fr); }
+  .account-panel .account-history-list { max-height: none; overflow-y: visible; padding-right: 0; }
   /* 窗口不够宽时回到单列，避免两列都被压到读不清。 */
   .account-columns, .account-summaries { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .account-column + .account-column .account-history-heading { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--border); }
@@ -64,15 +92,19 @@
   .account-summaries .account-summary + .account-summary { margin-top: 0; }
 }
 @media (max-width: 640px) {
-  .account-card { padding: 20px; }
+  .account-overview, .account-meta-row, .account-login-row, .account-workspace { padding-left: 20px; padding-right: 20px; }
+  .account-overview { flex-direction: column; }
+  .account-profile-summary { width: 100%; margin-left: 0; }
+  .account-profile-count { margin-left: auto; }
+  .account-meta-row { align-items: flex-start; flex-direction: column; }
+  .account-shell { border-radius: 14px; }
+  .account-tabs { width: 100%; }
+  .account-tabs button { flex: 1 1 auto; justify-content: center; }
   .account-page-actions .btn { flex: 1 1 160px; justify-content: center; }
   .account-history-heading { align-items: flex-start; flex-direction: column; }
   .account-history-heading label, .account-history-heading .input-field { width: 100%; }
   .account-history-action { display: none; }
 }
-
-/* 收藏迁到「收藏与上新」后，红果账号页只剩观看记录一列 */
-.account-columns.single { grid-template-columns: minmax(0, 1fr); }
 
 .official-favorite-heading { flex-wrap: wrap; align-items: flex-end; }
 .official-favorite-heading label { flex: 0 1 auto; }
@@ -86,13 +118,56 @@
 .official-favorite-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
 .official-favorite-actions .input-field { width: auto; min-width: 118px; }
 .official-favorite-remove { color: var(--danger); }
+.official-favorite-notice { margin: 8px 0 12px; color: var(--success, #2f8f5b); }
 .official-favorite-groups { display: flex; flex-direction: column; gap: 18px; margin-top: 14px; }
 .official-favorite-group > h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0; padding: 0 8px 8px; font-size: 14px; }
 .official-favorite-group > h4 span { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .official-favorite-group .account-history-list { margin-top: 0; }
 
+.account-favorites-panel { --favorite-control-height: 36px; }
+.account-favorites-panel .release-toolbar { gap: 14px; margin: 0 0 16px; padding-bottom: 16px; }
+.account-favorites-panel .release-filter { gap: 3px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }
+.account-favorites-panel .release-filter button { min-height: 34px; padding: 6px 12px; border-radius: 7px; font-size: 13px; }
+.account-favorites-panel .release-filter button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.account-favorites-panel .release-month select,
+.account-favorites-panel .official-favorite-heading .input-field,
+.account-favorites-panel .official-favorite-actions .input-field {
+  height: var(--favorite-control-height);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.account-favorites-panel .release-coverage { margin: 0 0 16px; }
+.account-favorites-panel .release-day { margin: 18px 0; }
+.account-favorites-panel .release-calendar ul { padding: 0; }
+.account-favorites-panel .release-row { gap: 14px; padding: 12px 2px; }
+.account-favorites-panel .release-row-actions { gap: 6px; }
+.account-favorites-panel .official-favorite-heading { margin: 18px 0 12px; padding: 0; border: 0; align-items: center; }
+.account-favorites-panel .official-favorite-heading > label { flex: 1 1 130px; }
+.account-favorites-panel .official-favorite-heading > .btn { margin-left: auto; }
+.account-favorites-panel .official-favorite-group-toggle { flex: 0 1 auto; }
+.account-favorites-panel .release-row-actions .btn,
+.account-favorites-panel .official-favorite-heading .btn,
+.account-favorites-panel .official-favorite-actions .btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.account-favorites-panel .release-row-actions .btn:last-child { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.account-favorites-panel .official-favorite-heading .account-history-list,
+.account-favorites-panel .account-history-list { margin-top: 0; }
+.account-favorites-panel .official-favorite-item { margin-bottom: 10px; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); }
+.account-favorites-panel .account-history-list li { border-top: 0; }
+.account-favorites-panel .official-favorite-open { padding: 12px !important; border-radius: 0 !important; }
+.account-favorites-panel .official-favorite-open:hover { background: var(--bg-hover); }
+.account-favorites-panel .official-favorite-actions { justify-content: flex-end; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--bg-subtle); }
+.account-favorites-panel .official-favorite-remove { min-height: 34px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--danger); }
+
 @media (max-width: 860px) {
   .official-favorite-heading label { flex: 1 1 180px; }
   .official-favorite-heading .input-field { width: 100%; }
   .official-favorite-actions { justify-content: flex-start; padding-left: 8px; }
+  .account-favorites-panel .official-favorite-actions { padding-left: 12px; }
 }

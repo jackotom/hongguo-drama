@@ -9,6 +9,17 @@ import { transformSync } from 'esbuild';
 import { rankSearchResults } from '../searchRanking.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
+const normalizeQuality = value => qualityOptions.includes(value) ? value : 'auto';
+const qualityModel = {
+  ONLINE_QUALITY_OPTIONS: qualityOptions,
+  DOWNLOAD_QUALITY_OPTIONS: qualityOptions.filter(value => value !== 'compat'),
+  normalizeOnlineQuality: normalizeQuality,
+  normalizeSavedDownloadQuality: normalizeQuality,
+  sourceQuality: value => normalizeQuality(value) === 'compat' ? 'auto' : normalizeQuality(value),
+  onlineQualityLabel: value => value,
+  downloadQualityLabel: value => value,
+};
 
 function mount(file, props, api) {
   let cursor = 0, tree;
@@ -53,6 +64,7 @@ function mount(file, props, api) {
     './searchRanking.mjs': { rankSearchResults },
     './episodeRange': {},
     '../searchHistory': { readSearchHistory: () => [], saveSearchTerm: () => [], rememberCatalogTitles() {}, getSearchSuggestions: () => [] },
+    './qualityModel.mjs': qualityModel,
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;

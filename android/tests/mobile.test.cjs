@@ -55,6 +55,13 @@ test('共享页面安卓桥：真实资料持久化、历史校验、文件与�
   assert.match((await api.getSeriesEpisodes('123456789')).data.episodes[0].fileUrl,/^https:\/\/app\.local\/media\//,'共享播放器需要与currentSrc一致的完整地址');
   assert.equal((await api.savePlaybackPosition('123456789',1,12,{duration:100})).success,true);
   assert.equal((await api.getWatchHistory()).results[0].currentTime,12);
+  const favorites = await api.getAccountFavorites();
+  assert.equal(favorites.success,true);
+  assert.equal(favorites.signedIn,false);
+  assert.equal((await api.setAccountFavorite('123456789',true)).success,false);
+  assert.equal((await api.moveAccountFavorite({itemId:'1',sourceFolderId:'1',targetFolderId:'2'})).success,false);
+  assert.equal((await api.playAccountFavorite('123456789')).success,true);
+  assert.equal((await api.playAccountFavorite('bad')).success,false);
   assert.equal((await api.savePlaybackPosition('123456789',0,-1)).success,false);
   assert.equal((await api.prepareOnlinePlay({seriesId:'123456789',vid:'999999',vidIndex:1,requestId:'bad'})).success,false);
   assert.equal((await api.downloadSeriesToNas()).code,'ANDROID_UNAVAILABLE');
@@ -73,6 +80,25 @@ test('共享页面安卓桥：真实资料持久化、历史校验、文件与�
   assert.equal(files.size,0);
   assert.equal((await api.getSeriesEpisodes('123456789')).data.completedCount,0);
   assert.ok(state().series.length);
+});
+
+test('手机 540P/360P 设置和下载使用同一清晰度，compat 不写入下载设置', async () => {
+  for (const quality of ['540p', '360p']) {
+    const initial = { series:[{series_id:'123456789',series_title:'剧集',episodes:[{vid:'111111',vid_index:1}]}], playback:{},settings:{},tasks:[] };
+    const requested = [];
+    const { api, state } = await bridge(initial, async (_vid, tier) => {
+      requested.push(tier);
+      return { token:'12345678-1234-1234-1234-123456789abc.mp4', bytes:1024, quality:tier };
+    });
+    assert.equal((await api.saveSettings({ download_quality:quality })).success, true);
+    assert.equal((await api.getSettings()).download_quality, quality);
+    assert.equal((await api.saveSettings({ download_quality:'compat' })).success, false);
+    assert.equal((await api.hongguoDownloadBatch({seriesId:'123456789',episodes:[{vid:'111111',vid_index:1}],quality})).success, true);
+    for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requested, [quality]);
+    assert.equal(state().tasks[0].quality, quality);
+    assert.equal(state().tasks[0].actualQuality, quality);
+  }
 });
 
 test('媒体请求不带官网Referer，403仅一次切换来源Referer；取消不重试', async () => {

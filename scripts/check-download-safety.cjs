@@ -1330,7 +1330,12 @@ async function crashedTemporary(overrides = {}) {
     const one = task('one', oldDir); file(one.savePath);
     const merged = path.join(oldDir, 'merged.mp4'); file(merged);
     h.set('downloadTasks', [one]); h.set('mergeTasks', [{ output: merged, status: 'completed' }]);
-    file(h.context.compatPathFor('S', 1));
+    const compat = h.context.compatPathFor('S', 1);
+    file(compat);
+    h.context.compatOutput = compat;
+    h.context.compatPayload = { seriesId: 'S', vidIndex: 1, vid: 'one', quality: 'auto' };
+    h.context.compatInput = one.savePath;
+    h.run('writeCompatReceipt(compatOutput, compatPayload, compatInput)');
     assert.equal((await h.handlers['show-in-folder']({}, one.savePath)).success, true, 'old registered episode must remain revealable');
     assert.equal((await h.handlers['show-in-folder']({}, merged)).success, true, 'old registered merge must remain revealable');
     const playable = await h.handlers['transcode-for-playback']({}, { seriesId: 'S', vidIndex: 1, vid: 'one', filePath: one.savePath });

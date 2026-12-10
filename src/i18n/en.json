@@ -1523,5 +1523,20 @@
   "移动到": "Move to",
   "选择收藏夹": "Choose folder",
   "处理中…": "Working…",
-  "确定取消收藏《{0}》吗？": "Remove “{0}” from official favorites?"
+  "确定取消收藏《{0}》吗？": "Remove “{0}” from official favorites?",
+  "已取消收藏《{0}》": "Removed “{0}” from official favorites",
+  "确定将《{0}》移动到“{1}”吗？": "Move “{0}” to “{1}”?",
+  "已将《{0}》移动到“{1}”": "Moved “{0}” to “{1}”",
+  "关注": "Follow",
+  "推荐": "Recommended",
+  "猜你喜欢": "For you",
+  "推荐，随机播放一部短剧": "Recommended: play a random drama",
+  "还没有关注的短剧，点右侧收藏后会出现在这里": "No followed dramas yet. Add one from the favorite button on the right.",
+  "还没有可刷的短剧": "No dramas available to browse.",
+  "滚轮和方向键切换本剧上下集": "Use the wheel or arrow keys to switch episodes.",
+  "锁定后滚轮和方向键切换本剧上下集": "While locked, use the wheel or arrow keys to switch episodes.",
+  "已刷新关注列表": "Followed list refreshed",
+  "请先登录红果账号查看 APP 观看记录。": "Sign in to Hongguo to view your app history.",
+  "账号、观看记录、本机收藏与官方收藏统一管理。": "Manage your account, app watch history, local favorites, and official favorites in one place.",
+  "红果账号内容": "Hongguo account sections"
 }

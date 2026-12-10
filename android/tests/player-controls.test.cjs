@@ -7,6 +7,8 @@ const { transformSync } = require('../../node_modules/esbuild');
 
 const root = path.join(__dirname, '../..');
 const code = transformSync(fs.readFileSync(path.join(root, 'src/components/PlayerControls.jsx'), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
+const qualityModelSource = transformSync(fs.readFileSync(path.join(root, 'src/components/qualityModel.mjs'), 'utf8'), { loader: 'js', format: 'cjs' }).code;
+const qualityOptions = JSON.parse(fs.readFileSync(path.join(root, 'src/native/quality-options.json'), 'utf8'));
 function mount(platform = 'android') {
   const slots = [], effects = [], cleanups = [], timers = new Map();
   let cursor = 0, dirty = false, tree, now = 0, timerId = 0;
@@ -25,6 +27,12 @@ function mount(platform = 'android') {
     useEffect(fn, deps) { const i = cursor++; if (!slots[i] || deps.some((value, j) => value !== slots[i][j])) { slots[i] = deps; effects.push(() => { cleanups[i]?.(); cleanups[i] = fn(); }); } },
   };
   const module = { exports: {} };
+  const qualityModelModule = { exports: {} };
+  vm.runInNewContext(qualityModelSource, {
+    module: qualityModelModule,
+    exports: qualityModelModule.exports,
+    require: name => name === '../native/quality-options.json' ? qualityOptions : {},
+  });
   const schedule = (fn, delay) => { timers.set(++timerId, { at: now + delay, fn }); return timerId; };
   const context = { module, exports: module.exports, window, document,
     Date: class extends Date { static now() { return now; } },
@@ -35,6 +43,7 @@ function mount(platform = 'android') {
       if (name === '../i18n') return { t: (text, values = []) => typeof text === 'string' ? text.replace(/\{(\d+)\}/g, (_, i) => values[i]) : text, useLanguage() {} };
       if (name === '../shortcuts') return { DEFAULT_SHORTCUTS: {}, SHORTCUT_ACTIONS: [], formatShortcut: () => '', ignoresPlaybackShortcut: () => false, shortcutKey: () => '' };
       if (name === '../playerDisplay.mjs') return { formatClock: () => '12:00', formatQualityMeta: () => '' };
+      if (name === './qualityModel.mjs') return qualityModelModule.exports;
       return {};
     },
   };
@@ -150,3 +159,35 @@ test('手机拖动进度时不自动隐藏，松手后恢复计时', () => {
   ui.advance(2000); assert.equal(ui.hidden(), true);
   ui.unmount();
 });
+
+for (const platform of ['android', 'darwin']) for (const immersive of [false, true]) {
+  test(`${platform} ${immersive ? '沉浸' : '普通'}清晰度面板完整列出选项，选择后关闭且保持播放`, () => {
+    const ui = mount(platform), selected = [];
+    ui.props.immersive = immersive;
+    ui.props.supportsOnlineQuality = true;
+    ui.props.onQualityChange = value => selected.push(value);
+    ui.render();
+    const open = () => {
+      if (platform === 'android') {
+        ui.find('更多播放选项').props.onClick(); ui.render();
+        ui.nodes().find(node => node.type === 'button' && node.children?.[0] === '清晰度 · ').props.onClick();
+      } else ui.find('清晰度').props.onClick();
+      ui.render();
+      assert.ok(ui.find('清晰度面板'));
+    };
+    for (const quality of ['auto', 'compat', '1080p', '720p', '540p', '360p']) {
+      ui.props.onlineQuality = quality === 'auto' ? '720p' : 'auto'; ui.render();
+      open();
+      for (const label of ['自动', platform === 'android' ? '兼容' : '老电脑', '1080P', '720P', '540P', '360P']) assert.ok(ui.find(`选择 ${label}`), label);
+      const label = quality === 'auto' ? '自动' : quality === 'compat' ? platform === 'android' ? '兼容' : '老电脑' : quality.toUpperCase();
+      ui.find(`选择 ${label}`).props.onClick(); ui.render();
+      assert.equal(selected.pop(), quality);
+      assert.equal(ui.find('清晰度面板'), undefined);
+      assert.equal(ui.video.currentTime, 12); assert.equal(ui.video.paused, false);
+    }
+    ui.props.supportsOnlineQuality = false; ui.render(); open();
+    assert.ok(ui.find('选择 自动'));
+    assert.equal(ui.find('选择 540P'), undefined);
+    ui.unmount();
+  });
+}

@@ -769,8 +769,8 @@ const checks = [
       assert.equal(h.saved()[0].status, 'failed', field);
     }
   }],
-  ['download waits for the same in-progress episode instead of preparing it twice', async () => {
-    for (const quality of ['auto', '1080p']) {
+  ['download waits for the same or higher in-progress episode instead of preparing it twice', async () => {
+    for (const quality of ['auto', '1080p', '720p']) {
       const h = fixture();
       if (quality === '1080p') {
         h.context.testDimensions = { w:720, h:1280, duration:12, codec:'h264' };

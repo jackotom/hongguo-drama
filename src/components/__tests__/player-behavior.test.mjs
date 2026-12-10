@@ -4,8 +4,20 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as shortcuts from '../../shortcuts.js';
+import * as playerHelpers from '../playerHelpers.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
+const normalizeQuality = value => qualityOptions.includes(value) ? value : 'auto';
+const qualityModel = {
+  ONLINE_QUALITY_OPTIONS: qualityOptions,
+  DOWNLOAD_QUALITY_OPTIONS: qualityOptions.filter(value => value !== 'compat'),
+  normalizeOnlineQuality: normalizeQuality,
+  normalizeSavedDownloadQuality: normalizeQuality,
+  sourceQuality: value => normalizeQuality(value) === 'compat' ? 'auto' : normalizeQuality(value),
+  onlineQualityLabel: value => value,
+  downloadQualityLabel: value => value,
+};
 const realShortcuts = (bindings = {}) => ({
   ...shortcuts,
   readShortcuts: () => ({ ...shortcuts.DEFAULT_SHORTCUTS, speedStep: 1, ...bindings }),
@@ -123,6 +135,9 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
     './VideoEnhancement': {
       default: 'VideoEnhancement', usePlaybackGpuState: () => null, useVideoEnhancement: () => ({}),
     },
+    './qualityModel.mjs': qualityModel,
+    './playerHelpers.mjs': playerHelpers,
+    '../playerDisplay.mjs': { seeksToVideoEnd: () => false },
     './Player.css': {},
     './icons': Object.fromEntries(['Play', 'Film', 'Download', 'Check', 'RefreshCw', 'Layers', 'X', 'Trash2', 'ChevronDown', 'Zap', 'Moon', 'Sun'].map(name => [name, name])),
   };
@@ -289,6 +304,7 @@ function mountSettings() {
       if (id === 'react') return react;
       if (id === '../i18n') return { t: value => value, useLanguage() {} };
       if (id === './danmakuSource.mjs') return { useDanmakuSource: () => 'official', writeDanmakuSource() {} };
+      if (id === './qualityModel.mjs') return qualityModel;
       if (id === './useDialogKeyboard') return () => {};
       if (id === './Settings.css') return {};
       if (id === './icons') return Object.fromEntries(['Settings', 'Folder', 'Check', 'Globe', 'X', 'RefreshCw', 'AlertCircle', 'Moon', 'Zap'].map(name => [name, name]));
@@ -357,6 +373,13 @@ test('a retained player syncs auto-delete and danmaku controls from a settings s
   assert.equal(autoDeleteButton(page).props['aria-pressed'], false, 'turning auto-delete off in settings disables it here');
   assert.equal(playerControls(page).props.danmaku, null, 'turning danmaku off in settings disables it here');
   page.unmount();
+});
+
+test('immersive playback respects the saved danmaku switch', () => {
+  const source = fs.readFileSync(new URL('../Player.jsx', import.meta.url), 'utf8');
+  assert.match(source, /const danmakuActive = visualActive && showDanmakuControls/);
+  assert.doesNotMatch(source, /commentDanmaku\.update\(\{ enabled: true \}\)/,
+    'entering immersive mode must not rewrite the global danmaku preference');
 });
 
 test('S/D use the real configured speed step for repeated keyboard changes', async () => {
@@ -527,6 +550,7 @@ test('background pre-transcode transcodes prefetched HEVC episodes silently and 
   page.render();
   assert.equal(transcodeCalls.length, 1, 'triggers one background pre-transcode for prefetched HEVC episode 2');
   assert.equal(transcodeCalls[0].vidIndex, 2);
+  assert.equal(transcodeCalls[0].vid, 'v2', 'prefetch cache identity includes the episode vid');
   assert.equal(transcodeCalls[0].prefetch, true);
   // Switch to episode 2 via PlayerControls and verify instant playback from pre-transcoded URL
   playerControls(page).props.onEpisodeChange(2);
@@ -535,4 +559,15 @@ test('background pre-transcode transcodes prefetched HEVC episodes silently and 
   assert.equal(page.video().props.src, 'hongguo-local://f/compat-2');
   assert.equal(transcodeCalls.length, 1, 'reuses ready background transcode without starting a second ffmpeg job');
   page.unmount();
+});
+
+test('compatibility prefetch keys distinguish changed episode sources', () => {
+  assert.notEqual(
+    playerHelpers.compatPrefetchKey('s1', 'v2', 2, 'auto'),
+    playerHelpers.compatPrefetchKey('s1', 'v2-new', 2, 'auto'),
+  );
+  assert.notEqual(
+    playerHelpers.compatPrefetchKey('s1', 'v2', 2, '1080p'),
+    playerHelpers.compatPrefetchKey('s1', 'v2', 2, 'auto'),
+  );
 });

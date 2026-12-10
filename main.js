@@ -45,6 +45,8 @@ const { pipeline } = require('node:stream/promises');
 const { randomUUID, createHash } = require('node:crypto');
 
 const hongguo = require('./src/native/hongguo');
+const QUALITY_OPTIONS = require('./src/native/quality-options.json');
+const DOWNLOAD_QUALITY_OPTIONS = QUALITY_OPTIONS.filter(value => value !== 'compat');
 const { boundedSignal, throwIfAborted } = require('./src/native/request-signal');
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./src/native/download-quality');
 const { decryptInWorker } = require('./src/native/decrypt-worker.cjs');
@@ -1018,7 +1020,7 @@ async function executeHongguoDownload(task) {
     // Cache keys describe the request, not measured output quality; verify the actual file before publishing.
     const reuseCache = async () => {
       const caches = new Set([onlineCache.get(onlineCacheKey(vid, quality)), onlineCache.get(String(vid)), preparedCache,
-        onlineCache.get(onlineCacheKey(vid, '1080p')), onlineCache.get(onlineCacheKey(vid, '720p')), ...onlineCache.values()]);
+        ...DOWNLOAD_QUALITY_OPTIONS.map(value => onlineCache.get(onlineCacheKey(vid, value))), ...onlineCache.values()]);
       for (const cached of caches) {
         if (!completeCache(cached) || rejectedCaches.has(cached)) continue;
         if (cached.filePath) {
@@ -1050,7 +1052,10 @@ async function executeHongguoDownload(task) {
     };
     let reusedCache = await reuseCache();
     if (!reusedCache && numeric) {
-      const qualities = new Set([quality, 'auto', '1080p', ...(quality === '1080p' ? [] : ['720p'])]);
+      const qualityIndex = DOWNLOAD_QUALITY_OPTIONS.indexOf(quality);
+      const qualities = new Set(quality === 'auto'
+        ? DOWNLOAD_QUALITY_OPTIONS
+        : [quality, 'auto', ...DOWNLOAD_QUALITY_OPTIONS.slice(1, qualityIndex)]);
       const pending = [...qualities].map(value => onlinePreparing.get(onlineCacheKey(vid, value))).find(job => job
         && !job.controller.signal.aborted && [...onlineSessions.values()].some(session => session.job === job
           && session.vid === String(vid) && session.seriesId === String(hongguoInfo?.series_id || '')));
@@ -3356,7 +3361,7 @@ ipcMain.handle('play-series', async (event, payload) => {
 
 // ===== 在线播放 =====
 function playbackQuality(value = 'auto', vid = '') {
-  if (!['auto', '720p', '1080p', '540p', '360p'].includes(value)) throw new Error('在线播放清晰度无效，请选择自动、1080p、720p、540p 或 360p');
+  if (!DOWNLOAD_QUALITY_OPTIONS.includes(value)) throw new Error('在线播放清晰度无效，请选择自动、1080p、720p、540p 或 360p');
   if (value !== 'auto' && /^(xifan|hema|reelshort|dramabox|custom):/.test(String(vid))) throw new Error('此来源暂不支持指定在线播放清晰度，请选择自动');
   return value;
 }
@@ -3982,7 +3987,8 @@ async function clearSeriesPlaybackCache(sid) {
   const base = compatSeriesStem(sid);
   if (!base) throw new Error('兼容缓存文件名无效，已停止清理');
   const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const namePattern = new RegExp(`^${escaped}_(\\d{3,})(?:_(?:720p|1080p))?\\.mp4(?:\\.part)?$`);
+  const qualitySuffix = DOWNLOAD_QUALITY_OPTIONS.filter(value => value !== 'auto').join('|');
+  const namePattern = new RegExp(`^${escaped}_(\\d{3,})(?:_(?:${qualitySuffix}))?\\.mp4(?:\\.part)?$`);
   const ownsName = name => {
     const match = namePattern.exec(name);
     const index = match ? Number(match[1]) : 0;
@@ -4013,7 +4019,12 @@ async function clearSeriesPlaybackCache(sid) {
       continue;
     }
     if (isFileInUse(file)) continue;
-    try { await fsp.unlink(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    try {
+      await fsp.unlink(file);
+      if (!entry.name.endsWith('.part')) {
+        try { await fsp.unlink(compatSourceReceiptPath(output)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
 }
 ipcMain.handle('clear-series-playback-cache', async (_event, seriesId) => {
@@ -4113,6 +4124,47 @@ function compatPathFor(seriesId, vidIndex, quality = 'auto') {
   return path.join(getCompatDir(), compatFileName(seriesId, vidIndex, quality));
 }
 
+function compatSourceReceiptPath(file) {
+  return `${file}.source.json`;
+}
+
+function compatSourceReceipt(payload = {}, filePath = '') {
+  return {
+    version: 1,
+    seriesId: String(payload.seriesId || ''),
+    vidIndex: Number(payload.vidIndex),
+    quality: playbackQuality(payload.quality, payload.vid || payload.seriesId),
+    vid: String(payload.vid || ''),
+    file: filePath && fs.existsSync(filePath) ? readFileIdentity(filePath, { content: false }) : null,
+  };
+}
+
+function compatReceiptMatches(file, payload, filePath = '') {
+  try {
+    const actual = JSON.parse(fs.readFileSync(compatSourceReceiptPath(file), 'utf8'));
+    const expected = compatSourceReceipt(payload, filePath);
+    if (actual.version !== 1
+      || String(actual.seriesId || '') !== expected.seriesId
+      || Number(actual.vidIndex) !== expected.vidIndex
+      || actual.quality !== expected.quality
+      || String(actual.vid || '') !== expected.vid) return false;
+    if (expected.file) return !!actual.file && sameFileObject(actual.file, expected.file);
+    return !actual.file;
+  } catch {
+    return false;
+  }
+}
+
+function writeCompatReceipt(file, payload, filePath = '') {
+  fs.writeFileSync(compatSourceReceiptPath(file), JSON.stringify(compatSourceReceipt(payload, filePath)), { mode: 0o600 });
+}
+
+function removeCompatOutput(file) {
+  for (const target of [file, `${file}.part`, compatSourceReceiptPath(file)]) {
+    try { fs.unlinkSync(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+}
+
 function compatCacheStatus() {
   const dir = getCompatDir();
   let files = 0;
@@ -4149,7 +4201,11 @@ function trimCompatCache(currentOutput) {
   for (const e of entries) {
     if (total <= COMPAT_MAX_BYTES) break;
     if (protectedFiles.has(e.p)) continue;
-    try { fs.unlinkSync(e.p); total -= e.size; } catch (_) {}
+    try {
+      fs.unlinkSync(e.p);
+      try { fs.unlinkSync(compatSourceReceiptPath(e.p)); } catch (_) {}
+      total -= e.size;
+    } catch (_) {}
   }
 }
 
@@ -4232,7 +4288,7 @@ ipcMain.handle('check-compat-cache', async (_event, payload = {}) => {
   try { out = compatPathFor(payload.seriesId, payload.vidIndex, playbackQuality(payload.quality, payload.vid || payload.seriesId)); }
   catch (error) { return { success: false, ready: false, error: safeErrorText(error.message) }; }
   try {
-    if (isRegularFile(out)) {
+    if (isRegularFile(out) && compatReceiptMatches(out, payload)) {
       const stat = fs.statSync(out);
       if (stat.size > 1024 * 100) {
         try { fs.utimesSync(out, new Date(), new Date()); } catch (_) {}
@@ -4349,11 +4405,12 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
       if (episode.locked) return { success: false, error: '该集已锁定，请在来源平台解锁' };
     }
 
-    if (!force && fs.existsSync(out) && fs.statSync(out).size > 1024 * 100) {
+    if (!force && fs.existsSync(out) && fs.statSync(out).size > 1024 * 100 && compatReceiptMatches(out, payload, filePath)) {
       // 命中缓存
       try { fs.utimesSync(out, new Date(), new Date()); } catch (_) {}
       return { success: true, url: localPlayUrl(out, () => isRegularFile(out)), size: fs.statSync(out).size, cached: true };
     }
+    if (!force && fs.existsSync(out)) removeCompatOutput(out);
 
     const ffmpegPath = resolveFfmpeg('ffmpeg');
     const ffprobePath = resolveFfmpeg('ffprobe');
@@ -4513,6 +4570,7 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
     }
 
     fs.renameSync(tmpOut, out);
+    writeCompatReceipt(out, payload, filePath);
     trimCompatCache(out);
     const size = fs.statSync(out).size;
     const elapsed = ((Date.now() - started) / 1000).toFixed(1);
@@ -4551,9 +4609,14 @@ ipcMain.handle('clear-compat-cache', async () => {
     let freed = 0, count = 0, failed = 0;
     try {
       for (const f of fs.readdirSync(dir)) {
-        if (!f.endsWith('.mp4') && !f.endsWith('.part')) continue;
+        if (!f.endsWith('.mp4') && !f.endsWith('.mp4.part') && !f.endsWith('.mp4.source.json')) continue;
         const p = path.join(dir, f);
-        try { const size = fs.statSync(p).size; fs.unlinkSync(p); freed += size; count++; } catch (_) { failed++; }
+        try {
+          const size = fs.statSync(p).size;
+          fs.unlinkSync(p);
+          freed += size;
+          if (f.endsWith('.mp4')) count++;
+        } catch (_) { failed++; }
       }
     } catch (_) { failed++; }
     return { success: failed === 0, count, freed, error: failed ? '部分兼容缓存删除失败，请稍后重试' : undefined };
@@ -5343,7 +5406,7 @@ ipcMain.handle('cleanup-watched-episode', async (_event, seriesId, vidIndex) => 
     if (getCurrentSettings().auto_delete_watched !== true)
       return { success: true, count: 0, freed: 0, skipped: true };
     const matches = entry => entry && String(entry.seriesId) === sid && Number(entry.vidIndex) === idx;
-    const compatFiles = ['auto', '720p', '1080p'].map(quality => compatPathFor(sid, idx, quality));
+    const compatFiles = DOWNLOAD_QUALITY_OPTIONS.map(quality => compatPathFor(sid, idx, quality));
     if ([...onlineSessions.values()].some(session => matches(session.entry || session)) || compatFiles.some(file => compatPreparing.has(file))) {
       return { success: false, error: '该集仍在播放或准备，稍后再清理' };
     }
@@ -5364,7 +5427,13 @@ ipcMain.handle('cleanup-watched-episode', async (_event, seriesId, vidIndex) => 
     for (const file of compatFiles) {
       if (isFileInUse(file)) { result.failed++; continue; }
       try {
-        if (fs.existsSync(file)) { const size = fs.statSync(file).size; fs.unlinkSync(file); result.freed += size; result.count++; }
+        if (fs.existsSync(file)) {
+          const size = fs.statSync(file).size;
+          fs.unlinkSync(file);
+          try { fs.unlinkSync(compatSourceReceiptPath(file)); } catch (_) {}
+          result.freed += size;
+          result.count++;
+        }
       } catch (_) { result.failed++; }
     }
     result.success = !result.failed;
@@ -5791,6 +5860,17 @@ let windowLayout = 'landscape';
 let landscapeBounds = null;
 let portraitBounds = null;
 let layoutChanging = false;
+let layoutMemorySuppressedUntil = 0;
+let layoutMemoryTimer = null;
+function suppressLayoutMemory(quietMs = 1500) {
+  clearTimeout(layoutMemoryTimer);
+  layoutMemorySuppressedUntil = Date.now() + quietMs;
+  layoutMemoryTimer = setTimeout(() => {
+    layoutMemoryTimer = null;
+    layoutMemorySuppressedUntil = 0;
+  }, quietMs);
+  layoutMemoryTimer.unref?.();
+}
 const stealth = createStealthController({ screen, BaseWindow, View, getWindow: () => mainWindow, getWakeRegion: () => getCurrentSettings().stealth_wake_region });
 const bossKey = createBossKeyController({ globalShortcut, getWindows: () => BaseWindow.getAllWindows(), getMainWindow: () => mainWindow, store,
   dock: process.platform === 'darwin' ? app.dock : undefined });
@@ -5870,6 +5950,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
       ? fitImmersiveBounds(area)
       : fitWindowBounds(targetMode, current, area, targetMode === 'portrait' ? portraitBounds : landscapeBounds);
     win.setMinimumSize(Math.min(targetMode === 'portrait' ? 420 : 900, bounds.width), Math.min(560, bounds.height));
+    suppressLayoutMemory();
     win.setBounds(bounds);
     windowLayout = targetMode;
     syncMainWindowScale();
@@ -5941,7 +6022,10 @@ function createWindow() {
   });
   episodePanel.attach(mainWindow);
   rememberMainWindowBounds(mainWindow, {
-    store, screen, isNormal: () => !stealth.enabled && !layoutChanging, getLayout: () => windowLayout,
+    store,
+    screen,
+    isNormal: () => !stealth.enabled && !layoutChanging && Date.now() >= layoutMemorySuppressedUntil,
+    getLayout: () => windowLayout,
   });
   mainWindow.webContents.once('did-finish-load', () => {
     if (storageError) sendToRenderer('storage-error', storageError);

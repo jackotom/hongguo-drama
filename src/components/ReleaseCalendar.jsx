@@ -4,7 +4,7 @@ import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, su
 import OfficialFavorites from './OfficialFavorites';
 import './ReleaseCalendar.css';
 
-export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', active = true }) {
+export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', active = true, embedded = false }) {
   useLanguage();
   // 三种来源并列筛选：全部已浏览（本机）/ 本机收藏 / 官方收藏（红果账号云端）。
   const [filter, setFilter] = useState('all');
@@ -40,8 +40,8 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
     </div>
   </li>;
 
-  return <section className="release-calendar">
-    <header><h2>{t("收藏与上新")}</h2><p className="page-description">{t("按已浏览剧集的首播日期整理；也可查看本机收藏与红果账号的官方收藏。")}</p></header>
+  return <section className={`release-calendar${embedded ? ' is-embedded' : ''}`}>
+    {!embedded && <header><h2>{t("收藏与上新")}</h2><p className="page-description">{t("按已浏览剧集的首播日期整理；也可查看本机收藏与红果账号的官方收藏。")}</p></header>}
     <div className="release-toolbar">
       <div className="release-filter" role="group" aria-label={t("收藏与上新")}>
         <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t("全部已浏览")}</button>

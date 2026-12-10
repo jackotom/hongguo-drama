@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITY_OPTIONS, normalizeSavedDownloadQuality, downloadQualityLabel } from './qualityModel.mjs';
 import { t, useLanguage } from '../i18n';
 import React, { useState, useEffect, useRef } from 'react';
 import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
@@ -441,11 +442,9 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         <div className="settings-group">
           <label className="settings-label" htmlFor="default-download-quality">{t("默认下载清晰度")}</label>
           <select id="default-download-quality" className="input-field select-field"
-            value={settings.download_quality || 'auto'} aria-describedby="default-download-quality-hint"
+            value={normalizeSavedDownloadQuality(settings.download_quality)} aria-describedby="default-download-quality-hint"
             onChange={(event) => update('download_quality', event.target.value)}>
-            <option value="auto">{t("自动（兼容优先）")}</option>
-            <option value="1080p">1080P</option>
-            <option value="720p">720P</option>
+            {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
           </select>
           <p className="settings-hint" id="default-download-quality-hint">{t("保存后用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。")}</p>
         </div>

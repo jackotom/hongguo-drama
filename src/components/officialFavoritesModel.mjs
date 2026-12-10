@@ -33,10 +33,15 @@ export function favoriteFolderNames(row) {
 
 export function filterOfficialFavorites(rows, { folder = 'all', query = '' } = {}) {
   const needle = String(query || '').trim().toLowerCase();
+  const folderId = String(folder || '').startsWith('folder:') ? String(folder).slice(7) : '';
   return (rows || []).filter(row => {
     const folderNames = favoriteFolderNames(row);
     const folderOk = folder === 'all'
-      || (folder === 'unfiled' ? !folderNames.length : folderNames.includes(folder));
+      || (folder === 'unfiled'
+        ? !folderNames.length
+        : folderId
+          ? (Array.isArray(row?.folderIds) ? row.folderIds : []).some(id => String(id) === folderId)
+          : folderNames.includes(folder));
     return folderOk && (!needle || `${row.series_title || ''} ${row.intro || ''}`.toLowerCase().includes(needle));
   });
 }

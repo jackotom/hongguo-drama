@@ -5,6 +5,17 @@ const vm = require('node:vm');
 const { transformSync } = require('esbuild');
 const idle = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '' };
 const release = { version: '9.0', url: 'https://github.com/jackotom/hongguo-drama/releases/tag/v9.0' };
+const qualityOptions = require('../src/native/quality-options.json');
+const normalizeQuality = value => qualityOptions.includes(value) ? value : 'auto';
+const qualityModel = {
+  ONLINE_QUALITY_OPTIONS: qualityOptions,
+  DOWNLOAD_QUALITY_OPTIONS: qualityOptions.filter(value => value !== 'compat'),
+  normalizeOnlineQuality: normalizeQuality,
+  normalizeSavedDownloadQuality: normalizeQuality,
+  sourceQuality: value => normalizeQuality(value) === 'compat' ? 'auto' : normalizeQuality(value),
+  onlineQualityLabel: value => value,
+  downloadQualityLabel: value => value,
+};
 function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
   const slots = [], effects = [], cleanups = [], effectFns = [], events = new Map(), timers = new Map();
   let cursor = 0, tree, timerId = 0;
@@ -19,7 +30,7 @@ function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
     addEventListener: (name, cb) => events.set(name, cb), removeEventListener: name => events.delete(name), dispatchEvent: event => events.get(event.type)?.(event) };
   const module = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(`${__dirname}/../src/components/${component}.jsx`, 'utf8'), { loader: 'jsx', format: 'cjs' }).code, {
-    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {} } : name === 'react' ? react : name === './useDialogKeyboard' ? () => {}
+    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {} } : name === 'react' ? react : name === './qualityModel.mjs' ? qualityModel : name === './useDialogKeyboard' ? () => {}
       : name === './danmakuSource.mjs' ? { useDanmakuSource: () => 'official', writeDanmakuSource() {} } : {}, window, console,
     CustomEvent: class { constructor(type) { this.type = type; } },
     setInterval: fn => { timers.set(++timerId, fn); return timerId; }, clearInterval: id => timers.delete(id), setTimeout: () => 1, clearTimeout() {},

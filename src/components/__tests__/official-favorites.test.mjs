@@ -24,6 +24,8 @@ test('official favorite titles parse seasons and group the same drama family', (
 test('official favorites filter by every folder membership and search intro', () => {
   const multi = { ...rows[0], intro: '城市里的重逢', folderIds: ['7', '9'], folderNames: ['都市', '爱情'] };
   assert.deepEqual(filterOfficialFavorites([multi], { folder: '爱情' }).map(row => row.series_id), ['1']);
+  assert.deepEqual(filterOfficialFavorites([multi], { folder: 'folder:9' }).map(row => row.series_id), ['1']);
+  assert.deepEqual(filterOfficialFavorites([multi], { folder: 'folder:8' }), []);
   assert.deepEqual(filterOfficialFavorites([multi], { folder: 'all', query: '重逢' }).map(row => row.series_id), ['1']);
   assert.deepEqual(filterOfficialFavorites(rows, { folder: 'unfiled' }).map(row => row.series_id), ['3']);
 });

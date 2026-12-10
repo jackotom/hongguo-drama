@@ -26,6 +26,13 @@ const text = node => typeof node === 'string' || typeof node === 'number' ? Stri
   assert.match(sidebarFooter, /navigate\('settings'\)/, 'settings stays in the footer');
   assert.doesNotMatch(appSource, /登录管理/);
   assert.doesNotMatch(accountSource, /登录管理/);
+  assert.doesNotMatch(appSource, /id:\s*'calendar'/, 'the standalone favorites/calendar entry must be removed');
+  assert.match(accountSource, /import ReleaseCalendar from '\.\/ReleaseCalendar'/);
+  assert.match(accountSource, /className="account-shell"[\s\S]*className="account-overview"[\s\S]*className="account-workspace"/,
+    'account overview and library content must share one integrated shell');
+  assert.match(accountSource, /className="account-tabs"[\s\S]*account-history-panel[\s\S]*account-favorites-panel/,
+    'history and favorites must switch inside the same workspace');
+  assert.match(accountSource, /<ReleaseCalendar active=\{active && section === 'favorites'\}/, 'calendar, local favorites, and official favorites must render inside the active account tab');
 
   let persisted = { root: '/fixture' };
   const saves = [];

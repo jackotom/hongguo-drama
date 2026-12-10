@@ -81,6 +81,20 @@ test('observed discovery filters and comment controls have English labels', () =
   }
 });
 
+test('immersive navigation, empty states, and lock help have English labels', () => {
+  for (const label of [
+    '关注', '推荐', '猜你喜欢', '推荐，随机播放一部短剧',
+    '还没有关注的短剧，点右侧收藏后会出现在这里', '还没有可刷的短剧',
+    '滚轮和方向键切换本剧上下集', '锁定后滚轮和方向键切换本剧上下集',
+  ]) assert.doesNotMatch(translate(label), /[\u4e00-\u9fff]/, label);
+});
+
+test('account overview and section navigation have English labels', () => {
+  assert.equal(translate('账号、观看记录、本机收藏与官方收藏统一管理。'),
+    'Manage your account, app watch history, local favorites, and official favorites in one place.');
+  assert.equal(translate('红果账号内容'), 'Hongguo account sections');
+});
+
 test('download fallback and proxy results preserve quality, status and raw error codes', () => {
   assert.equal(translate('已下载更低质量片源：720P（原选 1080P）'), 'Downloaded at lower quality: 720P (requested 1080P)');
   assert.equal(translate('正在下载更低质量片源：720P（原选 1080P）'), 'Downloading at lower quality: 720P (requested 1080P)');

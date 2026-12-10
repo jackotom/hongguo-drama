@@ -75,6 +75,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [resolving, setResolving] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [autoTransitioning, setAutoTransitioning] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [stageMode, setStageMode] = useState(false);
   const [lockSeries, setLockSeries] = useState(readSeriesLock);
@@ -95,6 +96,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const lastWheelAt = useRef(0);
   const chromeTimer = useRef(null);
   const itemsRef = useRef([]);
+  const loadedListKey = useRef('');
   const episodeNavigatorRef = useRef(null);
 
   const cacheKey = useMemo(
@@ -113,7 +115,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     () => filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds),
     [followedItems, hiddenIds, orderedItems, tab],
   );
-  const selected = visibleItems[index] || null;
+  const currentIndex = playing ? visibleItems.findIndex(item => item.series_id === target?.seriesId) : -1;
+  const selected = visibleItems[currentIndex >= 0 ? currentIndex : index] || null;
   const favorite = !!selected && library.items.some(item => item.id === selected.series_id && item.favorite);
   const episodeIndex = playbackState?.currentIndex || 1;
   const episodeId = playbackState?.episodeId || '';
@@ -143,6 +146,22 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setIndex(value => Math.min(value, Math.max(0, visibleItems.length - 1)));
   }, [visibleItems.length]);
   useEffect(() => {
+    if (!playing) return;
+    if (currentIndex >= 0) {
+      if (index !== currentIndex) setIndex(currentIndex);
+      return;
+    }
+    // The current favorite may disappear from another page or window.
+    playController.current?.abort();
+    switchLock.current = false;
+    autoStartKey.current = '';
+    setResolving(false);
+    setPlaying(false);
+    setPlaybackState(null);
+    setCommentsOpen(false);
+    onTargetChange?.(null);
+  }, [currentIndex, index, onTargetChange, playing]);
+  useEffect(() => {
     if (!active || !selected) return undefined;
     const controller = new AbortController();
     setPublicLoading(true);
@@ -169,10 +188,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       }
     })();
     return () => controller.abort();
-  }, [active, commentRetry, episodeId, publicKey, selected]);
+  }, [active, commentRetry, episodeId, publicKey, selected?.series_id, selected?.series_title, selected?.cover]);
 
   const loadList = useCallback(async (forceRefresh = false) => {
-    if (!active) return;
+    if (!active || tab === 'follow') return;
     if (forceRefresh) {
       autoStartKey.current = '';
       playController.current?.abort();
@@ -216,6 +235,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       if (!nextItems.length) throw new Error('这个榜单暂时没有可刷的短剧');
       writeFeedCache(cacheKey, nextItems, Date.now());
       setItems(nextItems);
+      loadedListKey.current = `${tab}:${cacheKey}`;
       setIndex(forceRefresh || pendingRandom.current ? randomFeedIndex(nextItems.length) : 0);
       pendingRandom.current = false;
     } catch (cause) {
@@ -224,7 +244,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [active, cacheKey, category, catalogChannel]);
+  }, [active, cacheKey, category, catalogChannel, tab]);
 
   useEffect(() => {
     const cached = readFeedCache(cacheKey)?.items;
@@ -232,10 +252,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setIndex(0);
   }, [cacheKey]);
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || tab === 'follow' || loadedListKey.current === `${tab}:${cacheKey}`) return undefined;
     loadList(false);
     return () => listController.current?.abort();
-  }, [active, loadList]);
+  }, [active, loadList, tab]);
   useEffect(() => () => playController.current?.abort(), []);
 
   const startItem = useCallback(async (item, nextIndex) => {
@@ -248,13 +268,17 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setError('');
     setCommentsOpen(false);
     try {
-      const playback = await playRecommendedDrama(window.electronAPI, item, { signal: controller.signal });
+      const playback = await playRecommendedDrama(window.electronAPI, item, { signal: controller.signal, navigate: false });
+      controller.signal.throwIfAborted();
+      if (playController.current !== controller) return false;
       onTargetChange?.(playback);
       if (Number.isSafeInteger(nextIndex)) setIndex(nextIndex);
-      setPlaybackState({ currentIndex: 1, total: item.episode_count || 0, episodeId: '' });
+      setPlaybackState({ currentIndex: playback.vidIndex, total: item.episode_count || 0, episodeId: '' });
       setPlaying(true);
+      return true;
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause.message || '打开沉浸播放失败，请重试');
+      return false;
     } finally {
       if (playController.current === controller) {
         setResolving(false);
@@ -293,13 +317,32 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     moveBy(delta);
   }, [lockSeries, moveBy, playing]);
 
+  const scheduleChromeHide = useCallback(() => {
+    clearTimeout(chromeTimer.current);
+    if (active && playing && !commentsOpen && !resolving) {
+      chromeTimer.current = setTimeout(() => setChromeVisible(false), 2500);
+    }
+  }, [active, commentsOpen, playing, resolving]);
   const revealChrome = useCallback(() => {
     clearTimeout(chromeTimer.current);
     setChromeVisible(true);
-    if (active && playing && !paused && !commentsOpen && !resolving) {
-      chromeTimer.current = setTimeout(() => setChromeVisible(false), 2500);
+    if (!paused) scheduleChromeHide();
+  }, [paused, scheduleChromeHide]);
+  const handlePlaybackPausedChange = useCallback((value, details = {}) => {
+    setPaused(value);
+    if (value) {
+      clearTimeout(chromeTimer.current);
+      if (!details.automatic) setChromeVisible(true);
+      return;
     }
-  }, [active, commentsOpen, paused, playing, resolving]);
+    scheduleChromeHide();
+  }, [scheduleChromeHide]);
+  const handlePlaybackTransitionChange = useCallback(value => {
+    setAutoTransitioning(value);
+    clearTimeout(chromeTimer.current);
+    if (value) setChromeVisible(false);
+    else scheduleChromeHide();
+  }, [scheduleChromeHide]);
   const recommendRandom = useCallback(async () => {
     if (resolving || visibleItems.length < 1) return;
     const nextIndex = randomFeedIndex(visibleItems.length, index);
@@ -308,10 +351,34 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     revealChrome();
     await startItem(nextItem, nextIndex);
   }, [index, resolving, revealChrome, startItem, visibleItems]);
+  const refreshFeed = useCallback(() => {
+    if (tab !== 'follow') {
+      loadList(true);
+      return;
+    }
+    const next = readLocalLibrary();
+    setLibrary(next);
+    setError(next.error || '');
+    setIndex(0);
+    if (!next.error) setNotice(t('已刷新关注列表'));
+  }, [loadList, tab]);
+  const retryCurrent = useCallback(() => {
+    if (tab === 'follow') {
+      if (selected) startItem(selected, index);
+      return;
+    }
+    loadList(true);
+  }, [index, loadList, selected, startItem, tab]);
   useEffect(() => {
-    revealChrome();
+    clearTimeout(chromeTimer.current);
+    if (!active) return undefined;
+    if (!playing || resolving || commentsOpen) {
+      setChromeVisible(true);
+      return undefined;
+    }
+    if (!paused) scheduleChromeHide();
     return () => clearTimeout(chromeTimer.current);
-  }, [revealChrome]);
+  }, [active, commentsOpen, paused, playing, resolving, scheduleChromeHide]);
   useEffect(() => {
     const node = feedRef.current;
     if (!active || !node) return undefined;
@@ -375,6 +442,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       if (tab === 'follow') return;
       autoStartKey.current = '';
       playController.current?.abort();
+      listController.current?.abort();
       switchLock.current = false;
       setResolving(false);
       setLoading(false);
@@ -417,14 +485,14 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       favorite: !favorite,
     });
     setLibrary(result);
-    setNotice(result.error || (favorite ? '已取消收藏' : '已收藏到本机'));
+    setNotice(result.error ? t(result.error) : t(favorite ? '已取消收藏' : '已收藏到本机'));
   };
 
   const toggleSeriesLock = () => {
     const next = !lockSeries;
     setLockSeries(next);
     try { window.localStorage.setItem(SERIES_LOCK_KEY, String(next)); } catch {}
-    setNotice(next ? '已锁定本剧：滚轮和方向键切换上下集' : '已解锁：滚轮和方向键恢复切换短剧');
+    setNotice(t(next ? '已锁定本剧：滚轮和方向键切换上下集' : '已解锁：滚轮和方向键恢复切换短剧'));
   };
 
   const toggleLike = () => {
@@ -438,7 +506,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       liked_episode_ids: next,
     });
     setLibrary(result);
-    setNotice(result.error || (episodeLiked ? '已取消点赞' : '已点赞'));
+    setNotice(result.error ? t(result.error) : t(episodeLiked ? '已取消点赞' : '已点赞'));
   };
 
   const copyShare = async () => {
@@ -455,30 +523,32 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     if (!selected || !playing) return;
     try {
       const result = await window.electronAPI.downloadSingleEpisode(selected.series_id, episodeIndex, 'auto');
-      setNotice(result?.success ? `第 ${episodeIndex} 集已加入下载队列` : result?.error || '加入下载失败');
+      setNotice(result?.success ? t('第 {0} 集已加入下载队列', [episodeIndex]) : result?.error || t('加入下载失败'));
     } catch (cause) {
-      setNotice(cause.message || '加入下载失败');
+      setNotice(cause.message || t('加入下载失败'));
     }
   };
 
   const hideCurrent = async () => {
-    if (!selected) return;
+    if (!selected || resolving || switchLock.current) return;
     const id = String(selected.series_id);
     const nextHidden = new Set(hiddenIds);
     nextHidden.add(id);
-    setHiddenIds(nextHidden);
-    writeHiddenIds(nextHidden);
     const sourceItems = tab === 'follow' ? followedItems : orderedItems;
     const nextItems = filterHiddenItems(sourceItems, nextHidden);
     const nextIndex = Math.min(index, Math.max(0, nextItems.length - 1));
     const nextItem = nextItems[nextIndex];
+    if (nextItem && playing && !await startItem(nextItem, nextIndex)) return;
+    setHiddenIds(nextHidden);
+    writeHiddenIds(nextHidden);
+    setIndex(nextIndex);
     if (!nextItem) {
       setPlaying(false);
       setPlaybackState(null);
-      return;
+      setCommentsOpen(false);
+      onTargetChange?.(null);
     }
-    setNotice(`已隐藏《${selected.series_title}》`);
-    if (playing) await startItem(nextItem, nextIndex);
+    setNotice(t('已隐藏《{0}》', [selected.series_title]));
   };
 
   const restoreHidden = () => {
@@ -497,18 +567,19 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     : selectedTags;
   const selectedIntro = selected?.intro || selected?.series_intro || selected?.description || '';
 
-  return <section ref={feedRef} className={`immersive-feed ${stageMode ? 'is-stage' : ''} ${playing ? 'is-playing' : ''} ${commentsOpen ? 'has-comments' : ''} ${playing && !paused && !commentsOpen && !chromeVisible ? 'chrome-hidden' : ''}`} aria-label={t('沉浸刷剧')}>
+  return <section ref={feedRef} className={`immersive-feed ${stageMode ? 'is-stage' : ''} ${playing ? 'is-playing' : ''} ${commentsOpen ? 'has-comments' : ''} ${playing && !commentsOpen && (autoTransitioning || !chromeVisible) ? 'chrome-hidden' : ''}`} aria-label={t('沉浸刷剧')}>
     <div className="immersive-backdrop" aria-hidden="true">
       {selected?.cover && <img src={selected.cover} alt="" />}
     </div>
     <div className="immersive-shade" aria-hidden="true" />
 
-    {playing && selected && <div className="immersive-player">
+    {playing && currentIndex >= 0 && selected && <div className="immersive-player">
       <Player immersive target={target} active={active} reserveVerticalNavigation
         episodesOpen={false} setEpisodesOpen={noop}
         episodeNavigatorRef={episodeNavigatorRef}
         seriesLocked={lockSeries} onToggleSeriesLock={toggleSeriesLock}
-        onNavigate={onNavigate} onPlaybackStateChange={setPlaybackState} onPlaybackPausedChange={setPaused} />
+        onNavigate={onNavigate} onPlaybackStateChange={setPlaybackState} onPlaybackPausedChange={handlePlaybackPausedChange}
+        onPlaybackTransitionChange={handlePlaybackTransitionChange} />
     </div>}
 
     <div className="immersive-overlay">
@@ -529,7 +600,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         </div>
         <div className="immersive-top-actions">
           <button type="button" className="immersive-refresh" disabled={loading || resolving}
-            onClick={() => loadList(true)}><RefreshCw size={16} className={loading ? 'spin' : ''} />{t('刷新')}</button>
+            onClick={refreshFeed}><RefreshCw size={16} className={loading ? 'spin' : ''} />{t('刷新')}</button>
           <button type="button" className="immersive-stage-toggle" aria-pressed={stageMode}
             onClick={() => setStageMode(value => !value)}>
             {stageMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -578,8 +649,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         <p className="immersive-hint">{t(lockSeries ? '本剧已锁定 · 滚轮或 ↑ ↓ 切换上下集' : '滚轮或 ↑ ↓ 切换 · 空格播放 / 暂停')}</p>
       </footer>}
 
-      {error && <div className="immersive-error" role="alert"><span>{error}</span><button type="button" onClick={() => loadList(true)}>{t('重试')}</button></div>}
-      {notice && <div className="immersive-notice" role="status">{notice}</div>}
+      {error && <div className="immersive-error" role="alert"><span>{t(error)}</span><button type="button" onClick={retryCurrent}>{t('重试')}</button></div>}
+      {notice && <div className="immersive-notice" role="status">{t(notice)}</div>}
     </div>
 
     {commentsOpen && selected && <aside className="immersive-comments" aria-label={t('评论')}>
@@ -590,7 +661,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       <div className="immersive-comment-list" aria-busy={publicLoading}>
         {publicLoading && !commentItems.length && <p className="immersive-comment-status" role="status">{t('正在加载评论…')}</p>}
         {!publicLoading && publicError && <div className="immersive-comment-status" role="alert">
-          <span>{publicError}</span>
+          <span>{t(publicError)}</span>
           <button type="button" onClick={() => setCommentRetry(value => value + 1)}>{t('重试')}</button>
         </div>}
         {!publicLoading && !publicError && !commentItems.length && <p className="immersive-comment-status">{t('本集暂无可显示的公开评论')}</p>}

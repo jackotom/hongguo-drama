@@ -13,6 +13,9 @@ const shortcutSource = transformSync(fs.readFileSync(path.join(__dirname, '../sr
 const seriesPickerSource = transformSync(fs.readFileSync(path.join(__dirname, '../src/components/SeriesPicker.jsx'), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
 const playerDialogsSource = transformSync(fs.readFileSync(path.join(__dirname, '../src/components/PlayerDialogs.jsx'), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
 const playerHelpersSource = transformSync(fs.readFileSync(path.join(__dirname, '../src/components/playerHelpers.mjs'), 'utf8'), { loader: 'js', format: 'cjs' }).code;
+const qualityModelSource = transformSync(fs.readFileSync(path.join(__dirname, '../src/components/qualityModel.mjs'), 'utf8'), { loader: 'js', format: 'cjs' }).code;
+const playerDisplaySource = transformSync(fs.readFileSync(path.join(__dirname, '../src/playerDisplay.mjs'), 'utf8'), { loader: 'js', format: 'cjs' }).code;
+const qualityOptions = require('../src/native/quality-options.json');
 const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/components/Player.jsx'), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
 
 function mount({ local = false, localIndexes = [], localQuality, saved = null, transcode, prepare, props = {}, episodeCount = 2, gpuState = null, storage = new Map(), seriesId = 'A', settings = {}, lockedIndexes = [], apiOverrides = {}, now = () => Date.now() } = {}) {
@@ -96,6 +99,17 @@ function mount({ local = false, localIndexes = [], localQuality, saved = null, t
   vm.runInNewContext(shortcutSource, { module: shortcutModule, exports: shortcutModule.exports, window, Event });
   const playerHelpersModule = { exports: {} };
   vm.runInNewContext(playerHelpersSource, { module: playerHelpersModule, exports: playerHelpersModule.exports, window });
+  const qualityModelModule = { exports: {} };
+  vm.runInNewContext(qualityModelSource, {
+    module: qualityModelModule,
+    exports: qualityModelModule.exports,
+    require: n => n === '../native/quality-options.json' ? qualityOptions : {},
+  });
+  const playerDisplayModule = { exports: {} };
+  vm.runInNewContext(playerDisplaySource, {
+    module: playerDisplayModule,
+    exports: playerDisplayModule.exports,
+  });
   const loadChildComponent = (code) => {
     const mod = { exports: {} };
     vm.runInNewContext(code, { module: mod, exports: mod.exports, window, document, console, require: n => n === 'react' ? react : n === '../i18n' ? i18nStub : {} });
@@ -106,7 +120,7 @@ function mount({ local = false, localIndexes = [], localQuality, saved = null, t
   const seriesPickerModule = loadChildComponent(seriesPickerSource);
   const playerDialogsModule = loadChildComponent(playerDialogsSource);
   const setTimer = (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; };
-  const context = { module: { exports: {} }, Date: class extends Date { static now() { return now(); } }, require: n => n === '../i18n' ? i18nStub : n === './playerHelpers.mjs' ? playerHelpersModule.exports : n === './SeriesPicker' ? seriesPickerModule : n === './PlayerDialogs' ? playerDialogsModule : n === './SoftwareVideo' ? { __esModule: true, default: 'video' } : n === 'react-dom' ? { createPortal: children => children } : n === './useFloatingPlayer' ? { __esModule: true, default: () => ({ host: {}, attachSlot() {}, floating, toggle() { floating = !floating; stage.ownerDocument = floating ? popupDocument : document; render(); } }) } : n === 'react' ? react : n === './useDialogKeyboard' ? () => {} : n === '../shortcuts' ? shortcutModule.exports : n === './VideoEnhancement' ? { ...videoEnhancementStub, usePlaybackGpuState: () => gpuState } : n === './danmakuSource.mjs' ? { useDanmakuSource: () => 'official', writeDanmakuSource() {} } : n === './OfficialDanmaku' ? { useOfficialDanmaku: ({ preferences, active }) => ({ ...preferences, active }) } : n === './CommentDanmaku' ? { useCommentDanmaku: () => ({ enabled: false, settings: {}, comments: [] }) } : {}, window, document, navigator: {}, crypto: require('node:crypto').webcrypto, setTimeout: setTimer, clearTimeout: id => timers.delete(id), setInterval: setTimer, clearInterval: id => timers.delete(id), requestAnimationFrame: fn => setTimer(fn, 0), cancelAnimationFrame: id => timers.delete(id), console };
+  const context = { module: { exports: {} }, Date: class extends Date { static now() { return now(); } }, require: n => n === '../i18n' ? i18nStub : n === './qualityModel.mjs' ? qualityModelModule.exports : n === './playerHelpers.mjs' ? playerHelpersModule.exports : n === '../playerDisplay.mjs' ? playerDisplayModule.exports : n === './SeriesPicker' ? seriesPickerModule : n === './PlayerDialogs' ? playerDialogsModule : n === './SoftwareVideo' ? { __esModule: true, default: 'video' } : n === 'react-dom' ? { createPortal: children => children } : n === './useFloatingPlayer' ? { __esModule: true, default: () => ({ host: {}, attachSlot() {}, floating, toggle() { floating = !floating; stage.ownerDocument = floating ? popupDocument : document; render(); } }) } : n === 'react' ? react : n === './useDialogKeyboard' ? () => {} : n === '../shortcuts' ? shortcutModule.exports : n === './VideoEnhancement' ? { ...videoEnhancementStub, usePlaybackGpuState: () => gpuState } : n === './danmakuSource.mjs' ? { useDanmakuSource: () => 'official', writeDanmakuSource() {} } : n === './OfficialDanmaku' ? { useOfficialDanmaku: ({ preferences, active }) => ({ ...preferences, active }) } : n === './CommentDanmaku' ? { useCommentDanmaku: () => ({ enabled: false, settings: {}, comments: [] }) } : {}, window, document, navigator: {}, crypto: require('node:crypto').webcrypto, setTimeout: setTimer, clearTimeout: id => timers.delete(id), setInterval: setTimer, clearInterval: id => timers.delete(id), requestAnimationFrame: fn => setTimer(fn, 0), cancelAnimationFrame: id => timers.delete(id), console };
   context.exports = context.module.exports;
   vm.runInNewContext(source, context);
   const nodes = () => { const out = []; const walk = n => { if (!n || typeof n !== 'object') return; out.push(n); n.children?.forEach(walk); }; walk(tree); return out; };

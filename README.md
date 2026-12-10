@@ -55,30 +55,31 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current Release: v9.0** (internal `9.0.0`, desktop build `9.0.1`).
+**Current Release: v9.1** (internal `9.1.0`, desktop build `9.1.1`).
 
-Highlights in v9.0:
+Highlights in v9.1:
 
-- Added **Player Lights-Off Mode** (#230, off by default in **Settings → Playback & Cache**, applies immediately): when enabled, adds a Lights Off / On button to the left of the Pin button in the top window bar and in the player controls; dims surrounding UI without blocking scrolling, automatically fades the top "Lights On" button into the backdrop after 1 second (re-illuminates on hover), and supports `Esc` without changing the settings toggle.
-- Added **Background Pre-Transcode While Caching** (#230, off by default in **Settings → Playback & Cache**, also toggleable on the player page): works with **Cache next 2 episodes** to silently pre-transcode upcoming episodes to H.264 in a single low-priority background queue so episode switches play immediately without blocking current playback.
-- Includes v8.9's **custom play source batch import/export & MacCMS V10 XML / multi-format stream support** (#229) and v8.8's **macOS unsigned in-app self-replace updater**.
-- Unified four-platform builds via GitHub Actions (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage).
+- **Unified account management:** app history and favorites now share one account page; official favorites add paged folders, move/removal read-back confirmation, and account-switch safeguards.
+- **More reliable immersive playback:** current-drama identity is preserved across tab and library changes; cancellation and failed hide/next actions roll back safely.
+- **Playback and compatibility fixes:** automatic-next pause/end events are deduplicated, compatibility caches validate source and file identity, and 540P/360P are available consistently on desktop, Android, and the Docker service.
+- **Updater, layout, Android, and language hardening:** the unsigned macOS updater validates executable paths, window layout avoids transient bounds persistence, Android exposes official-favorites bridge methods, and missing English/Traditional Chinese strings are fixed.
+- Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
 
-| Platform | v9.0 Assets | Notes |
+| Platform | v9.1 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/Hongguo-9.0-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/Hongguo-9.1-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/Hongguo-9.1-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/hongguo-downloader-9.1-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.0 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.0) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/SHA256SUMS.txt) · [Exact Source](https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-drama-9.0-source.zip).
+[v9.1 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.1) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.1/SHA256SUMS.txt).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.0 is unsigned / unnotarized)**
+> **macOS (v9.1 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -91,7 +92,7 @@ Highlights in v9.0:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.0-linux-x64.AppImage && ./hongguo-downloader-9.0-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.1-linux-x64.AppImage && ./hongguo-downloader-9.1-linux-x64.AppImage` |
 
 ## Quick Start
 

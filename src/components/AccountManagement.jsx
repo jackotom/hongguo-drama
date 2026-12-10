@@ -1,9 +1,10 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, User } from './icons';
+import ReleaseCalendar from './ReleaseCalendar';
 import './AccountManagement.css';
 
-export default function AccountManagement({ active = true }) {
+export default function AccountManagement({ active = true, opening = '', onPlay, onNavigate }) {
   useLanguage();
   const [account, setAccount] = useState(null);
   const [rows, setRows] = useState([]);
@@ -14,6 +15,7 @@ export default function AccountManagement({ active = true }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [section, setSection] = useState('history');
   const request = useRef(0);
   const historyRequest = useRef(0);
   const generation = useRef(0);
@@ -156,24 +158,27 @@ export default function AccountManagement({ active = true }) {
   if (loading) return <div className="account-page"><p role="status">{t("正在读取红果账号…")}</p></div>;
 
   return <div className="account-page">
-    <div className="account-page-header">
-      <User size={22} />
-      <div><h2>{t("红果账号")}</h2><p>{t("网页扫码登录红果账号，读取 APP 观看记录。")}</p></div>
-    </div>
-    {!account && <div><button className="btn btn-outline" disabled={busy} onClick={async () => { try { const result = await window.electronAPI.openAccountWebLogin(); if (!result?.success) throw new Error(result?.error || '打开官网登录失败'); } catch(e) { setError(e.message); } }}>{t("使用官网登录")}</button><p>{t("手机提示二维码无效时，可打开官网并使用官网当前提供的登录方式。")}</p></div>}
-    <section className="account-card" aria-label={t("红果账号状态")}>
-      {account ? <>
-        <div className="account-identity">
+    <section className="account-shell" aria-label={t("红果账号")}>
+      <header className="account-overview">
+        <div className="account-heading">
+          <User size={22} />
+          <div><h2>{t("红果账号")}</h2><p>{t("账号、观看记录、本机收藏与官方收藏统一管理。")}</p></div>
+        </div>
+        {account && <div className="account-profile-summary">
           <span className="account-avatar"><User size={24} /></span>
-          <div><strong>{account.nickname}</strong><p>{t("已登录红果账号")}</p></div>
-        </div>
-        <div className="account-summaries">
-          <div className="account-summary">
-            <span>{t("APP 观看记录")}</span>
-            <strong>{t(historyLoading && !rows.length ? '读取中' : `${rows.length} 部`)}</strong>
-            <small>{t("最近 50 部；不会批量导入本机记录")}</small>
+          <div className="account-profile-id">
+            <strong>{account.nickname}</strong>
+            <small>{t("已登录红果账号")}</small>
           </div>
-        </div>
+          <div className="account-profile-count">
+            <span>{t("观看")}</span>
+            <strong>{t(historyLoading && !rows.length ? '读取中' : `${rows.length} 部`)}</strong>
+          </div>
+        </div>}
+      </header>
+
+      {account ? <div className="account-meta-row">
+        <p>{t("最近 50 部；不会批量导入本机记录")}</p>
         <div className="account-page-actions">
           <button className="btn btn-outline" type="button" disabled={busy || historyLoading} onClick={async () => {
             setBusy(true); setError(''); setStatus('');
@@ -181,44 +186,66 @@ export default function AccountManagement({ active = true }) {
           }}><RefreshCw size={15} />{t("刷新记录")}</button>
           <button className="btn btn-outline" type="button" disabled={busy} onClick={logout}>{t("退出账号")}</button>
         </div>
-        <div className="account-columns single">
-          <section className="account-column" aria-label={t("观看记录")}>
-            <div className="account-history-heading">
-              <h3>{t("观看记录")}</h3>
-              <label>{t("搜索")}<input className="input-field" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
-            </div>
-            {t(historyLoading && !rows.length ? <div className="account-history-empty" role="status">{t("正在读取 APP 观看记录…")}</div>
-              : !rows.length ? <div className="account-history-empty">{t("APP 还没有观看记录。")}</div>
-              : !visibleRows.length ? <div className="account-history-empty">{t("没有匹配的 APP 记录。")}</div>
-              : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id}>
-                <button type="button" disabled={busy} onClick={() => open(row)} aria-label={t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
-                  <span className="account-history-cover">
-                    {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
-                    <Play size={18} />
-                  </span>
-                  <span className="account-history-copy">
-                    <strong>{row.series_title}</strong>
-                    <small>{t("看到第 ")}{t(row.vid_index || '?')}{t(" 集")}{t(row.total ? ` / 共 ${row.total} 集` : '')} · {t(Math.floor(row.currentTime || 0))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</small>
-                    <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
-                  </span>
-                  <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>
-                </button>
-              </li>)}</ul>)}
-          </section>
-        </div>
-      </> : <>
+      </div> : <div className="account-login-row">
         <div className="account-login-copy">
           <h3>{t("扫码登录")}</h3>
           <p>{t("使用手机红果 App 扫码并确认。登录态由系统安全存储加密，普通资料备份不会包含账号凭据。")}</p>
         </div>
-        {qr && <div className="account-qr"><img src={qr.image} alt={t("红果登录二维码")} /><span>{t("手机红果 App → 我的 → 扫一扫")}</span></div>}
         <div className="account-page-actions">
+          <button className="btn btn-outline" type="button" disabled={busy} onClick={async () => {
+            try {
+              const result = await window.electronAPI.openAccountWebLogin();
+              if (!result?.success) throw new Error(result?.error || '打开官网登录失败');
+            } catch (failure) { setError(failure.message); }
+          }}>{t("使用官网登录")}</button>
           {qr ? <button className="btn btn-outline" type="button" onClick={cancelLogin}>{t("取消扫码")}</button>
             : <button className="btn btn-primary" type="button" disabled={busy} onClick={beginLogin}>{t(busy ? '正在获取二维码…' : '获取登录二维码')}</button>}
         </div>
-      </>}
-      {status && <p className="account-page-status" role="status">{t(status)}</p>}
-      {error && <div className="history-error" role="alert"><span>{t(error)}</span></div>}
+        {qr && <div className="account-qr"><img src={qr.image} alt={t("红果登录二维码")} /><span>{t("手机红果 App → 我的 → 扫一扫")}</span></div>}
+      </div>}
+
+      {(status || error) && <div className="account-feedback">
+        {status && <p className="account-page-status" role="status">{t(status)}</p>}
+        {error && <div className="history-error" role="alert"><span>{t(error)}</span></div>}
+      </div>}
+
+      <div className="account-workspace">
+        <nav className="account-tabs" role="tablist" aria-label={t("红果账号内容")}>
+          <button type="button" role="tab" aria-selected={section === 'history'} aria-controls="account-history-panel"
+            onClick={() => setSection('history')}>{t("观看记录")}<span>{rows.length}</span></button>
+          <button type="button" role="tab" aria-selected={section === 'favorites'} aria-controls="account-favorites-panel"
+            onClick={() => setSection('favorites')}>{t("收藏与上新")}</button>
+        </nav>
+
+        <section id="account-history-panel" role="tabpanel" hidden={section !== 'history'} className="account-panel">
+          <div className="account-history-heading">
+            <h3>{t("观看记录")}</h3>
+            <label>{t("搜索")}<input className="input-field" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+          </div>
+          {!account ? <div className="account-history-empty">{t("请先登录红果账号查看 APP 观看记录。")}</div>
+            : historyLoading && !rows.length ? <div className="account-history-empty" role="status">{t("正在读取 APP 观看记录…")}</div>
+            : !rows.length ? <div className="account-history-empty">{t("APP 还没有观看记录。")}</div>
+            : !visibleRows.length ? <div className="account-history-empty">{t("没有匹配的 APP 记录。")}</div>
+            : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id}>
+              <button type="button" disabled={busy} onClick={() => open(row)} aria-label={t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
+                <span className="account-history-cover">
+                  {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
+                  <Play size={18} />
+                </span>
+                <span className="account-history-copy">
+                  <strong>{row.series_title}</strong>
+                  <small>{t("看到第 ")}{row.vid_index || '?'}{t(" 集")}{row.total ? t(' / 共 {0} 集', [row.total]) : ''} · {Math.floor((row.currentTime || 0) / 60)}:{String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}</small>
+                  <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
+                </span>
+                <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>
+              </button>
+            </li>)}</ul>}
+        </section>
+
+        <section id="account-favorites-panel" role="tabpanel" hidden={section !== 'favorites'} className="account-panel account-favorites-panel">
+          <ReleaseCalendar active={active && section === 'favorites'} opening={opening} onPlay={onPlay} onNavigate={onNavigate} embedded />
+        </section>
+      </div>
     </section>
   </div>;
 }

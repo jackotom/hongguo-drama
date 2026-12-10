@@ -53,6 +53,16 @@ async function readPlistValue(plistPath, key, runAsync = execFileAsync) {
   return String(stdout || '').trim();
 }
 
+function resolveBundleExecutable(stagedApp, executable) {
+  const name = String(executable || '');
+  const macosDir = path.resolve(stagedApp, 'Contents', 'MacOS');
+  const candidate = path.resolve(macosDir, name);
+  if (!name || path.basename(name) !== name || name.includes('\0') || path.dirname(candidate) !== macosDir) {
+    throw safeError('更新包可执行文件路径无效，已取消安装。');
+  }
+  return candidate;
+}
+
 function findSingleStagedApp(stagingDir) {
   const entries = fs.readdirSync(stagingDir, { withFileTypes: true })
     .filter(entry => entry.name.endsWith('.app') && !entry.name.startsWith('._'));
@@ -167,7 +177,7 @@ function createMacUnsignedUpdater({
         throw safeError('更新包版本与预期不一致，请重新检查更新。');
       }
       const executable = await readPlistValue(stagedPlist, 'CFBundleExecutable', runAsync);
-      const executablePath = path.join(stagedApp, 'Contents', 'MacOS', executable);
+      const executablePath = resolveBundleExecutable(stagedApp, executable);
       if (!executable || !fs.existsSync(executablePath)) {
         throw safeError('更新包缺少可执行文件，已取消安装。');
       }
@@ -224,4 +234,5 @@ module.exports = {
   resolveAppBundlePath,
   hasValidTeamSignature,
   normalizeVersion,
+  resolveBundleExecutable,
 };

@@ -72,6 +72,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
   const cleanups = [];
   let cursor = 0;
   let tree = null;
+  let active = true;
   const changed = (old, deps) => !old || deps.some((value, i) => !Object.is(value, old[i]));
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
@@ -87,20 +88,24 @@ test('switching tabs while resolving aborts the in-flight play request without d
   };
 
   const playCalls = [];
+  let browseCalls = 0;
   const storage = new Map();
   const windowStub = {
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     addEventListener() {},
     removeEventListener() {},
     electronAPI: {
-      browseList: async () => ({
-        success: true,
-        hasMore: false,
-        results: [
-          { series_id: '100001', series_title: '第一部', episode_count: 10 },
-          { series_id: '100002', series_title: '第二部', episode_count: 12 },
-        ],
-      }),
+      browseList: async () => {
+        browseCalls += 1;
+        return {
+          success: true,
+          hasMore: false,
+          results: [
+            { series_id: '100001', series_title: '第一部', episode_count: 10 },
+            { series_id: '100002', series_title: '第二部', episode_count: 12 },
+          ],
+        };
+      },
       getPublicDetails: async () => ({ success: true, reviews: { items: [], total: 0 } }),
     },
   };
@@ -146,7 +151,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
   const targets = [];
   const render = () => {
     cursor = 0;
-    tree = ImmersiveFeed({ active: true, target: targets.at(-1) || null, onTargetChange: value => targets.push(value) });
+    tree = ImmersiveFeed({ active, target: targets.at(-1) || null, onTargetChange: value => targets.push(value) });
     effects.splice(0).forEach(fn => fn());
   };
   const flush = async () => { for (let i = 0; i < 8; i += 1) { await Promise.resolve(); render(); } };
@@ -161,8 +166,18 @@ test('switching tabs while resolving aborts the in-flight play request without d
   render();
   await flush();
   assert.equal(playCalls.length, 1, 'initial feed item should start resolving');
-  assert.equal(playCalls[0].item.series_id, '100001');
+  assert.ok(['100001', '100002'].includes(playCalls[0].item.series_id));
   assert.equal(playCalls[0].signal.aborted, false);
+  playCalls[0].resolve({ seriesId: playCalls[0].item.series_id, vidIndex: 1, ts: 1 });
+  await flush();
+  const firstSeriesId = targets.at(-1)?.seriesId;
+  active = false;
+  render();
+  active = true;
+  await flush();
+  assert.equal(browseCalls, 1, 'returning to an already mounted feed must not reload and replace the current drama');
+  assert.equal(playCalls.length, 1, 'returning must not start another drama');
+  assert.equal(targets.at(-1)?.seriesId, firstSeriesId, 'returning must retain the current drama');
 
   const followButton = findAll(tree, node => node.type === 'button' && nodeText(node).includes('关注'))[0];
   assert.ok(followButton, 'follow tab button must be rendered');

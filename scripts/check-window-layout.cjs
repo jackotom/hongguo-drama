@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
-const { fitWindowBounds, getWindowScale, saveWindowZoom } = require('../src/native/window-layout');
+const fs = require('node:fs');
+const path = require('node:path');
+const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom } = require('../src/native/window-layout');
 const screen = { x: 0, y: 25, width: 1440, height: 850 };
 const current = { x: 100, y: 100, width: 1100, height: 750 };
 const portrait = fitWindowBounds('portrait', current, screen);
@@ -13,6 +15,22 @@ assert(moved.x >= -1024 && moved.x + moved.width <= 0);
 assert(moved.height <= 700);
 const small = fitWindowBounds('portrait', current, { x: 0, y: 0, width: 800, height: 600 });
 assert(small.width < small.height && small.height <= 600);
+assert.deepEqual(fitImmersiveBounds(screen), { x: 24, y: 119, width: 1392, height: 663 }, 'normal displays retain the immersive layout and margin');
+for (const workArea of [
+  { x: 0, y: 0, width: 600, height: 600 },
+  { x: -800, y: 25, width: 600, height: 600 },
+  { x: 50, y: -400, width: 800, height: 300 },
+  { x: 10, y: 25, width: 320, height: 200 },
+  { x: -160, y: -90, width: 160, height: 90 },
+  { x: 0, y: 0, width: 1, height: 1 },
+]) {
+  const bounds = fitImmersiveBounds(workArea);
+  const label = `immersive ${workArea.width}x${workArea.height} at ${workArea.x},${workArea.y}`;
+  assert(bounds.width > 0 && bounds.width <= workArea.width, `${label}: width stays inside work area`);
+  assert(bounds.height > 0 && bounds.height <= workArea.height, `${label}: height stays inside work area`);
+  assert(bounds.x >= workArea.x && bounds.x + bounds.width <= workArea.x + workArea.width, `${label}: horizontal edges stay inside work area`);
+  assert(bounds.y >= workArea.y && bounds.y + bounds.height <= workArea.y + workArea.height, `${label}: vertical edges stay inside work area`);
+}
 assert.throws(() => fitWindowBounds('invalid', current, screen), /Invalid/);
 assert.equal(getWindowScale(), 1, 'default font size is independent of window width');
 assert.equal(getWindowScale(0.8), 0.8, 'only the user preference controls zoom');
@@ -37,12 +55,17 @@ const beforeFailure = saved;
 assert.throws(() => saveWindowZoom({ ...store, saveSettings() { throw Error('disk full'); } }, 'out'), /disk full/);
 assert.equal(saved, beforeFailure, 'failed zoom save does not mutate existing settings');
 assert.throws(() => saveWindowZoom(store, 'invalid'), /Invalid/);
+const mainSource = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
+const setWindowLayout = mainSource.slice(mainSource.indexOf("ipcMain.handle('set-window-layout'"), mainSource.indexOf('// ===== 窗口创建 ====='));
+assert.match(setWindowLayout, /suppressLayoutMemory\(\);\s*win\.setBounds\(bounds\)/,
+  'programmatic layout bounds must suppress asynchronous resize memory');
+assert.match(mainSource, /Date\.now\(\) >= layoutMemorySuppressedUntil/,
+  'window memory eligibility must honor the layout suppression window');
 console.log('PASS window layout: portrait, round trip, moved display, small display, invalid mode');
+console.log('PASS immersive bounds: normal layout, 600x600, short/narrow/tiny displays and offset origins');
 console.log('PASS font size uses only the saved user zoom preference');
 console.log('PASS user zoom: activation, resize/fullscreen, layout, reload, latest-setting merge, bounds, reset and save failure');
 
-const fs = require('node:fs');
-const path = require('node:path');
 const postcss = require('postcss');
 const sourceRoot = path.join(__dirname, '../src');
 for (const file of fs.readdirSync(sourceRoot, { recursive: true }).filter(file => file.endsWith('.css'))) {

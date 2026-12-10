@@ -9,6 +9,7 @@ const {
   resolveAppBundlePath,
   hasValidTeamSignature,
   normalizeVersion,
+  resolveBundleExecutable,
 } = require('./mac-unsigned-updater');
 
 test('resolveAppBundlePath accepts installed .app paths and rejects DMG or AppTranslocation', () => {
@@ -30,6 +31,14 @@ test('normalizeVersion strips leading v and trailing .0 for two-part versions', 
   assert.equal(normalizeVersion('v8.8.0'), '8.8');
   assert.equal(normalizeVersion('8.8.0'), '8.8');
   assert.equal(normalizeVersion('8.8'), '8.8');
+});
+
+test('bundle executable must be one direct child of Contents/MacOS', () => {
+  const app = path.join(os.tmpdir(), 'Hongguo.app');
+  assert.equal(resolveBundleExecutable(app, '红果短剧'), path.join(app, 'Contents', 'MacOS', '红果短剧'));
+  for (const value of ['', '../escape', 'sub/binary', '/tmp/binary', 'bad\0name']) {
+    assert.throws(() => resolveBundleExecutable(app, value), /可执行文件路径无效/);
+  }
 });
 
 test('shouldUse checks codesign stderr and skips self-replace for Developer ID builds', () => {

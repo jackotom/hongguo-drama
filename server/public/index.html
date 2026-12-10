@@ -55,7 +55,7 @@
               <div class="detail-heading"><h2 id="detail-title" tabindex="-1"></h2><p id="episode-total"></p></div>
               <div class="selection-toolbar"><span id="selection-count">已选 0 集</span><div><button id="select-all" type="button" class="quiet">全选</button><button id="clear-selection" type="button" class="quiet">清空</button></div></div>
               <div id="episodes" class="episodes" role="group" aria-label="选择分集"></div>
-              <div class="download-toolbar"><label for="quality">下载画质</label><select id="quality"><option value="auto">自动</option><option value="1080p">1080P</option><option value="720p">720P</option></select><button id="download" type="button" class="primary" disabled>下载选中分集</button></div>
+              <div class="download-toolbar"><label for="quality">下载画质</label><select id="quality"><option value="auto">自动</option><option value="1080p">1080P</option><option value="720p">720P</option><option value="540p">540P</option><option value="360p">360P</option></select><button id="download" type="button" class="primary" disabled>下载选中分集</button></div>
               <p class="hint">保存到部署时挂载的下载目录。实际画质与可用性取决于片源。</p>
             </div>
           </section>
@@ -89,7 +89,7 @@
           <tr><td><code>POST /api/merge</code></td><td><code>{"taskIds":["下载任务ID1","下载任务ID2"]}</code>，至少两个同剧已完成分集</td></tr>
           <tr><td><code>GET /api/files/:taskId</code></td><td>获取已登记的完成文件，仍需鉴权；也可直接从 NAS 挂载目录读取</td></tr>
         </tbody></table></div>
-        <p class="hint">画质支持 <code>auto</code>、<code>720p</code>、<code>1080p</code>。接口返回 <code>success</code>；失败原因位于 <code>error</code>。本服务仅提供红果来源，不提供账号登录与在线播放。</p>
+        <p class="hint">画质支持 <code>auto</code>、<code>1080p</code>、<code>720p</code>、<code>540p</code>、<code>360p</code>。接口返回 <code>success</code>；失败原因位于 <code>error</code>。本服务仅提供红果来源，不提供账号登录与在线播放。</p>
       </section>
     </main>
     <footer>红果短剧 · <span id="version"></span><span id="download-root"></span></footer>

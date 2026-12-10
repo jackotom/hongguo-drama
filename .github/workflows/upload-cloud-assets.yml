@@ -56,7 +56,7 @@ jobs:
             gh run download "$MACOS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-release-candidate --dir cloud/macos
           fi
 
-      - name: Verify source identity, cloud digests, and stage release files
+      - name: Verify source identity, cloud digests, and stage binary release files
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
           VERSION: ${{ inputs.version }}
@@ -74,12 +74,7 @@ jobs:
             "cloud/windows/hongguo-downloader-$VERSION-win-x64-setup.exe" \
             "cloud/windows/hongguo-downloader-$VERSION-win-x64-setup.exe.blockmap" \
             "cloud/windows/latest.yml" \
-            "cloud/windows/hongguo-downloader-$VERSION-windows-source.zip" \
-            cloud/windows/ffmpeg-*-win-x64-corresponding-source.tar.gz \
-            cloud/windows/librempeg-*-win-x64-corresponding-source.tar.gz \
             "cloud/linux/hongguo-downloader-$VERSION-linux-x64.AppImage" \
-            cloud/linux/ffmpeg-*-linux-x64-corresponding-source.tar.gz \
-            cloud/linux/librempeg-*-linux-x64-corresponding-source.tar.gz \
             cloud/publish/
 
           if [ -n "$MACOS_RUN_ID" ]; then
@@ -92,12 +87,8 @@ jobs:
               "cloud/macos/hongguo-downloader-$VERSION-mac-x64.zip" \
               "cloud/macos/latest-mac.yml" \
               cloud/publish/
-            for src in cloud/macos/*corresponding-source.tar.gz; do
-              [ -f "$src" ] && cp "$src" cloud/publish/
-            done
           fi
 
-          git archive --format=zip --output="cloud/publish/hongguo-drama-$VERSION-source.zip" "$SOURCE_SHA"
           (cd cloud/publish && LC_ALL=C sha256sum * > SHA256SUMS.txt)
           cat cloud/publish/SHA256SUMS.txt
 

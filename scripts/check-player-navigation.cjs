@@ -36,6 +36,7 @@ const navigate = id => {
   assert(button, id); button.props.onClick(); render();
 };
 const players = () => nodes().filter(node => node.type === './components/Player');
+const immersiveFeeds = () => nodes().filter(node => node.type === './components/ImmersiveFeed');
 render();
 navigate('player'); assert.equal(players().length, 1);
 navigate('feed'); assert.equal(players().length, 0);
@@ -43,6 +44,11 @@ navigate('settings'); assert.equal(players().length, 0, 'leaving feed must not r
 navigate('player'); assert.equal(players().length, 1, 'returning to library explicitly mounts its player');
 navigate('settings'); assert.equal(players().length, 1, 'ordinary navigation preserves the existing retained-player behavior');
 assert.equal(players()[0].props.active, false);
+navigate('immersive'); assert.equal(immersiveFeeds().length, 1);
+navigate('settings'); assert.equal(immersiveFeeds().length, 1, 'ordinary navigation must retain immersive playback state');
+assert.equal(immersiveFeeds()[0].props.active, false);
+navigate('immersive'); assert.equal(immersiveFeeds().length, 1);
+assert.equal(immersiveFeeds()[0].props.active, true);
 console.log('PASS navigation: feed/library exclusivity without hidden playback remount');
 
 (async () => {

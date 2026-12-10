@@ -87,7 +87,8 @@
 .player-controls-selection > .player-series-lock.active { background: rgba(255, 255, 255, .18); color: #fff; }
 .player-controls-selection > button, .player-quality-anchor > button { font-size: 13px; padding-inline: 10px; white-space: nowrap; }
 .player-controls-selection > button[aria-expanded="true"], .player-quality-anchor > button[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
-.player-quality-anchor { position: relative; display: inline-flex; }
+.player-quality-anchor { display: inline-flex; }
+.player-controls-immersive .player-quality-anchor { position: relative; }
 .player-controls-popover { position: absolute; right: 14px; bottom: calc(100% + 4px); width: min(360px, calc(100% - 28px)); padding: 16px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; background: rgba(28, 29, 31, .97); color: #f5f5f5; box-shadow: 0 8px 30px rgba(0, 0, 0, .28); scrollbar-color: #737477 transparent; scrollbar-width: thin; }
 .player-popover-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; font-size: 15px; }
 .player-episode-popover { display: flex; flex-direction: column; overflow: hidden; }

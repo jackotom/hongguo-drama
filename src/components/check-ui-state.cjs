@@ -65,6 +65,7 @@ async function mount(file, api, props = {}, storage = null) {
   class ResizeObserver { observe() {} unobserve() {} disconnect() {} }
   const shared = { window, document, localStorage, navigator: window.navigator, console, crypto: require('node:crypto').webcrypto, Event, CustomEvent, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, queueMicrotask, structuredClone, ResizeObserver, setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; }, clearTimeout: id => timers.delete(id), setInterval: () => 1, clearInterval() {}, requestAnimationFrame: fn => { const id = ++timerId; timers.set(id, { fn, delay: 16 }); return id; }, cancelAnimationFrame: id => timers.delete(id) };
   const loadModule = (resolved) => {
+    if (resolved.endsWith('.json')) return JSON.parse(fs.readFileSync(resolved, 'utf8'));
     if (cache.has(resolved)) return cache.get(resolved).exports;
     const module = { exports: {} };
     cache.set(resolved, module);
@@ -1745,5 +1746,307 @@ async function mount(file, api, props = {}, storage = null) {
     assert.equal(stored.auto_delete_watched, false, 'successful save clears the earlier edit intent');
     ui.unmount();
   });
+
+  const immersiveItems = [
+    { series_id: '100001', series_title: '沉浸甲', episode_count: 3 },
+    { series_id: '100002', series_title: '沉浸乙', episode_count: 3 },
+    { series_id: '100003', series_title: '沉浸丙', episode_count: 3 },
+  ];
+  async function immersiveFixture({ storage, resolve } = {}) {
+    const targets = [], navigations = [];
+    const api = {
+      browseList: async () => ({ success: true, results: immersiveItems, hasMore: false }),
+      getPublicDetails: async () => ({ success: true, reviews: { items: [] } }),
+      searchResolve: resolve || (async id => ok({ series_id: id, episodes: [{ vid_index: 1 }] })),
+      playSeries: async payload => { navigations.push(payload); return { success: true }; },
+    };
+    let ui;
+    ui = await mount('ImmersiveFeed', api,
+      { active: true, onTargetChange: target => { targets.push(target); ui?.setProps({ target }); } }, storage);
+    await ui.flush();
+    // Initial target can commit before mount returns.
+    ui.setProps({ target: targets.at(-1) || null }); await ui.flush();
+    return { api, ui, targets, navigations, player: () => ui.find(n => n.props.immersive === true) };
+  }
+  await test('immersive preparation stays local and hiding rolls back when the next drama fails', async () => {
+    let fail = false;
+    const h = await immersiveFixture({ resolve: async id => fail ? { success: false, error: '下一部失败' } : ok({ series_id: id, episodes: [{ vid_index: 1 }] }) });
+    try {
+      const previous = h.targets.at(-1)?.seriesId;
+      assert.ok(previous);
+      assert.equal(h.navigations.length, 0, 'immersive requests must not send IPC navigation');
+      fail = true;
+      await h.ui.button('不想看').props.onClick(); await h.ui.flush();
+      assert.equal(h.targets.at(-1)?.seriesId, previous);
+      assert.equal(h.player()?.props.target.seriesId, previous);
+      assert.equal(h.ui.localStorage.getItem('hongguo:immersive-hidden:v1'), null);
+      assert.ok(h.ui.text().includes('下一部失败'));
+    } finally { h.ui.unmount(); }
+  });
+  await test('immersive hiding commits only after the next drama resolves', async () => {
+    let pending, waiting = false, nextId;
+    const h = await immersiveFixture({ resolve: async id => {
+      if (!waiting) return ok({ series_id: id, episodes: [{ vid_index: 1 }] });
+      nextId = id; return (pending = deferred()).promise;
+    } });
+    try {
+      const previous = h.targets.at(-1)?.seriesId;
+      waiting = true;
+      const request = h.ui.button('不想看').props.onClick(); await h.ui.flush();
+      assert.equal(h.ui.localStorage.getItem('hongguo:immersive-hidden:v1'), null);
+      assert.equal(h.player()?.props.target.seriesId, previous);
+      pending.resolve(ok({ series_id: nextId, episodes: [{ vid_index: 1 }] }));
+      await request; await h.ui.flush();
+      assert.deepEqual(JSON.parse(h.ui.localStorage.getItem('hongguo:immersive-hidden:v1')), [previous]);
+      assert.equal(h.player()?.props.target.seriesId, nextId);
+    } finally { h.ui.unmount(); }
+  });
+  for (const count of [1, 2]) await test(`immersive follow removal synchronizes target with ${count} favorite(s)`, async () => {
+    const storage = memoryStorage({ 'hongguo:public-library:v1': JSON.stringify(immersiveItems.slice(0, count).map(item => ({ id: item.series_id, title: item.series_title, published_at: null, favorite: true }))) });
+    const h = await immersiveFixture({ storage });
+    try {
+      h.ui.button('关注').props.onClick(); await h.ui.flush();
+      const previous = h.targets.at(-1).seriesId;
+      await h.ui.button('已收藏').props.onClick(); await h.ui.flush();
+      if (count === 1) {
+        assert.equal(h.player(), undefined);
+        assert.equal(h.targets.at(-1), null, 'empty follow list clears target');
+      } else {
+        assert.notEqual(h.targets.at(-1)?.seriesId, previous);
+        assert.equal(h.player()?.props.target.seriesId, h.targets.at(-1)?.seriesId);
+      }
+    } finally { h.ui.unmount(); }
+  });
+  await test('immersive leaving during resolution drops the late playback target', async () => {
+    const pending = deferred();
+    const h = await immersiveFixture({ resolve: () => pending.promise });
+    h.ui.unmount();
+    pending.resolve(ok({ series_id: '100001', episodes: [{ vid_index: 1 }] }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    assert.equal(h.targets.length, 0);
+    assert.equal(h.navigations.length, 0);
+  });
+
+
+  await test('immersive follow ignores late catalogs and keeps playing identity after library reorder', async () => {
+    const pending = deferred(), targets = [];
+    const favorites = immersiveItems.slice(0, 2).map(item => ({ id: item.series_id, title: item.series_title, published_at: null, favorite: true }));
+    const ui = await mount('ImmersiveFeed', {
+      browseList: () => pending.promise,
+      getPublicDetails: async () => ({ success: true, reviews: { items: [] } }),
+      searchResolve: async id => ok({ series_id: id, episodes: [{ vid_index: 2 }] }),
+      playSeries: async () => { throw new Error('must not navigate'); },
+    }, { onTargetChange: target => { targets.push(target); ui.setProps({ target }); } }, memoryStorage({ 'hongguo:public-library:v1': JSON.stringify(favorites) }));
+    try {
+      ui.button('关注').props.onClick(); await ui.flush();
+      const current = targets.at(-1)?.seriesId;
+      assert.ok(current);
+      pending.resolve({ success: true, results: immersiveItems, hasMore: false }); await ui.flush();
+      assert.equal(targets.at(-1).seriesId, current);
+      assert.equal(ui.find(n => n.props.immersive === true)?.props.target.seriesId, current);
+      const reordered = JSON.parse(ui.localStorage.getItem('hongguo:public-library:v1')).reverse();
+      ui.localStorage.setItem('hongguo:public-library:v1', JSON.stringify(reordered));
+      ui.dispatchEvent(new Event('storage')); await ui.flush();
+      assert.equal(targets.at(-1).seriesId, current);
+      assert.equal(ui.find(n => n.props.immersive === true)?.props.target.seriesId, current);
+      assert.ok(ui.text().includes('第 2 集'), 'resumed episode metadata must match target');
+    } finally { ui.unmount(); }
+  });
+  await test('immersive restored hidden entries keep the existing playback selection', async () => {
+    const h = await immersiveFixture();
+    try {
+      await h.ui.button('不想看').props.onClick(); await h.ui.flush();
+      const current = h.targets.at(-1)?.seriesId;
+      assert.ok(current);
+      assert.equal(h.player()?.props.target.seriesId, current);
+      h.ui.button('猜你喜欢').props.onClick(); await h.ui.flush();
+      assert.equal(h.player()?.props.target.seriesId, h.targets.at(-1)?.seriesId);
+      assert.equal(h.navigations.length, 0);
+    } finally { h.ui.unmount(); }
+  });
+  await test('immersive chrome ignores automatic episode pauses and appears for user pauses', async () => {
+    const h = await immersiveFixture();
+    try {
+      h.ui.advanceTimers(2500); await h.ui.flush();
+      const feed = () => h.ui.find(node => typeof node.props.className === 'string' && node.props.className.includes('immersive-feed'));
+      assert.match(feed().props.className, /chrome-hidden/);
+      h.player().props.onPlaybackTransitionChange(true); await h.ui.flush();
+      assert.match(feed().props.className, /chrome-hidden/, 'automatic transition marks chrome hidden before media pauses');
+      h.player().props.onPlaybackPausedChange(true, { automatic: true }); await h.ui.flush();
+      assert.match(feed().props.className, /chrome-hidden/, 'automatic switching must not reveal immersive chrome');
+      h.player().props.onPlaybackTransitionChange(false); await h.ui.flush();
+      assert.match(feed().props.className, /chrome-hidden/, 'finishing the transition must not reveal hidden chrome');
+      h.player().props.onPlaybackPausedChange(true, { automatic: false }); await h.ui.flush();
+      assert.doesNotMatch(feed().props.className, /chrome-hidden/, 'a user pause reveals immersive chrome');
+      h.player().props.onPlaybackPausedChange(false); h.ui.advanceTimers(2500); await h.ui.flush();
+      assert.match(feed().props.className, /chrome-hidden/, 'resuming hides chrome again');
+    } finally { h.ui.unmount(); }
+  });
+  await test('immersive follow retry opens the failed favorite again', async () => {
+    const h = await immersiveFixture({ resolve: async id => id === '200001'
+      ? { success: false, error: '关注剧打开失败' }
+      : ok({ series_id: id, episodes: [{ vid_index: 1 }] }),
+    storage: memoryStorage({ 'hongguo:public-library:v1': JSON.stringify([
+      { id: '200001', title: '关注短剧', published_at: null, favorite: true },
+    ]) }) });
+    try {
+      h.ui.button('关注').props.onClick(); await h.ui.flush();
+      assert.ok(h.ui.text().includes('关注剧打开失败'));
+      h.api.searchResolve = async id => ok({ series_id: id, episodes: [{ vid_index: 1 }] });
+      await h.ui.button('重试').props.onClick(); await h.ui.flush();
+      assert.equal(h.targets.at(-1)?.seriesId, '200001');
+      assert.equal(h.player()?.props.target.seriesId, '200001');
+    } finally { h.ui.unmount(); }
+  });
+  await test('account page shows a login prompt instead of an empty history before sign-in', async () => {
+    const ui = await mount('AccountManagement', {
+      getAccountStatus: async () => ({ success: true, signedIn: false, account: null }),
+    });
+    try {
+      await ui.flush();
+      assert.ok(ui.text().includes('请先登录红果账号查看 APP 观看记录。'));
+      assert.ok(!ui.text().includes('APP 还没有观看记录。'));
+      const calendar = ui.find(node => node.props?.embedded === true);
+      assert.equal(calendar?.props.active, false, 'hidden favorites panel must remain inactive');
+    } finally { ui.unmount(); }
+  });
+  await test('account history formats elapsed time as minutes and seconds', async () => {
+    const ui = await mount('AccountManagement', {
+      getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),
+      getAccountHistory: async () => ({ success: true, signedIn: true, results: [{
+        series_id: '100001', series_title: '测试短剧', vid_index: 3, total: 10, currentTime: 95, updatedAt: Date.now(),
+      }] }),
+    });
+    try {
+      await ui.flush();
+      assert.ok(ui.text().includes('1:35'));
+      assert.ok(!ui.text().includes('95:35'));
+    } finally { ui.unmount(); }
+  });
+
+  const officialFavoriteRow = {
+    series_id: '100001',
+    itemId: '2001',
+    series_title: '官方收藏甲',
+    cover: '',
+    intro: '',
+    total: 3,
+    collectedAt: Date.now(),
+    onShelf: true,
+    contentType: 4,
+    bookType: 5,
+    folderIds: ['7'],
+    folderNames: ['来源夹'],
+    folderMemberships: [{ folderId: '7', folderName: '来源夹', itemId: '2001', contentType: 4, bookType: 5 }],
+  };
+  const officialFavoriteFolders = [
+    { folder_id: '7', folder_name: '来源夹' },
+    { folder_id: '8', folder_name: '目标夹' },
+  ];
+  const officialFavoritesApi = overrides => ({
+    getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),
+    getAccountFavorites: async () => ({ success: true, signedIn: true, results: [officialFavoriteRow], folders: officialFavoriteFolders }),
+    ...overrides,
+  });
+  await test('official favorites removes only after confirmed readback and keeps the row on failure', async () => {
+    const calls = [];
+    let succeed = false;
+    const ui = await mount('OfficialFavorites', officialFavoritesApi({
+      setAccountFavorite: async (...args) => {
+        calls.push(args);
+        return succeed
+          ? { success: true, signedIn: true, confirmed: true, results: [], folders: officialFavoriteFolders }
+          : { success: false, signedIn: true, confirmed: false, error: '回读未确认' };
+      },
+    }));
+    try {
+      await ui.flush();
+      assert.ok(ui.button('取消收藏'));
+      await ui.button('取消收藏').props.onClick(); await ui.flush();
+      assert.deepEqual(calls[0], ['100001', false]);
+      assert.ok(ui.button('取消收藏'));
+      assert.ok(ui.text().includes('回读未确认'));
+      succeed = true;
+      await ui.button('取消收藏').props.onClick(); await ui.flush();
+      assert.equal(ui.button('取消收藏'), undefined);
+      assert.ok(ui.text().includes('已取消收藏《官方收藏甲》'));
+    } finally { ui.unmount(); }
+  });
+  await test('official favorites moves with membership identity only after readback', async () => {
+    const calls = [];
+    const movedRow = {
+      ...officialFavoriteRow,
+      folderIds: ['8'],
+      folderNames: ['目标夹'],
+      folderMemberships: [{ folderId: '8', folderName: '目标夹', itemId: '2001', contentType: 4, bookType: 5 }],
+    };
+    const ui = await mount('OfficialFavorites', officialFavoritesApi({
+      moveAccountFavorite: async payload => {
+        calls.push(payload);
+        return { success: true, signedIn: true, confirmed: true, results: [movedRow], folders: officialFavoriteFolders };
+      },
+    }));
+    try {
+      await ui.flush();
+      const moveSelect = ui.nodes().find(node => node.type === 'select'
+        && node.children?.some(option => option.props?.value === '8'));
+      assert.ok(moveSelect);
+      await moveSelect.props.onChange({ target: { value: '8' } }); await ui.flush();
+      assert.equal(JSON.stringify(calls[0]), JSON.stringify({
+        itemId: '2001', sourceFolderId: '7', targetFolderId: '8', content_type: 4, book_type: 5,
+      }));
+      assert.ok(ui.text().includes('目标夹'));
+      assert.ok(ui.text().includes('已将《官方收藏甲》移动到“目标夹”'));
+    } finally { ui.unmount(); }
+  });
+  await test('official favorites requires an explicit source when a row belongs to multiple folders', async () => {
+    const calls = [];
+    const folders = [...officialFavoriteFolders, { folder_id: '9', folder_name: '第三夹' }];
+    const multiRow = {
+      ...officialFavoriteRow,
+      folderIds: ['7', '8'],
+      folderNames: ['来源夹', '目标夹'],
+      folderMemberships: [
+        { folderId: '7', folderName: '来源夹', itemId: '2001', contentType: 4, bookType: 5 },
+        { folderId: '8', folderName: '目标夹', itemId: '2001', contentType: 4, bookType: 5 },
+      ],
+    };
+    const ui = await mount('OfficialFavorites', officialFavoritesApi({
+      getAccountFavorites: async () => ({ success: true, signedIn: true, results: [multiRow], folders }),
+      moveAccountFavorite: async payload => {
+        calls.push(payload);
+        return { success: true, signedIn: true, confirmed: true, results: [multiRow], folders };
+      },
+    }));
+    try {
+      await ui.flush();
+      assert.ok(!ui.nodes().some(node => node.type === 'select'
+        && node.children?.some(option => option.props?.value === '9')), 'all view must not guess a source membership');
+      const folderSelect = ui.nodes().find(node => node.type === 'select'
+        && node.children?.some(option => option.props?.value === 'folder:7'));
+      assert.ok(folderSelect);
+      folderSelect.props.onChange({ target: { value: 'folder:7' } }); await ui.flush();
+      const moveSelect = ui.nodes().find(node => node.type === 'select'
+        && node.children?.some(option => option.props?.value === '9'));
+      assert.ok(moveSelect, 'selecting a source folder enables an unambiguous move');
+      await moveSelect.props.onChange({ target: { value: '9' } }); await ui.flush();
+      assert.equal(calls[0].sourceFolderId, '7');
+      assert.equal(calls[0].targetFolderId, '9');
+    } finally { ui.unmount(); }
+  });
+  await test('official favorites exposes an incomplete folder read', async () => {
+    const ui = await mount('OfficialFavorites', officialFavoritesApi({
+      getAccountFavorites: async () => ({
+        success: true, signedIn: true, complete: false, warning: '收藏夹读取不完整',
+        results: [officialFavoriteRow], folders: officialFavoriteFolders,
+      }),
+    }));
+    try {
+      await ui.flush();
+      assert.ok(ui.text().includes('收藏夹读取不完整'));
+      assert.ok(ui.button('取消收藏'));
+    } finally { ui.unmount(); }
+  });
+
   process.exitCode = failures ? 1 : 0;
 })();

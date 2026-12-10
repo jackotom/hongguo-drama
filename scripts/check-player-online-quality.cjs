@@ -34,6 +34,40 @@ async function check(name, fn) {
 }
 (async () => {
 if (process.argv[2] !== 'main') {
+  for (const quality of ['540p', '360p']) {
+    await check(`${quality} survives normal and immersive selection, persistence, prefetch and HEVC conversion`, async () => {
+      const storage = new Map();
+      for (const immersive of [false, true]) {
+        const ui = mount({ storage, props: { immersive, target: { seriesId: 'A', vidIndex: 1, ts: 1 } } });
+        try {
+          await ui.flush();
+          for (const selector of [select(ui), ui.find(n => n.type === 'select' && n.props['aria-labelledby'] === 'player-download-heading')]) {
+            assert(selector.children.some(n => n.props?.value === quality), `${quality} must be a visible option`);
+          }
+          ui.metadata(); ui.media.currentTime = 24; ui.media.pause();
+          select(ui).props.onChange({ target: { value: quality } }); await ui.flush(); ui.metadata();
+          assert.equal(ui.prepares.at(-1).quality, quality);
+          assert.equal(ui.media.currentTime, 24); assert.equal(ui.media.paused, true);
+          assert.equal(storage.get('hongguo:online-quality'), quality);
+          await ui.media.play(); await ui.flush();
+          assert(ui.prepares.some(p => p.prefetch && p.quality === quality));
+          ui.error(3); await ui.flush();
+          assert.equal(ui.transcodes.at(-1).quality, quality, 'conversion retains fixed resolution');
+        } finally { ui.unmount(); }
+      }
+      const reopened = mount({ storage, props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } } });
+      try { await reopened.flush(); assert.equal(select(reopened).props.value, quality); assert.equal(reopened.prepares[0].quality, quality); }
+      finally { reopened.unmount(); }
+    });
+    await check(`${quality} download default survives automatic online exhaustion`, async () => {
+      const downloads = [];
+      const ui = mount({ settings: { download_quality: quality }, props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } },
+        prepare: async () => ({ success: false, error: 'fixture source unavailable' }),
+        apiOverrides: { downloadSingleEpisode: async (...args) => { downloads.push(args); return { success: false, error: 'fixture download unavailable' }; } } });
+      try { await ui.flush(); assert.equal(downloads.at(-1)?.[2], quality); }
+      finally { ui.unmount(); }
+    });
+  }
   await check('old computer choice persists and prefetch uses compatible source selection', async () => {
     const storage = new Map();
     const ui = mount({ storage, props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } } });

@@ -13,7 +13,16 @@ const file = path.join(root, 'data.json');
 const primary = { id: 1, workArea: { x: 0, y: 25, width: 1920, height: 1055 } };
 const secondary = { id: 2, workArea: { x: -1920, y: 25, width: 1920, height: 1055 } };
 let displays = [primary, secondary];
-const screen = { getAllDisplays: () => displays, getPrimaryDisplay: () => displays[0] || null, getDisplayMatching: bounds => bounds.x < 0 ? secondary : primary };
+let primaryDisplayResults = [];
+const screen = {
+  getAllDisplays: () => displays,
+  getPrimaryDisplay: () => {
+    const display = displays.find(item => item.id === primary.id) || displays[0] || null;
+    primaryDisplayResults.push(display);
+    return display;
+  },
+  getDisplayMatching: bounds => bounds.x < 0 ? secondary : primary,
+};
 const normal = { x: -1700, y: 100, width: 1200, height: 800 };
 const restoredNormal = { layout: 'landscape', ...normal, minWidth: 900, minHeight: 620 };
 class Window extends EventEmitter {
@@ -31,6 +40,7 @@ function setup({ layout = 'landscape' } = {}) {
   store.init(file);
   store.saveSettings({ ui_zoom: 1.2 });
   displays = [primary, secondary];
+  primaryDisplayResults = [];
   const win = new Window();
   let eligible = true;
   rememberMainWindowBounds(win, { store, screen, isNormal: () => eligible, getLayout: () => layout });
@@ -76,11 +86,29 @@ try {
     win.bounds = next; win.emit('resize'); win.emit('close');
     assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', ...next, minWidth: 900, minHeight: 620 });
   });
-  check('missing display falls back to primary display and returns empty when no displays exist', () => {
-    const { win } = setup(); win.emit('close'); displays = [{ ...secondary, id: 3 }];
+  check('connected saved display restores without consulting the primary display', () => {
+    const { win } = setup(); win.emit('close');
     assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
-    displays = [];
+    assert.deepEqual(primaryDisplayResults, []);
+  });
+  check('unplugged secondary display moves the saved window onto the primary display', () => {
+    const { win } = setup(); win.emit('close'); displays = [primary];
+    assert.deepEqual(restoreMainWindowBounds(store, screen), {
+      ...restoredNormal, x: primary.workArea.x,
+    });
+    assert.deepEqual(primaryDisplayResults, [primary], 'primary fallback must execute successfully');
+  });
+  check('primary fallback uses the primary display rather than the first enumerated display', () => {
+    const { win } = setup(); win.emit('close'); displays = [{ ...secondary, id: 3 }, primary];
+    assert.deepEqual(restoreMainWindowBounds(store, screen), {
+      ...restoredNormal, x: primary.workArea.x,
+    });
+    assert.deepEqual(primaryDisplayResults, [primary]);
+  });
+  check('no available display returns default options after a successful empty primary lookup', () => {
+    const { win } = setup(); win.emit('close'); displays = [];
     assert.deepEqual(restoreMainWindowBounds(store, screen), {});
+    assert.deepEqual(primaryDisplayResults, [null], 'missing mock APIs or exceptions must not masquerade as no displays');
   });
   check('portrait layout restores saved portrait bounds and portrait minimum size', () => {
     const { win } = setup({ layout: 'portrait' });

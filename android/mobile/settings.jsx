@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITY_OPTIONS, normalizeSavedDownloadQuality, downloadQualityLabel } from '../../src/components/qualityModel.mjs';
 import React, { useEffect, useState } from 'react';
 import AppearanceSettings from '../../src/components/AppearanceSettings.jsx';
 
@@ -13,7 +14,7 @@ export default function MobileSettings({ active, appInfo }) {
   return <div className="settings-container"><div className="settings-header"><h2>设置</h2></div>
     <section className="settings-card"><AppearanceSettings active={active} showZoom={false} /></section>
     {settings && <section className="settings-card"><h3>播放与下载</h3>
-      <label className="settings-group">默认下载画质<select className="input-field" value={settings.download_quality} onChange={event => change('download_quality', event.target.value)}><option value="auto">自动</option><option value="1080p">1080P</option><option value="720p">720P</option></select></label>
+      <label className="settings-group">默认下载画质<select className="input-field" value={normalizeSavedDownloadQuality(settings.download_quality)} onChange={event => change('download_quality', event.target.value)}>{DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{downloadQualityLabel(quality)}</option>)}</select></label>
       {[['cache_next_episode','预缓存后续两集'],['auto_delete_watched','看完自动删除本机下载'],['show_danmaku_controls','显示弹幕按钮'],['search_app_enabled','优先使用 App 搜索']].map(([key,label]) => <label className="proxy-switch-row" key={key}><input type="checkbox" checked={settings[key] === true} onChange={event => change(key,event.target.checked)} /><span>{label}</span></label>)}
       <p className="settings-hint">自动删除会永久删除已看完的本机视频。缓存与下载会使用网络流量。</p>
     </section>}

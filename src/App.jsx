@@ -16,7 +16,6 @@ import AppUpdateNotice from './components/AppUpdateNotice';
 import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
 import ImmersiveFeed from './components/ImmersiveFeed';
-import ReleaseCalendar from './components/ReleaseCalendar';
 import AccountManagement from './components/AccountManagement';
 
 const MENU = [
@@ -26,7 +25,6 @@ const MENU = [
   { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
   { id: 'history', label: '观看记录', icon: Clock },
-  { id: 'calendar', label: '收藏与上新', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
   { id: 'account', label: '红果账号', icon: User },
   { id: 'settings', label: '设置', icon: Settings },
@@ -184,12 +182,16 @@ export default function App({ platformPages = {} }) {
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
       case 'immersive':
-        return page === 'immersive' ? <ImmersiveFeed active={page === id} target={playerTarget} onNavigate={navigate}
+        return <ImmersiveFeed active={page === id} target={playerTarget} onNavigate={navigate}
           onStageChange={setImmersiveStage}
-          onTargetChange={payload => setPlayerTarget({ ...payload, autoplay: true, ts: Date.now() })} /> : null;
-      case 'calendar':
-        return <ReleaseCalendar opening={calendarOpening} active={page === id} onPlay={async ({ seriesId }) => {
-          if (pageRef.current !== 'calendar' || calendarOpeningRef.current) return;
+          onTargetChange={payload => {
+            if (pageRef.current === 'immersive') setPlayerTarget(payload ? { ...payload, autoplay: true, ts: Date.now() } : null);
+          }} />;
+      case 'history':
+        return <WatchHistory active={page === id} onNavigate={navigate} />;
+      case 'account':
+        return <AccountManagement active={page === id} opening={calendarOpening} onNavigate={navigate} onPlay={async ({ seriesId }) => {
+          if (pageRef.current !== 'account' || calendarOpeningRef.current) return;
           const version = ++calendarRequest.current;
           calendarOpeningRef.current = true;
           setCalendarOpening(seriesId);
@@ -209,11 +211,7 @@ export default function App({ platformPages = {} }) {
           } finally {
             if (version === calendarRequest.current) { calendarOpeningRef.current = false; setCalendarOpening(''); }
           }
-        }} onNavigate={navigate} />;
-      case 'history':
-        return <WatchHistory active={page === id} onNavigate={navigate} />;
-      case 'account':
-        return <AccountManagement active={page === id} />;
+        }} />;
       case 'manager':
         return <DownloadManager active={page === id} onNavigate={navigate} />;
       case 'settings':

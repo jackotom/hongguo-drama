@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { Storage, fail, safeError, assertFields, numericId } = require('./storage.cjs');
 const defaultMedia = require('./media.cjs');
 const { search: searchHongguo } = require('./search.cjs');
+const { DOWNLOAD_QUALITY_OPTIONS } = require('../src/native/download-quality');
 const PUBLIC = path.join(__dirname, 'public');
 
 function makeTask(fields) {
@@ -91,8 +92,9 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
       const route = url.pathname;
       if (request.method === 'GET' && route === '/api/status') return send(200, { success: true, version: require('../package.json').version, downloadRoot: '/downloads', concurrency: 1 });
       if (request.method === 'GET' && route === '/api/tasks') {
-        store.checkRoot(); store.reconcileCompleted();
-        return send(200, { success: true, tasks: store.tasks.map(task => store.publicTask(task)).reverse() });
+        store.checkRoot();
+        const { files } = store.reconcileCompleted();
+        return send(200, { success: true, tasks: store.tasks.map(task => store.publicTask(task, files.get(task.id))).reverse() });
       }
       if (request.method === 'GET' && (route === '/api/search' || /^\/api\/series\/[^/]+$/.test(route))) {
         if (reading >= 2) throw fail('上游查询繁忙，请稍后重试', 429);
@@ -111,7 +113,11 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
       const fileRoute = /^\/api\/files\/([a-f0-9-]{36})$/.exec(route);
       if (fileRoute && request.method === 'GET') {
         const task = store.get(fileRoute[1]); if (task.status !== 'completed') throw fail('文件尚未完成', 409);
-        const file = store.artifact(task).file, fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW), stat = fs.fstatSync(fd);
+        const file = store.artifact(task).file;
+        const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        let stat;
+        try { stat = fs.fstatSync(fd); }
+        catch (error) { fs.closeSync(fd); throw error; }
         if (!stat.isFile() || stat.size < 1) { fs.closeSync(fd); throw fail('文件不可用', 409, 'ARTIFACT_INVALID'); }
         response.setHeader('Content-Type', 'video/mp4'); response.setHeader('Content-Length', stat.size);
         response.setHeader('Content-Disposition', `attachment; filename="${task.id}.mp4"`);
@@ -124,7 +130,7 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
         assertFields(payload, ['seriesId', 'episodeIds', 'quality']); numericId(payload.seriesId);
         store.checkRoot();
         if (!Array.isArray(payload.episodeIds) || !payload.episodeIds.length || payload.episodeIds.length > 1000 || payload.episodeIds.some(id => typeof id !== 'string' || !/^\d{1,30}$/.test(id)) || new Set(payload.episodeIds).size !== payload.episodeIds.length) throw fail('请选择有效且不重复的分集');
-        const quality = payload.quality || 'auto'; if (!['auto', '720p', '1080p'].includes(quality)) throw fail('画质无效');
+        const quality = payload.quality || 'auto'; if (!DOWNLOAD_QUALITY_OPTIONS.includes(quality)) throw fail('画质无效');
         if (reading >= 2) throw fail('上游查询繁忙，请稍后重试', 429);
         let detail; reading++; try { detail = await media.series(payload.seriesId); } finally { reading--; }
         const selected = detail.episodes.filter(item => payload.episodeIds.includes(item.vid));

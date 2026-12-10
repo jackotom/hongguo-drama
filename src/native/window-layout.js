@@ -14,8 +14,8 @@ function fitWindowBounds(mode, current, workArea, previous) {
   };
 }
 function fitImmersiveBounds(workArea, margin = 24) {
-  const maxWidth = Math.max(720, workArea.width - margin * 2);
-  const maxHeight = Math.max(480, workArea.height - margin * 2);
+  const maxWidth = Math.min(workArea.width, Math.max(720, workArea.width - margin * 2));
+  const maxHeight = Math.min(workArea.height, Math.max(480, workArea.height - margin * 2));
   const sidebarWidth = maxWidth <= 760 ? 164 : maxWidth <= 1060 ? 190 : 214;
   const contentWidth = Math.min(Math.max(320, maxWidth - sidebarWidth), Math.round(maxHeight * 16 / 9));
   const contentHeight = Math.round(contentWidth * 9 / 16);

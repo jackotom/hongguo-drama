@@ -8,6 +8,12 @@
 .danmaku-enabled .danmaku-state-mark { background: var(--accent); opacity: 1; }
 .danmaku-settings-mark { position: absolute; right: -3px; bottom: -2px; display: flex; padding: 1px; border-radius: 50%; background: #242424; }
 .danmaku-settings { position: absolute; bottom: calc(100% + 4px); left: clamp(8px, 120px, calc(100% - 304px)); width: min(296px, calc(100% - 16px)); overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; border-radius: 10px; background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 4px 22px rgba(0, 0, 0, .22); pointer-events: auto; }
+.player-controls-immersive .danmaku-settings,
+.player-controls-immersive .danmaku-settings * {
+  text-shadow: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
 .danmaku-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 .danmaku-settings p { margin: 8px 0 12px; color: var(--text-secondary); font-size: 11px; line-height: 1.6; }
 .danmaku-settings label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 12px; font-size: 12px; }

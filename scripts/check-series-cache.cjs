@@ -20,9 +20,11 @@ const forgetBody=slice("ipcMain.handle('forget-series'", "ipcMain.handle('purge-
  let handler;
  const sessions=new Map([['own',{seriesId:'1'}],['other',{seriesId:'2'}]]),cache=new Map([['own',{seriesId:'1'}],['other',{seriesId:'2'}]]);
  const jobs=new Map();
- const ctx={require,fs,fsp:fs.promises,path,console,createHash:require('node:crypto').createHash,onlineSessions:sessions,onlineCache:cache,seriesRegistry:[{series_id:'1',episodes:[{vid_index:5}]},{series_id:'2',episodes:[{vid_index:1}]}],compatPreparing:jobs,getCompatDir:()=>cacheDir,releaseOnlineSession:id=>sessions.delete(id),deleteOnlineCacheEntry:key=>cache.delete(key),isFileInUse:file=>path.basename(file).startsWith('1_003'),store:{saveSeries(value){ctx.seriesRegistry=value;}},ipcMain:{handle:(_channel,fn)=>handler=fn}};
+ const ctx={require,fs,fsp:fs.promises,path,console,createHash:require('node:crypto').createHash,DOWNLOAD_QUALITY_OPTIONS:require('../src/native/download-quality').DOWNLOAD_QUALITY_OPTIONS,onlineSessions:sessions,onlineCache:cache,seriesRegistry:[{series_id:'1',episodes:[{vid_index:5}]},{series_id:'2',episodes:[{vid_index:1}]}],compatPreparing:jobs,getCompatDir:()=>cacheDir,releaseOnlineSession:id=>sessions.delete(id),deleteOnlineCacheEntry:key=>cache.delete(key),isFileInUse:file=>path.basename(file).startsWith('1_003'),store:{saveSeries(value){ctx.seriesRegistry=value;}},ipcMain:{handle:(_channel,fn)=>handler=fn}};
  vm.createContext(ctx);vm.runInContext(`${naming}\n${clearBody}\n${forgetBody}`,ctx);
  for(const index of [2,3])fs.writeFileSync(ctx.compatPathFor('1',index,index===3?'1080p':'auto'),'old');
+ fs.writeFileSync(ctx.compatPathFor('1',4,'540p'),'low');
+ fs.writeFileSync(ctx.compatPathFor('1',5,'360p'),'lowest');
  fs.writeFileSync(ctx.compatPathFor('1',2,'auto')+'.part','partial');
  fs.writeFileSync(ctx.compatPathFor('2',1,'auto'),'other');
  const outside=path.join(downloadDir,'1_001.mp4');fs.writeFileSync(outside,'download');
@@ -38,6 +40,8 @@ const forgetBody=slice("ipcMain.handle('forget-series'", "ipcMain.handle('purge-
  assert.equal(aborted,true);assert.equal(finished,true);assert.equal(fs.existsSync(activeOutput),false);
  assert.equal(fs.existsSync(ctx.compatPathFor('1',2,'auto')),false);
  assert.equal(fs.existsSync(ctx.compatPathFor('1',2,'auto')+'.part'),false);
+ assert.equal(fs.existsSync(ctx.compatPathFor('1',4,'540p')),false,'540p compatibility cache must be cleaned');
+ assert.equal(fs.existsSync(ctx.compatPathFor('1',5,'360p')),false,'360p compatibility cache must be cleaned');
  assert.equal(fs.existsSync(ctx.compatPathFor('1',3,'1080p')),true,'in-use file must remain');
  assert.equal(fs.existsSync(ctx.compatPathFor('2',1,'auto')),true,'other series must remain');
  assert.equal(fs.existsSync(outside),true,'download directory must remain');

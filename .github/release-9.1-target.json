@@ -1,0 +1,14 @@
+{
+  "publicVersion": "9.1",
+  "internalVersion": "9.1.0",
+  "desktopBuild": "9.1.1",
+  "platforms": [
+    "macOS arm64 (unsigned)",
+    "macOS x64 (unsigned)",
+    "Windows x64",
+    "Linux x64 AppImage"
+  ],
+  "status": "release-target",
+  "releaseAssets": "binaries-only",
+  "frozenSha": ""
+}

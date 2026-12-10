@@ -56,7 +56,7 @@ export function pickRandomDrama(items, previous, random = Math.random) {
   return candidates.length ? candidates[Math.min(candidates.length - 1, Math.max(0, Math.floor(random() * candidates.length)))] : null;
 }
 
-export async function playRecommendedDrama(api, item, { signal, resume = true } = {}) {
+export async function playRecommendedDrama(api, item, { signal, resume = true, navigate = true } = {}) {
   signal?.throwIfAborted();
   const result = await waitForRequest(api.searchResolve(item.series_id, { contentType: item.content_type }), { signal, message: '分集加载超时，请重试本剧' });
   signal?.throwIfAborted();
@@ -73,7 +73,10 @@ export async function playRecommendedDrama(api, item, { signal, resume = true } 
   const savedIndex = Number(saved?.vid_index);
   const target = savedIndex > 0 ? playable.find(episode => episode.vid_index === savedIndex) : null;
   const episode = target || first;
+  signal?.throwIfAborted();
+  if (!navigate) return { seriesId: String(item.series_id), vidIndex: episode.vid_index, resume: !!target };
   const playback = await waitForRequest(api.playSeries({ seriesId: String(item.series_id), vidIndex: episode.vid_index, resume: !!target }), { signal, message: '打开剧库超时，请重试' });
+  signal?.throwIfAborted();
   if (!playback?.success) throw new Error(playback?.error || '打开剧库失败，请重试');
   return { seriesId: String(item.series_id), vidIndex: episode.vid_index, resume: !!target };
 }

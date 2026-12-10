@@ -49,4 +49,9 @@ export const readPlaybackPreferences = () => {
 
 export const prefetchKey = (seriesId, vid, quality) => JSON.stringify([String(seriesId || ''), String(vid || ''), quality || 'auto']);
 
-export const compatPrefetchKey = (seriesId, vidIndex, quality) => JSON.stringify([String(seriesId || ''), Number(vidIndex), quality || 'auto']);
+export const compatPrefetchKey = (seriesId, vid, vidIndex, quality) => JSON.stringify([
+  String(seriesId || ''),
+  String(vid || ''),
+  Number(vidIndex),
+  quality || 'auto',
+]);
