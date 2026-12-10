@@ -53,6 +53,8 @@ async function mount(file, api, props = {}, storage = null) {
     },
   };
   const localStorage = storage || memoryStorage();
+  // 单测默认停留在经典布局；整屏沉浸式由组件默认开启，单独验证或人工验收。
+  if (localStorage.getItem('hongguo.feed.immersive') === null) localStorage.setItem('hongguo.feed.immersive', '0');
   const fallback = () => Promise.resolve({});
   const window = new EventTarget();
   const document = { documentElement: { dataset: {} }, hidden: false, fullscreenElement: null, activeElement: null, body: {}, exitFullscreen: async () => {}, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}, createElement: () => Object.assign(new EventTarget(), { style: {}, setAttribute() {}, appendChild() {} }) };

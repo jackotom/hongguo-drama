@@ -31,3 +31,34 @@
 @media (max-width: 980px) { .drama-feed-player { width: 210px; } }
 @media (max-width: 600px) { .drama-feed-player { width: 168px; } }
 @media (max-width: 400px) { .drama-feed-player { width: 150px; } }
+
+/* 整屏沉浸式：视频铺满窗口，信息与分类以浮层叠加 */
+.drama-immersive { position: fixed; inset: 0; z-index: 60; background: #000; overflow: hidden; }
+.drama-immersive .drama-feed-player { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.drama-immersive .drama-feed-player-video { object-fit: contain; }
+.drama-immersive .drama-feed-player-poster { width: 100%; height: 100%; }
+.drama-immersive .drama-feed-player-controls { justify-content: center; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+.drama-immersive-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; color: #eee; background: #000; text-align: center;
+}
+.drama-immersive-top {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px;
+  align-items: flex-start; justify-content: space-between; padding: 14px 18px;
+  background: linear-gradient(rgba(0,0,0,.62), transparent);
+}
+.drama-immersive-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.drama-immersive-tabs .browse-cat { background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
+.drama-immersive-tabs .browse-cat.active { background: var(--accent); color: #fff; }
+.drama-immersive-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.drama-immersive-source { color: #fff; }
+.drama-immersive-source select { background: rgba(255,255,255,.14); color: #fff; border: 0; }
+.drama-immersive-info {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; max-width: 760px;
+  padding: 26px 22px 84px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.8));
+}
+.drama-immersive-info h3 { margin: 4px 0 6px; font-size: 22px; }
+.drama-immersive-info .drama-feed-rank, .drama-immersive-info .drama-feed-tags { color: rgba(255,255,255,.82); }
+.drama-immersive-info .drama-feed-intro { color: rgba(255,255,255,.78); max-width: 660px; }
+.drama-immersive-info .drama-feed-actions { margin-top: 10px; }
+.drama-immersive-info .drama-feed-notice { color: rgba(255,255,255,.85); }

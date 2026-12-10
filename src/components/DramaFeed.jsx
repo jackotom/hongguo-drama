@@ -40,6 +40,13 @@ function DramaFeed({ active = true, onNavigate }) {
   const [notice, setNotice] = useState('');
   const [playError, setPlayError] = useState('');
   const [randomRefresh, setRandomRefresh] = useState(0);
+  const [immersive, setImmersive] = useState(() => {
+    try { return localStorage.getItem('hongguo.feed.immersive') !== '0'; } catch { return true; }
+  });
+  const setImmersiveMode = next => {
+    setImmersive(next);
+    try { localStorage.setItem('hongguo.feed.immersive', next ? '1' : '0'); } catch { /* 仅影响本次体验 */ }
+  };
   const listController = useRef(null);
   const playController = useRef(null);
   const selectedIdRef = useRef('');
@@ -208,6 +215,56 @@ function DramaFeed({ active = true, onNavigate }) {
 
   const introduction = selected?.intro || selected?.series_intro || selected?.description;
   const upcoming = items.slice(index + 1, index + 5);
+  const categoriesNode = <div className="drama-feed-categories" role="group" aria-label={t("选择推荐方式")}>
+    {source === 'hongguo' && <button className={`browse-cat ${recommend ? 'active' : ''}`} aria-pressed={recommend}
+      onClick={() => switchFeed('hongguo', 'recommend')}>{t("官方推荐")}</button>}
+    {source === 'hongguo' && RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
+      aria-pressed={category === value} onClick={() => switchFeed(source, value)}>{t(label)}</button>)}
+    {!ranking && !recommend && source !== 'hongguo' && <button className="browse-cat active" aria-pressed={true} onClick={() => switchFeed(source, 'hot-drama')}>{t("来源片单")}</button>}
+    <button className={`browse-cat drama-random-tab ${random ? 'active' : ''}`} aria-pressed={random} onClick={() => switchFeed(source, 'random')}>{t("摇一摇")}</button>
+  </div>;
+
+  if (immersive && !random) {
+    return <div className="drama-immersive" role="region" aria-label={t("热播推荐")}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setImmersiveMode(false); } }}>
+      {selected
+        ? <DramaFeedPlayer key={selected.series_id} item={selected} active={active} variant="immersive"
+            hasPrev={index > 0} hasNext={index < items.length - 1}
+            onPrev={() => selectItem(index - 1)} onNext={() => selectItem(index + 1)} />
+        : <div className="drama-immersive-empty" role="status">
+            <RefreshCw size={26} className={loading || sourcesLoading ? 'spin' : ''} />
+            <p>{t(sourcesError ? '来源列表更新失败，可在设置重新保存来源后重试。' : loading || sourcesLoading ? '正在加载真实片单…' : error ? error : '这个来源暂未返回剧集')}</p>
+            <div className="drama-feed-actions">
+              <button className="btn btn-primary" disabled={!source} onClick={() => loadList(true)}>{t("重新加载")}</button>
+              {onNavigate && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}
+            </div>
+          </div>}
+      <div className="drama-immersive-top">
+        <div className="drama-immersive-tabs">{categoriesNode}</div>
+        <div className="drama-immersive-tools">
+          <label className="source-control drama-immersive-source">{t("来源")}<select aria-label={t("推荐来源")} value={source} onChange={event => switchFeed(event.target.value, 'hot-drama')}>
+            {mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}
+          </select></label>
+          <button className="btn btn-outline btn-sm" disabled={sourcesLoading || !source || (loading && !items.length)} onClick={() => loadList(true)}><RefreshCw size={15} />{t("刷新")}</button>
+          <button className="btn btn-outline btn-sm" onClick={() => setImmersiveMode(false)}>{t("退出沉浸")}</button>
+        </div>
+      </div>
+      {selected && <div className="drama-immersive-info">
+        <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
+        <h3>{selected.series_title}</h3>
+        <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || [])].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
+        {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
+        <div className="drama-feed-actions">
+          <button className="btn btn-primary" disabled={resolving} onClick={startItem}><Play size={16} />{t(resolving ? '正在打开剧库…' : '在剧库播放')}</button>
+          {recommend && <button className="btn btn-outline" disabled={loading} onClick={() => loadList(false, true)}><RefreshCw size={15} />{t(loading ? '正在加载更多…' : '换一批推荐')}</button>}
+          <button className="btn btn-outline" disabled={index >= items.length - 1} onClick={() => selectItem(index + 1)}>{t("下一部")}</button>
+        </div>
+        {playError && <p className="drama-inline-error" role="alert">{t(playError)}</p>}
+        {notice && <p className="drama-feed-notice" role="status">{t(notice)}</p>}
+      </div>}
+    </div>;
+  }
+
   return <section className="drama-feed" aria-label={t("热播推荐")}>
     <header className="drama-feed-header">
       <div><h2>{t("热播推荐")}</h2><p className="page-description">{t("从热播榜和来源片单，遇见下一部故事。")}</p></div>
@@ -217,16 +274,10 @@ function DramaFeed({ active = true, onNavigate }) {
         </select></label>}
         {ranking && !random && <label className="source-control">{t("目录线路")}<select className="input-field" aria-label={t("推荐目录线路")} value={catalogChannel} onChange={event => switchCatalogChannel(event.target.value)}><option value="app">{t("App（快速 · 部分片单）")}</option><option value="web">{t("官网（完整目录）")}</option></select></label>}
         <button className="btn btn-outline" disabled={!random && (sourcesLoading || !source || (loading && !items.length))} onClick={() => random ? setRandomRefresh(value => value + 1) : loadList(true)}><RefreshCw size={15} />{t("刷新片单")}</button>
+        {!random && <button className="btn btn-outline" onClick={() => setImmersiveMode(true)}>{t("沉浸模式")}</button>}
       </div>
     </header>
-    <div className="drama-feed-categories" role="group" aria-label={t("选择推荐方式")}>
-      {source === 'hongguo' && <button className={`browse-cat ${recommend ? 'active' : ''}`} aria-pressed={recommend}
-        onClick={() => switchFeed('hongguo', 'recommend')}>{t("官方推荐")}</button>}
-      {source === 'hongguo' && RANKINGS.map(([value, label]) => <button key={value} className={`browse-cat ${category === value ? 'active' : ''}`}
-        aria-pressed={category === value} onClick={() => switchFeed(source, value)}>{t(label)}</button>)}
-      {!ranking && !recommend && source !== 'hongguo' && <button className={`browse-cat active`} aria-pressed={true} onClick={() => switchFeed(source, 'hot-drama')}>{t("来源片单")}</button>}
-      <button className={`browse-cat drama-random-tab ${random ? 'active' : ''}`} aria-pressed={random} onClick={() => switchFeed(source, 'random')}>{t("摇一摇")}</button>
-    </div>
+    {categoriesNode}
     {random ? <RandomDrama active={active} refreshKey={randomRefresh} onNavigate={onNavigate} /> : <>
       {sourcesError && <p className="drama-feed-hint" role="status">{t("来源列表更新失败，暂用上次列表；可在设置重新保存来源后重试。")}</p>}
       <div className="drama-feed-list-meta"><p>{t(ranking ? catalogChannel === 'app' ? '红果 App 热播榜' : '红果官网热播榜' : recommend ? '红果官方个性化推荐' : `${sourceLabel} · 来源片单`)}{t(items.length > 0 ? ` · 本次 ${items.length} 部` : '')}</p><span>{t(ranking ? '按来源榜单顺序' : recommend ? '按官方推荐流顺序，可持续换一批' : '按来源目录顺序，不代表热播排名')}</span></div>

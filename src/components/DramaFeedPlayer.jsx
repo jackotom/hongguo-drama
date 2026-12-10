@@ -13,7 +13,7 @@ const ONLINE_QUALITY = () => {
 
 // 「热播推荐」内嵌竖屏试播：自动静音播放首集，上下滑动/按钮切换下一部。
 // 试播不写观看历史或进度；点「在剧库播放」才进入正式剧库记录。
-export default function DramaFeedPlayer({ item, active = true, hasPrev = false, hasNext = false, onPrev, onNext }) {
+export default function DramaFeedPlayer({ item, active = true, variant = 'inline', hasPrev = false, hasNext = false, onPrev, onNext }) {
   useLanguage();
   const videoRef = useRef(null);
   const sessionRef = useRef(null);
@@ -104,7 +104,7 @@ export default function DramaFeedPlayer({ item, active = true, hasPrev = false, 
   };
 
   return (
-    <div className="drama-feed-player" tabIndex={0} role="group" aria-label={t('竖屏试播')}
+    <div className={`drama-feed-player ${variant === 'immersive' ? 'is-immersive' : ''}`} tabIndex={0} role="group" aria-label={t('竖屏试播')}
       onWheel={onWheel} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onKeyDown={onKeyDown}>
       {status === 'ready' && url
         ? <video ref={videoRef} className="drama-feed-player-video" src={url} muted={muted} loop playsInline autoPlay
