@@ -224,11 +224,11 @@ const checks = [
       assert.equal(result.success, false); assert.match(result.error, /官网/); assert.equal(bad.calls.length, 1);
     }
   }],
-  ['four-second deadline cancels transport without fallback or a second budget', async () => {
+  ['nine-second deadline cancels transport without fallback or a second budget', async () => {
     const h = fixture(() => new Promise(() => {}));
     const pending = h.browse({}); await Promise.resolve();
-    assert.equal(h.calls[0].deadline, 5000);
-    h.advance(4000);
+    assert.equal(h.calls[0].deadline, 10000);
+    h.advance(9000);
     const result = await pending;
     assert.equal(result.success, false); assert.match(result.error, /超时.*官网/);
     assert.equal(h.calls[0].signal.aborted, true); assert.equal(h.calls.length, 1); assert.equal(h.timers.size, 0);

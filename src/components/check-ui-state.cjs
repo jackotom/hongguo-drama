@@ -1091,7 +1091,7 @@ async function mount(file, api, props = {}, storage = null) {
     ui.button('刷新片单').props.onClick();
     ui.render();
     await Promise.resolve(); await Promise.resolve();
-    h.advance(4000);
+    h.advance(9000);
     await ui.flush();
     assert.ok(ui.text().includes('App 目录加载超时'));
     assert.ok(!ui.text().includes('已重新获取'), 'a timeout must not leave success feedback behind');

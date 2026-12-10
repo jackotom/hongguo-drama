@@ -54,6 +54,8 @@ function DramaFeed({ active = true, onNavigate }) {
         const settings = await window.electronAPI?.getSettings?.();
         if (cancelled || !settings || typeof settings.feed_immersive !== 'boolean') return;
         setImmersive(settings.feed_immersive);
+        // 首次进入且本地还停留在经典模式的旧缓存时，默认切到「官方推荐」。
+        if (settings.feed_immersive) setCategory(prev => prev === 'hot-drama' ? 'recommend' : prev);
         try { localStorage.setItem('hongguo.feed.immersive', settings.feed_immersive ? '1' : '0'); } catch { /* 仅缓存 */ }
       } catch { /* 读取失败保持当前布局 */ }
     })();
