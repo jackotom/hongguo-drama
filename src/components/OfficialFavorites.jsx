@@ -7,7 +7,7 @@ import './AccountManagement.css';
  * 官方「我的 → 收藏」（红果账号云端书架 + 官方收藏夹）。
  * 独立组件，供「收藏与上新」页嵌入；与本机收藏（localLibrary）是两套数据。
  */
-export default function OfficialFavorites({ active = true }) {
+export default function OfficialFavorites({ active = true, onCountChange, onNavigate }) {
   useLanguage();
   const [account, setAccount] = useState(null);
   const [favorites, setFavorites] = useState([]);
@@ -18,6 +18,8 @@ export default function OfficialFavorites({ active = true }) {
   const [error, setError] = useState('');
   const request = useRef(0);
   const favoritesRequest = useRef(0);
+
+  useEffect(() => { onCountChange?.(favorites.length); }, [favorites, onCountChange]);
 
   const favoriteFolders = [...new Set(favorites.map(row => row.folderName).filter(Boolean))];
   const hasUnfiledFavorites = favorites.some(row => !row.folderName);
@@ -87,6 +89,7 @@ export default function OfficialFavorites({ active = true }) {
 
   if (!account) return <section className="account-column official-favorites">
     <div className="account-history-empty">{t("请先在「红果账号」页扫码登录后查看官方收藏。")}</div>
+    {onNavigate && <div className="account-page-actions"><button className="btn btn-primary" type="button" onClick={() => onNavigate('account')}>{t("去红果账号登录")}</button></div>}
     {error && <div className="history-error" role="alert"><span>{t(error)}</span></div>}
   </section>;
 
