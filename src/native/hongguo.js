@@ -931,11 +931,13 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const contentType = ['1001', '1004'].includes(String(options.content_type || options.contentType)) ? String(options.content_type || options.contentType) : '1004';
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : undefined;
     const sdkFresh = options.sdkFresh === true;
-    const sourceOrder = playbackSourceOrder.getSourceOrder();
+    const sourceOrder = options.sourceOrder
+      ? playbackSourceOrder.normalizeSourceOrder(options.sourceOrder)
+      : playbackSourceOrder.getSourceOrder();
     const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}:order-${sourceOrder.join('-')}`;
     const result = await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
       vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
-      options.sdkPriority === true, sdkBatchVids, sdkFresh,
+      options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder,
     ), options);
     throwIfAborted(options.signal);
     // Last-resort web recovery must not replace App priority during the penalty window.
@@ -992,7 +994,7 @@ function classifySourceFailure(source, error) {
     message: network.networkFailure ? `${networkDetails[network.networkFailure]}，请稍后重试` : '网络连接失败，请稍后重试' };
   if (code === 'PREVIEW_ONLY') return { source, code, message: '网页仅提供预览，未作为完整片源' };
   if (code === 'ANONYMOUS_LIMITED') return { source, code, message: '匿名设备暂时受限，已短暂跳过该来源' };
-  if (code === 'QUALITY_UNAVAILABLE') return { source, code, message: ['720p', '1080p'].includes(error?.quality)
+  if (code === 'QUALITY_UNAVAILABLE') return { source, code, message: ['720p', '1080p', '540p', '360p'].includes(error?.quality)
     ? `本集暂无尺寸可确认且满足 ${error.quality} 的 H.264/HEVC 片源，未降级` : '未取得满足所选清晰度的片源，未降级' };
   if (code === 'NO_COMPATIBLE_SOURCE') return { source, code, message: '本集暂未提供兼容的 H.264/HEVC 片源' };
   if (code === 'BUSINESS_REJECTED') return { source, code, message: '接口暂时拒绝本次请求' };
@@ -1017,10 +1019,10 @@ function unavailableSources(sources, quality = 'auto') {
 }
 
 async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'auto', allowLowerQuality = false,
-  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false) {
+  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false, sourceOrderOverride = null) {
   throwIfAborted(signal);
   const sources = [];
-  const requestedOrder = playbackSourceOrder.getSourceOrder();
+  const requestedOrder = sourceOrderOverride || playbackSourceOrder.getSourceOrder();
   let order = skipWeb
     ? [...requestedOrder.filter(item => item !== 'web'), 'web']
     : requestedOrder;

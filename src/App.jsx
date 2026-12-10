@@ -1,7 +1,7 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun } from './components/icons';
+import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, Sparkles } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
@@ -15,12 +15,14 @@ import './components/StealthWindow.css';
 import AppUpdateNotice from './components/AppUpdateNotice';
 import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
+import ImmersiveFeed from './components/ImmersiveFeed';
 import ReleaseCalendar from './components/ReleaseCalendar';
 import AccountManagement from './components/AccountManagement';
 
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
   { id: 'feed', label: '热播推荐', icon: Film },
+  { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
   { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
   { id: 'history', label: '观看记录', icon: Clock },
@@ -53,6 +55,7 @@ export default function App({ platformPages = {} }) {
   const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
   const layoutLock = useRef(false);
   const [page, setPage] = useState('browse');
+  const [immersiveStage, setImmersiveStage] = useState(false);
   const pageRef = useRef('browse');
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
@@ -79,6 +82,15 @@ export default function App({ platformPages = {} }) {
       setAppInfo(info);
     });
   }, [mobile]);
+
+  useEffect(() => {
+    if (mobile || page !== 'immersive') return undefined;
+    let cancelled = false;
+    window.electronAPI.setWindowLayout?.('immersive')
+      .then(result => { if (!cancelled && result?.success) setLayout(result.mode || 'landscape'); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [mobile, page]);
 
   useEffect(() => {
     if (typeof window.addEventListener !== 'function') return undefined;
@@ -118,6 +130,10 @@ export default function App({ platformPages = {} }) {
     if (!window.electronAPI.onNavigate) return undefined;
     return window.electronAPI.onNavigate((data) => {
       if (!data || !data.page) return;
+      if (data.page === 'player' && pageRef.current === 'immersive') {
+        setPlayerTarget({ ...data.payload, ts: Date.now() });
+        return;
+      }
       if (data.payload) setPlayerTarget({ ...data.payload, ts: Date.now() });
       navigate(data.page);
     });
@@ -135,6 +151,7 @@ export default function App({ platformPages = {} }) {
       setCalendarOpening('');
       pageRef.current = nextPage;
     }
+    if (nextPage === 'immersive') setPlayerMounted(false);
     if (nextPage === 'player' || (nextPage === 'feed' && !floatingPlayer.current)) setPlayerMounted(nextPage === 'player');
     setVisited((pages) => pages.includes(nextPage) ? pages : [...pages, nextPage]);
     setPage(nextPage);
@@ -166,6 +183,10 @@ export default function App({ platformPages = {} }) {
         return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
+      case 'immersive':
+        return page === 'immersive' ? <ImmersiveFeed active={page === id} target={playerTarget} onNavigate={navigate}
+          onStageChange={setImmersiveStage}
+          onTargetChange={payload => setPlayerTarget({ ...payload, autoplay: true, ts: Date.now() })} /> : null;
       case 'calendar':
         return <ReleaseCalendar opening={calendarOpening} active={page === id} onPlay={async ({ seriesId }) => {
           if (pageRef.current !== 'calendar' || calendarOpeningRef.current) return;
@@ -223,10 +244,17 @@ export default function App({ platformPages = {} }) {
   };
 
   const isMac = appInfo?.platform === 'darwin' || (!appInfo?.platform && /Mac/.test(navigator.platform));
+  useEffect(() => {
+    if (!isMac || typeof window.electronAPI.setWindowButtonsVisible !== 'function') return undefined;
+    window.electronAPI.setWindowButtonsVisible(!(page === 'immersive' && immersiveStage)).catch(() => {});
+    return () => {
+      if (page === 'immersive' && immersiveStage) window.electronAPI.setWindowButtonsVisible(true).catch(() => {});
+    };
+  }, [immersiveStage, isMac, page]);
   const currentPage = MENU.find((item) => item.id === page);
 
   return (
-    <div className={`app-layout ${mobile ? 'platform-android' : ''} ${stealthMode ? 'stealth-mode' : ''} ${isMac ? 'platform-mac' : ''} layout-${layout} ${page === 'player' ? 'player-focused' : ''} ${borderless && page === 'player' && layout === 'portrait' ? 'player-borderless' : ''}`}>
+    <div className={`app-layout ${mobile ? 'platform-android' : ''} ${stealthMode ? 'stealth-mode' : ''} ${isMac ? 'platform-mac' : ''} ${page === 'immersive' ? 'immersive-page' : ''} layout-${layout} ${page === 'player' ? 'player-focused' : ''} ${borderless && page === 'player' && layout === 'portrait' ? 'player-borderless' : ''}`}>
       <aside className="sidebar" aria-label={t("主导航")}>
         <div className="sidebar-window-drag" aria-hidden="true" />
         <div className="sidebar-brand">
@@ -234,7 +262,6 @@ export default function App({ platformPages = {} }) {
           <div><div className="brand-text">{t(appInfo?.appName || '红果短剧')}</div><div className="brand-sub">{t(appInfo?.preview ? '独立体验 · 本机保存' : '每一集，都值得期待')}</div></div>
         </div>
         <nav className="sidebar-menu">
-          <div className="sidebar-group-label">{t("内容")}</div>
           {MENU.filter((item) => item.id !== 'settings').map((item) => {
             const Icon = item.icon;
             return (

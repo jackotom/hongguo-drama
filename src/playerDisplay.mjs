@@ -12,3 +12,9 @@ export function formatQualityMeta(width, height) {
   if (w <= 0 || h <= 0) return '当前画面 等待视频信息';
   return `当前画面 ${Math.min(w, h)}P（${w} × ${h}）`;
 }
+
+export function seeksToVideoEnd(position, duration, threshold = 1) {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) return false;
+  const rightEdgeWindow = Math.max(threshold, Math.min(10, duration * 0.05));
+  return position >= duration - rightEdgeWindow;
+}

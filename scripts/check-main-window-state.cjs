@@ -13,8 +13,9 @@ const file = path.join(root, 'data.json');
 const primary = { id: 1, workArea: { x: 0, y: 25, width: 1920, height: 1055 } };
 const secondary = { id: 2, workArea: { x: -1920, y: 25, width: 1920, height: 1055 } };
 let displays = [primary, secondary];
-const screen = { getAllDisplays: () => displays, getDisplayMatching: bounds => bounds.x < 0 ? secondary : primary };
+const screen = { getAllDisplays: () => displays, getPrimaryDisplay: () => displays[0] || null, getDisplayMatching: bounds => bounds.x < 0 ? secondary : primary };
 const normal = { x: -1700, y: 100, width: 1200, height: 800 };
+const restoredNormal = { layout: 'landscape', ...normal, minWidth: 900, minHeight: 620 };
 class Window extends EventEmitter {
   bounds = { ...normal };
   isDestroyed() { return false; }
@@ -26,13 +27,13 @@ class Window extends EventEmitter {
 }
 let checks = 0;
 function check(name, fn) { fn(); checks++; }
-function setup() {
+function setup({ layout = 'landscape' } = {}) {
   store.init(file);
   store.saveSettings({ ui_zoom: 1.2 });
   displays = [primary, secondary];
   const win = new Window();
   let eligible = true;
-  rememberMainWindowBounds(win, { store, screen, isNormal: () => eligible });
+  rememberMainWindowBounds(win, { store, screen, isNormal: () => eligible, getLayout: () => layout });
   return { win, exclude: () => { eligible = false; } };
 }
 try {
@@ -41,7 +42,7 @@ try {
   });
   check('normal close persists bounds and display across a fresh store load', () => {
     const { win } = setup(); win.emit('close'); store.init(file);
-    assert.deepEqual(restoreMainWindowBounds(store, screen), normal);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
     assert.equal(store.getSettings().ui_zoom, 1.2);
   });
   for (const mode of ['maximized', 'fullscreen', 'minimized', 'hidden']) {
@@ -49,13 +50,13 @@ try {
       const { win } = setup();
       win[mode] = true; win.bounds = { x: 0, y: 0, width: 1920, height: 1080 };
       win.emit('resize'); win.emit('move'); win.emit('close');
-      assert.deepEqual(restoreMainWindowBounds(store, screen), normal);
+      assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
     });
   }
   check('full-screen animation is ignored before isFullScreen becomes true', () => {
     const { win } = setup(); win.emit('will-enter-full-screen');
     win.bounds = { x: 0, y: 0, width: 1920, height: 1080 }; win.emit('resize'); win.emit('close');
-    assert.deepEqual(restoreMainWindowBounds(store, screen), normal);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
   });
   check('macOS maximize animation cannot replace the pre-animation normal bounds', () => {
     const { win } = setup();
@@ -63,26 +64,40 @@ try {
     win.maximized = true;
     win.getNormalBounds = () => ({ ...normal });
     win.emit('maximize'); win.emit('close');
-    assert.deepEqual(restoreMainWindowBounds(store, screen), normal);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
   });
   check('portrait, stealth and layout transitions do not replace normal bounds', () => {
     const { win, exclude } = setup(); exclude();
     win.bounds = { x: 40, y: 40, width: 400, height: 600 }; win.emit('resize'); win.emit('close');
-    assert.deepEqual(restoreMainWindowBounds(store, screen), normal);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
   });
   check('normal resize immediately followed by close is retained', () => {
     const { win } = setup(); const next = { ...normal, width: 1300, x: -1800 };
     win.bounds = next; win.emit('resize'); win.emit('close');
-    assert.deepEqual(restoreMainWindowBounds(store, screen), next);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', ...next, minWidth: 900, minHeight: 620 });
   });
-  check('missing display uses defaults even if another display covers those coordinates', () => {
+  check('missing display falls back to primary display and returns empty when no displays exist', () => {
     const { win } = setup(); win.emit('close'); displays = [{ ...secondary, id: 3 }];
+    assert.deepEqual(restoreMainWindowBounds(store, screen), restoredNormal);
+    displays = [];
     assert.deepEqual(restoreMainWindowBounds(store, screen), {});
+  });
+  check('portrait layout restores saved portrait bounds and portrait minimum size', () => {
+    const { win } = setup({ layout: 'portrait' });
+    const portraitBounds = { x: 100, y: 100, width: 520, height: 840 };
+    win.bounds = portraitBounds; win.emit('resize'); win.emit('close'); store.init(file);
+    assert.deepEqual(restoreMainWindowBounds(store, screen), {
+      layout: 'portrait', ...portraitBounds, minWidth: 420, minHeight: 560,
+    });
+    displays = [{ id: 1, workArea: { x: 0, y: 25, width: 380, height: 520 } }];
+    assert.deepEqual(restoreMainWindowBounds(store, screen), {
+      layout: 'portrait', x: 0, y: 25, width: 380, height: 520, minWidth: 380, minHeight: 520,
+    });
   });
   check('smaller work area clamps the complete restored window', () => {
     const { win } = setup(); win.emit('close');
     displays = [{ id: 2, workArea: { x: 0, y: 25, width: 800, height: 575 } }];
-    assert.deepEqual(restoreMainWindowBounds(store, screen), { x: 0, y: 25, width: 800, height: 575, minWidth: 800, minHeight: 575 });
+    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', x: 0, y: 25, width: 800, height: 575, minWidth: 800, minHeight: 575 });
   });
   check('invalid or incompatible saved values safely use defaults', () => {
     setup();

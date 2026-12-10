@@ -62,19 +62,21 @@ input::placeholder { color: var(--text-tertiary); }
 .brand-text { font-size: 18px; letter-spacing: -.035em; font-weight: 700; line-height: 1.4; }
 .brand-sub { font-size: 10px; margin-top: 2px; color: var(--text-secondary); }
 .sidebar-menu { display: flex; flex: 1; min-height: 0; overflow-y: auto; flex-direction: column; gap: 5px; padding: 0 12px; }
-.sidebar-group-label { font-size: 11px; font-weight: 600; color: var(--text-tertiary); padding: 0 12px 6px; }
 .sidebar-item { width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px 12px; border: 0; border-radius: 8px; text-align: left; background: transparent; color: var(--text-secondary); font-size: 13px; transition: background .15s; }
 .sidebar-item:hover { background: var(--sidebar-hover); }
 .sidebar-item.active { background: var(--sidebar-active); color: var(--accent-text); font-weight: 600; }
 .sidebar-item svg { flex-shrink: 0; }
+.immersive-page .sidebar { overflow: hidden; }
+.immersive-page .window-toolbar { display: none; }
 .sidebar-footer { padding: 12px; }
 .footer-note { display: flex; justify-content: space-between; padding: 18px 12px 7px; margin-top: 10px; border-top: 1px solid var(--border); color: var(--text-tertiary); font-size: 10px; }
-.main-wrapper { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.main-wrapper { position: relative; min-width: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .window-toolbar { height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 34px; -webkit-app-region: drag; user-select: none; border-bottom: 1px solid var(--border-muted); }
 .toolbar-location { font-weight: 500; font-size: 12px; color: var(--text-secondary); }
 .toolbar-caption { color: var(--text-tertiary); font-size: 11px; }
 .main-content { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 34px 36px 48px; }
 .main-content[hidden], [hidden] { display: none !important; }
+.main-content[data-page="immersive"] { padding: 0; overflow: hidden; }
 .app-storage-error { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 12px 24px; background: var(--danger-bg); color: var(--danger); }
 .app-storage-error span { min-width: 0; overflow-wrap: anywhere; }
 .browse-container, .hongguo-container, .dm-container, .player-container { width: 100%; max-width: 1180px; margin: 0 auto; padding: 0; }
@@ -140,6 +142,7 @@ h2, .browse-title h2, .hero-text h2, .settings-header h2, .dm-title h2, .player-
 .compact-navigation button:hover { background: var(--bg-inset); }
 .compact-navigation button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .layout-portrait .main-content { padding: 20px 18px 28px; }
+.layout-portrait .main-content[data-page="immersive"] { padding: 0; }
 .layout-portrait .browse-header { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 22px; }
 .layout-portrait .browse-header-right { justify-content: flex-start; gap: 8px; }
 .layout-portrait .browse-cats { gap: 16px; margin-bottom: 16px; }

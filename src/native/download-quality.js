@@ -1,7 +1,7 @@
-const DOWNLOAD_QUALITIES = ['auto', '1080p', '720p'];
+const DOWNLOAD_QUALITIES = ['auto', '1080p', '720p', '540p', '360p'];
 
 function normalizeDownloadQuality(value = 'auto') {
-  if (!DOWNLOAD_QUALITIES.includes(value)) throw new Error('下载清晰度无效，请选择自动、1080p 或 720p');
+  if (!DOWNLOAD_QUALITIES.includes(value)) throw new Error('清晰度无效，请选择自动、1080p、720p、540p 或 360p');
   return value;
 }
 

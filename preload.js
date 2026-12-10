@@ -1,5 +1,4 @@
-// 红果短剧 8.6 正式版：版本及发行状态见 package.json 和 docs/release-8.6.md。
-// 红果短剧 6.2：桌面桥接入口，发行说明见 docs/release-6.0.md。
+// 红果短剧 9.0 正式版：桌面桥接入口，版本及发行状态见 package.json。
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -233,6 +232,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getWindowLayout: () => ipcRenderer.invoke('get-window-layout'),
   setWindowLayout: (mode) => ipcRenderer.invoke('set-window-layout', mode),
+  setWindowButtonsVisible: (visible) => ipcRenderer.invoke('set-window-buttons-visible', visible),
   changeWindowZoom: (direction) => ipcRenderer.invoke('change-window-zoom', direction),
   onInterfaceZoomChanged: (cb) => {
     const listener = (_event, zoom) => cb(zoom);

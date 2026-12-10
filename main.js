@@ -1,6 +1,6 @@
-// Hongguo Drama 8.6 official release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.0 official release: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 6.2 下载器（独立版）主进程
+ * main.js - 红果短剧 9.0 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -70,7 +70,7 @@ const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = require('./src/native/series-search');
 const { searchHongguo } = require('./src/native/hongguo-search');
-const { fitWindowBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
+const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
 const { createAnnouncementService } = require('./src/native/app-announcements');
@@ -230,7 +230,6 @@ function checkCustomAccess(vid) {
 }
 const REQUIRES_MP4_REMUX = new Set(['hls', 'webm', 'mov', 'flv', 'ts', 'mkv']);
 const needsMp4Remux = info => REQUIRES_MP4_REMUX.has(info?.format);
-
 async function prepareHlsFile(playInfo, output, options = {}) {
   const hlsMedia = require('./src/native/hls-media');
   const common = {
@@ -3357,7 +3356,7 @@ ipcMain.handle('play-series', async (event, payload) => {
 
 // ===== 在线播放 =====
 function playbackQuality(value = 'auto', vid = '') {
-  if (!['auto', '720p', '1080p'].includes(value)) throw new Error('在线播放清晰度无效，请选择自动、720p 或 1080p');
+  if (!['auto', '720p', '1080p', '540p', '360p'].includes(value)) throw new Error('在线播放清晰度无效，请选择自动、1080p、720p、540p 或 360p');
   if (value !== 'auto' && /^(xifan|hema|reelshort|dramabox|custom):/.test(String(vid))) throw new Error('此来源暂不支持指定在线播放清晰度，请选择自动');
   return value;
 }
@@ -5790,6 +5789,7 @@ ipcMain.handle('open-external-url', async (event, url) => {
 
 let windowLayout = 'landscape';
 let landscapeBounds = null;
+let portraitBounds = null;
 let layoutChanging = false;
 const stealth = createStealthController({ screen, BaseWindow, View, getWindow: () => mainWindow, getWakeRegion: () => getCurrentSettings().stealth_wake_region });
 const bossKey = createBossKeyController({ globalShortcut, getWindows: () => BaseWindow.getAllWindows(), getMainWindow: () => mainWindow, store,
@@ -5822,6 +5822,12 @@ function changeMainWindowZoom(direction) {
   }
 }
 ipcMain.handle('change-window-zoom', (_event, direction) => changeMainWindowZoom(direction));
+ipcMain.handle('set-window-buttons-visible', (event, visible) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
+    || typeof visible !== 'boolean') return { success: false, error: '窗口按钮请求无效' };
+  if (process.platform === 'darwin') mainWindow.setWindowButtonVisibility(visible);
+  return { success: true, visible };
+});
 ipcMain.handle('set-stealth-mode', async (event, enabled) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || typeof enabled !== 'boolean') return { success: false, error: '无法切换小窗' };
   if (enabled && (mainWindow.isFullScreen() || layoutChanging)) return { success: false, error: '请先退出全屏，再开启隐身小窗' };
@@ -5835,16 +5841,19 @@ ipcMain.handle('set-stealth-mode', async (event, enabled) => {
 const episodePanel = createEpisodePanelController({ ipcMain, screen, getMainWindow: () => mainWindow, getLayout: () => windowLayout });
 ipcMain.handle('get-window-layout', () => windowLayout);
 ipcMain.handle('set-window-layout', async (event, mode) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents || !['portrait', 'landscape'].includes(mode)) {
+  if (!mainWindow || event.sender !== mainWindow.webContents || !['portrait', 'landscape', 'immersive'].includes(mode)) {
     return { success: false, error: '无法切换窗口布局' };
   }
   if (stealth.enabled) return { success: false, error: '请先退出隐身小窗' };
   if (layoutChanging) return { success: false, error: '窗口正在切换，请稍后重试' };
-  if (mode === windowLayout) return { success: true, mode };
+  const targetMode = mode === 'immersive' ? 'landscape' : mode;
+  if (mode !== 'immersive' && targetMode === windowLayout) return { success: true, mode: targetMode };
   layoutChanging = true;
   try {
     const win = mainWindow;
-    if (mode === 'portrait') landscapeBounds = win.getNormalBounds();
+    const currentNormal = win.getNormalBounds();
+    if (windowLayout === 'portrait') portraitBounds = currentNormal;
+    else landscapeBounds = currentNormal;
     if (win.isFullScreen()) {
       await new Promise((resolve, reject) => {
         const done = () => { clearTimeout(timer); resolve(); };
@@ -5854,15 +5863,17 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
       });
     }
     if (win.isMaximized()) win.unmaximize();
-    if (mode === 'landscape') episodePanel.close();
+    if (targetMode === 'landscape') episodePanel.close();
     const current = win.getBounds();
     const area = screen.getDisplayMatching(current).workArea;
-    const bounds = fitWindowBounds(mode, current, area, landscapeBounds);
-    win.setMinimumSize(Math.min(mode === 'portrait' ? 420 : 900, bounds.width), Math.min(560, bounds.height));
+    const bounds = mode === 'immersive'
+      ? fitImmersiveBounds(area)
+      : fitWindowBounds(targetMode, current, area, targetMode === 'portrait' ? portraitBounds : landscapeBounds);
+    win.setMinimumSize(Math.min(targetMode === 'portrait' ? 420 : 900, bounds.width), Math.min(560, bounds.height));
     win.setBounds(bounds);
-    windowLayout = mode;
+    windowLayout = targetMode;
     syncMainWindowScale();
-    return { success: true, mode };
+    return { success: true, mode: targetMode };
   } catch (error) {
     return { success: false, error: error.message };
   } finally { layoutChanging = false; }
@@ -5870,14 +5881,19 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
 
 // ===== 窗口创建 =====
 function createWindow() {
-  windowLayout = 'landscape';
-  landscapeBounds = null;
+  const restoredWindow = restoreMainWindowBounds(store, screen);
+  const { layout: restoredLayout, ...restoredBounds } = restoredWindow;
+  windowLayout = restoredLayout || 'landscape';
+  const restoredPrev = ['x', 'y', 'width', 'height'].every(key => Number.isFinite(restoredBounds[key]))
+    && restoredBounds.width > 0 && restoredBounds.height > 0;
+  landscapeBounds = windowLayout === 'landscape' && restoredPrev ? { ...restoredBounds } : null;
+  portraitBounds = windowLayout === 'portrait' && restoredPrev ? { ...restoredBounds } : null;
   const options = {
     width: 1100,
     height: 750,
     minWidth: 900,
     minHeight: 620,
-    ...(process.platform === 'darwin' ? restoreMainWindowBounds(store, screen) : {}),
+    ...restoredBounds,
     title: APP_TITLE,
     ...(process.platform === 'darwin' ? {
       titleBarStyle: 'hiddenInset',
@@ -5924,8 +5940,8 @@ function createWindow() {
     screen,
   });
   episodePanel.attach(mainWindow);
-  if (process.platform === 'darwin') rememberMainWindowBounds(mainWindow, {
-    store, screen, isNormal: () => !stealth.enabled && windowLayout === 'landscape' && !layoutChanging,
+  rememberMainWindowBounds(mainWindow, {
+    store, screen, isNormal: () => !stealth.enabled && !layoutChanging, getLayout: () => windowLayout,
   });
   mainWindow.webContents.once('did-finish-load', () => {
     if (storageError) sendToRenderer('storage-error', storageError);

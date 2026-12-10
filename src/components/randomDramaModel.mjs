@@ -75,4 +75,5 @@ export async function playRecommendedDrama(api, item, { signal, resume = true } 
   const episode = target || first;
   const playback = await waitForRequest(api.playSeries({ seriesId: String(item.series_id), vidIndex: episode.vid_index, resume: !!target }), { signal, message: '打开剧库超时，请重试' });
   if (!playback?.success) throw new Error(playback?.error || '打开剧库失败，请重试');
+  return { seriesId: String(item.series_id), vidIndex: episode.vid_index, resume: !!target };
 }
