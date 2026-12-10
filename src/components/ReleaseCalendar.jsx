@@ -1,12 +1,15 @@
 import { t, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
+import OfficialFavorites from './OfficialFavorites';
 import './ReleaseCalendar.css';
 
-export default function ReleaseCalendar({ onPlay, opening = '', active = true }) {
+export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', active = true }) {
   useLanguage();
+  // 三种来源并列筛选：全部已浏览（本机）/ 本机收藏 / 官方收藏（红果账号云端）。
+  const [filter, setFilter] = useState('all');
+  const [officialCount, setOfficialCount] = useState(0);
   const [library, setLibrary] = useState(readLocalLibrary);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [chosenMonth, setChosenMonth] = useState('');
   const [catalogCovers, setCatalogCovers] = useState(() => new Map());
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
@@ -20,7 +23,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true })
   }, []);
   const rows = useMemo(() => library.items.map(item => ({ ...item, cover: item.cover || catalogCovers.get(item.id) || '', date: publicDateKey(item.published_at) })), [library.items, catalogCovers]);
   const dated = rows.filter(item => item.date).sort((a, b) => b.date.localeCompare(a.date));
-  const filtered = rows.filter(item => !favoritesOnly || item.favorite);
+  const filtered = rows.filter(item => filter !== 'favorite' || item.favorite);
   const months = [...new Set(filtered.filter(item => item.date).map(item => item.date.slice(0, 7)))].sort().reverse();
   const month = months.includes(chosenMonth) ? chosenMonth : months[0] || '';
   const monthItems = filtered.filter(item => item.date.startsWith(`${month}-`)).sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title, 'zh-CN'));
@@ -38,15 +41,25 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true })
   </li>;
 
   return <section className="release-calendar">
-    <header><h2>{t("上新日历")}</h2><p className="page-description">{t("已浏览剧集的首次公开日历。打开剧集的「公开剧评」后，真实日期会保存在这里。")}</p></header>
-    <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{t(dated.length > 0 ? ` · ${dated[dated.length - 1].date} 至 ${dated[0].date}` : '')}{t("。按北京时间显示，不是完整上新排期。")}</p>
-    {library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
+    <header><h2>{t("收藏与上新")}</h2><p className="page-description">{t("按已浏览剧集的首播日期整理；也可查看本机收藏与红果账号的官方收藏。")}</p></header>
     <div className="release-toolbar">
-      <div className="release-filter" role="group" aria-label={t("日历范围")}><button type="button" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>{t("全部已浏览")}</button><button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>{t("本机收藏 ")}{t(favoritesCount)}</button></div>
-      {months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
+      <div className="release-filter" role="group" aria-label={t("收藏与上新")}>
+        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t("全部已浏览")}</button>
+        <button type="button" aria-pressed={filter === 'favorite'} onClick={() => setFilter('favorite')}>{t("本机收藏 ")}{t(favoritesCount)}</button>
+        <button type="button" aria-pressed={filter === 'official'} onClick={() => setFilter('official')}>{t("官方收藏 ")}{t(officialCount)}</button>
+      </div>
+      {filter !== 'official' && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
     </div>
-    {!library.error && !filtered.length && <div className="release-empty"><h3>{t(favoritesOnly ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t("前往「发现短剧」打开官方短剧，展开「公开剧评」读取首次公开日期；也可以点「收藏到本机」，留待下次观看。")}</p></div>}
-    {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul>{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}
-    {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><p>{t("这些剧集已保存在本机，但服务尚未返回首次公开日期。")}</p><ul>{undated.map(row)}</ul></section>}
+    {/* 官方收藏常驻挂载：页面激活即预加载并回传数量，其它筛选下隐藏，避免“先显示 0 再跳变”。 */}
+    <div style={{ display: filter === 'official' ? undefined : 'none' }}>
+      <OfficialFavorites active={active} onCountChange={setOfficialCount} onNavigate={onNavigate} />
+    </div>
+    {filter !== 'official' && <>
+        <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{dated.length > 0 ? ` · ${dated[dated.length - 1].date} 至 ${dated[0].date}` : ''}{t("。按北京时间显示，不是完整上新排期。")}</p>
+        {library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
+        {!library.error && !filtered.length && <div className="release-empty"><h3>{t(filter === 'favorite' ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t("前往「发现短剧」打开官方短剧，展开「公开剧评」读取首次公开日期；也可以点「收藏到本机」，留待下次观看。")}</p></div>}
+        {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul>{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}
+        {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><p>{t("这些剧集已保存在本机，但服务尚未返回首次公开日期。")}</p><ul>{undated.map(row)}</ul></section>}
+      </>}
   </section>;
 }
