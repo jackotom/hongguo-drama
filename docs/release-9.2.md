@@ -2,7 +2,7 @@
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。
 
-状态：9.2 发行目标。公开版本 `9.2`，内部版本 `9.2.0`，桌面构建 `9.2.1`，标签 `v9.2`。四平台全部由 GitHub Actions 云端构建，macOS 与 Windows 均不签名、不公证；全部产物和校验材料齐备后才一次性公开并设 Latest。
+状态：已于 2026-12-11 17:20（Asia/Shanghai）正式公开并设 Latest。公开版本 `9.2`，内部版本 `9.2.0`，桌面构建 `9.2.1`，冻结源码 `bec4ea42a231a38ce427583ec32b26ba010cf796`，标签 `v9.2`，Release ID `477937799`。四平台全部由 GitHub Actions 云端构建，macOS 与 Windows 均不签名、不公证。
 
 ## 本次更新
 
@@ -37,6 +37,13 @@
 - 定向回归通过：自定义媒体集成、在线磁盘生命周期、播放器控制、跳过片头片尾、软件视频和播放器行为。
 - 真实应用使用隔离资料目录和静音参数，随机选择《再婚关系》并真实下载第 1、2 集；本剧片头、片尾设为 10 秒后，第 2 集从 `0:10` 起播，片尾阈值后自动进入第 3 集，第 3 集再次从 `0:10` 起播。完全重启后设置仍为 `10 / 10`。
 - 测试下载任务和视频已清理，未改动正式下载目录。
+
+## 云端发行与校验
+
+- GitHub Test `48747664632`、macOS arm64/x64 `48747687448`、Linux x64 AppImage `48747684202`、Windows x64 构建归档 `48751344839`、云端直传 `48752784694` 全部成功。
+- 按本次发行要求，Windows 使用 `build_only=true`，未执行下载、播放、安装、重装和旧版覆盖升级验收；Linux 云端验收通过，macOS 双架构产物完整。
+- Draft 共 12 份附件，全部 `uploaded`，总 `1,404,110,294` 字节；`SHA256SUMS.txt` 覆盖 11 个非自身文件。
+- `/releases/latest` 返回 `302 → v9.2`；macOS DMG、Windows 安装包、Linux AppImage、`latest-mac.yml` 和 `SHA256SUMS.txt` 的匿名 Range 请求均返回 HTTP 206。
 
 ## 发布边界
 
