@@ -14,12 +14,23 @@ async function main() {
   assert.equal(process.arch, 'x64');
   assert(fs.statSync(executable).isFile());
   const native = require('../src/native/hongguo');
-  const seriesId = process.env.HONGGUO_SDK_ACCEPTANCE_SERIES_ID || '7690112243203050521';
-  const series = await native.fetchEpisodeList(seriesId);
-  const episodes = series.episodes.filter(item => !item.locked).slice(0, 3);
-  assert(episodes.length, 'No unlocked real episode for Windows SDK verification');
+  const requestedSeries = process.env.HONGGUO_SDK_ACCEPTANCE_SERIES_ID;
+  let seriesIds = requestedSeries ? [requestedSeries] : [];
+  if (!seriesIds.length) {
+    const catalog = await require('../src/native/hongguo-app-catalog').browseList({ category: 'hot-real-drama' });
+    assert(catalog.success && catalog.results.length, 'Real Hongguo catalog unavailable for Windows SDK verification');
+    seriesIds = catalog.results.slice(0, 6).map(item => String(item.series_id));
+  }
+  const candidates = [];
+  for (const seriesId of seriesIds) {
+    try {
+      const series = await native.fetchEpisodeList(seriesId);
+      for (const episode of series.episodes.filter(item => !item.locked).slice(0, 3)) candidates.push({ series, episode });
+    } catch (_) { /* retired catalog entries are skipped within the bounded sample */ }
+  }
+  assert(candidates.length, 'No unlocked real episode for Windows SDK verification');
   const failures = [];
-  for (const episode of episodes) {
+  for (const { series, episode } of candidates) {
     const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-sdk-verify-'));
     try {
       const contentType = ['1001', '1004'].includes(String(episode.content_type || series.content_type))
