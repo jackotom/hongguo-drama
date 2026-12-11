@@ -830,8 +830,8 @@ function createAccountService({
         return { ...before, success: false, confirmed: false, error: before.warning || '官方收藏读取不完整，未执行修改' };
       }
       const row = before.results.find(item => item.series_id === String(seriesId));
-      if (!row && favorite) return { success: false, error: '未找到这部官方收藏' };
-      if (!row) return { ...before, confirmed: true, favorite: false };
+      if (favorite && row?.onShelf) return { ...before, confirmed: true, favorite: true };
+      if (!favorite && !row) return { ...before, confirmed: true, favorite: false };
       let writeError = null;
       if (favorite) {
         try {
@@ -871,8 +871,10 @@ function createAccountService({
       try { after = await this.favorites(); }
       catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
       if (token !== generation) return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新收藏' };
-      const present = after.results.some(item => item.series_id === String(seriesId));
-      const confirmed = after.complete !== false && (favorite ? present : !present);
+      const matchingRows = after.results.filter(item => item.series_id === String(seriesId));
+      const present = matchingRows.length > 0;
+      const onShelf = matchingRows.some(item => item.onShelf === true);
+      const confirmed = after.complete !== false && (favorite ? onShelf : !present);
       return {
         ...after,
         success: confirmed,

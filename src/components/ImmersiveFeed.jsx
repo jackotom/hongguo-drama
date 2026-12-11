@@ -13,6 +13,7 @@ import {
   randomFeedIndex,
   selectFeedBatch,
   stepFeedIndex,
+  wheelFeedAction,
 } from './immersiveFeedModel.mjs';
 import { Bookmark, Download, Film, Heart, Maximize2, MessageSquare, Minimize2, RefreshCw, Share2, Sparkles, X } from './icons';
 import './ImmersiveFeed.css';
@@ -94,6 +95,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const autoStartKey = useRef('');
   const pendingRandom = useRef(false);
   const lastWheelAt = useRef(0);
+  const lastWheelEventAt = useRef(0);
+  const wheelInertiaLocked = useRef(false);
   const chromeTimer = useRef(null);
   const itemsRef = useRef([]);
   const loadedListKey = useRef('');
@@ -421,13 +424,22 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [active, commentsOpen, stageMode]);
 
   const onWheel = useCallback(event => {
-    if (!active || commentsOpen || resolving || Math.abs(event.deltaY) < 12
+    if (!active || commentsOpen || resolving
       || event.target?.closest?.('.player-controls, .immersive-comments, button, input, select, textarea, a')) return;
     const now = Date.now();
-    if (now - lastWheelAt.current < 550) return;
-    event.preventDefault();
+    const action = wheelFeedAction({
+      now,
+      deltaY: event.deltaY,
+      lastEventAt: lastWheelEventAt.current,
+      lastNavigationAt: lastWheelAt.current,
+      locked: wheelInertiaLocked.current,
+    });
+    lastWheelEventAt.current = action.lastEventAt;
+    wheelInertiaLocked.current = action.locked;
+    if (action.preventDefault) event.preventDefault();
+    if (!action.navigate) return;
     revealChrome();
-    lastWheelAt.current = now;
+    lastWheelAt.current = action.lastNavigationAt;
     navigate(event.deltaY > 0 ? 1 : -1);
   }, [active, commentsOpen, navigate, resolving, revealChrome]);
   useEffect(() => {

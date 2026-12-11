@@ -173,8 +173,13 @@ class Storage {
     }
     const temporary = `${this.stateFile}.${crypto.randomUUID()}.tmp`;
     const fd = fs.openSync(temporary, 'wx', 0o600);
-    try { fs.writeFileSync(fd, JSON.stringify({ version: 1, tasks: this.tasks })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.renameSync(temporary, this.stateFile);
+    try {
+      try { fs.writeFileSync(fd, JSON.stringify({ version: 1, tasks: this.tasks })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(temporary, this.stateFile);
+    } catch (error) {
+      try { fs.unlinkSync(temporary); } catch {}
+      throw error;
+    }
     const dir = fs.openSync(this.dataRoot, 'r');
     try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
   }

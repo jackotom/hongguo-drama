@@ -1,4 +1,4 @@
-// 红果短剧 9.0 正式版：桌面桥接入口，版本及发行状态见 package.json。
+// 红果短剧 9.1 正式版：桌面桥接入口，版本及发行状态见 package.json。
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {

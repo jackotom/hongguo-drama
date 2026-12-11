@@ -8,6 +8,7 @@ import {
   randomFeedIndex,
   selectFeedBatch,
   stepFeedIndex,
+  wheelFeedAction,
 } from '../immersiveFeedModel.mjs';
 
 test('immersive tabs keep the product order', () => {
@@ -53,6 +54,33 @@ test('immersive refresh prefers a fresh 25-item batch', () => {
   const batch = selectFeedBatch(pool, { previousIds, random: () => 0.5 });
   assert.equal(batch.length, 25);
   assert.equal(batch.some(item => previousIds.includes(item.series_id)), false);
+});
+
+test('immersive wheel gate blocks momentum tails and accepts a later deliberate scroll', () => {
+  let state = wheelFeedAction({ now: 1000, deltaY: 120 });
+  assert.equal(state.navigate, true);
+  assert.equal(state.locked, true);
+
+  for (let now = 1016; now <= 1560; now += 16) {
+    state = wheelFeedAction({
+      now,
+      deltaY: 120,
+      lastEventAt: state.lastEventAt,
+      lastNavigationAt: state.lastNavigationAt,
+      locked: state.locked,
+    });
+    assert.equal(state.navigate, false, 'continuous momentum must not jump again after 550ms');
+  }
+  assert.equal(state.preventDefault, true);
+
+  state = wheelFeedAction({
+    now: 1770,
+    deltaY: 120,
+    lastEventAt: state.lastEventAt,
+    lastNavigationAt: state.lastNavigationAt,
+    locked: state.locked,
+  });
+  assert.equal(state.navigate, true, 'a deliberate scroll after the gesture pauses should navigate');
 });
 
 test('switching tabs while resolving aborts the in-flight play request without deadlocking resolving state', async () => {
@@ -134,7 +162,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
         }),
       };
       if (id === './immersiveFeedModel.mjs') return {
-        filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex,
+        filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
       };
       if (id === './icons') return iconStub;
       if (id === './ImmersiveFeed.css') return {};

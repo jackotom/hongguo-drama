@@ -1,4 +1,4 @@
-// 红果短剧 8.6 正式版：界面入口；发行记录与验证范围见 docs/release-8.6.md。
+// 红果短剧 9.1 正式版：界面入口；发行记录与验证范围见 docs/release-9.1.md。
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

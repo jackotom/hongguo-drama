@@ -1,6 +1,6 @@
-// Hongguo Drama 9.0 official release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.1 official release: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.0 下载器（独立版）主进程
+ * main.js - 红果短剧 9.1 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -878,7 +878,7 @@ function verifyDownloadDecode(file, cancelToken = null) {
       return;
     }
     cancelToken?.subscribe?.(abort);
-    child = execFile(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-i', file, '-t', '3', '-f', 'null', '-'],
+    child = execFile(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', '3', '-f', 'null', '-'],
       { timeout: 30000, maxBuffer: 2 * 1024 * 1024, env: localMediaEnv() }, (error, stdout, stderr) => {
         if (error) {
           const code = String(error.code || '');
@@ -2315,7 +2315,7 @@ function findFileRecursive(dir, fileName, depth) {
 function probeDuration(ffprobePath, file, task) {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
-    const child = execFile(ffprobePath, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
+    const child = execFile(ffprobePath, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
       { timeout: 30000, env: localMediaEnv() },
       (err, stdout) => {
         if (task?.child === child) delete task.child;
@@ -2330,7 +2330,7 @@ function probeDuration(ffprobePath, file, task) {
 function probeVideoInfo(ffprobePath, file, task, rejectToolErrors = false) {
   return new Promise((resolve, reject) => {
     const { execFile } = require('child_process');
-    const child = execFile(ffprobePath, ['-v', 'error', '-show_data_hash', 'sha256',
+    const child = execFile(ffprobePath, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_data_hash', 'sha256',
       '-show_entries', 'stream=codec_type,codec_name,codec_tag_string,profile,level,width,height,pix_fmt,sample_aspect_ratio,r_frame_rate,time_base,extradata_hash,sample_rate,channels,channel_layout,bit_rate,color_range,color_space,color_transfer,color_primaries,field_order:format=duration,bit_rate,size', '-of', 'json', file],
       { timeout: 30000, env: localMediaEnv() }, (err, stdout) => {
         if (task?.child === child) delete task.child;
@@ -3769,7 +3769,7 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
     await new Promise((resolve, reject) => {
       const { spawn } = require('child_process');
       const child = spawn(executable, ['-y', '-hide_banner', '-loglevel', 'error',
-        '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
+        '-protocol_whitelist', 'file,pipe', '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
         '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv() });
       let cancelled = false, killTimer;
@@ -4491,7 +4491,7 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
 
       const { spawn } = require('child_process');
       const args = [
-        '-y', '-hide_banner', '-i', inputPath,
+        '-y', '-hide_banner', '-protocol_whitelist', 'file,pipe', '-i', inputPath,
         ...encArgs,
         '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '128k',

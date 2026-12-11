@@ -63,6 +63,24 @@ function resolveBundleExecutable(stagedApp, executable) {
   return candidate;
 }
 
+function assertBundlePath(stagedApp, target, message) {
+  const root = path.resolve(stagedApp);
+  const resolved = path.resolve(target);
+  const relative = path.relative(root, resolved);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw safeError(message);
+  }
+  let current = root;
+  for (const part of relative.split(path.sep)) {
+    current = path.join(current, part);
+    let stat;
+    try { stat = fs.lstatSync(current); } catch { throw safeError(message); }
+    const last = current === resolved;
+    if (stat.isSymbolicLink() || (last ? !stat.isFile() : !stat.isDirectory())) throw safeError(message);
+  }
+  return resolved;
+}
+
 function findSingleStagedApp(stagingDir) {
   const entries = fs.readdirSync(stagingDir, { withFileTypes: true })
     .filter(entry => entry.name.endsWith('.app') && !entry.name.startsWith('._'));
@@ -167,7 +185,7 @@ function createMacUnsignedUpdater({
     try {
       await runAsync('/usr/bin/ditto', ['-x', '-k', zipPath, stagingDir], { timeout: 180000 });
       const stagedApp = findSingleStagedApp(stagingDir);
-      const stagedPlist = path.join(stagedApp, 'Contents', 'Info.plist');
+      const stagedPlist = assertBundlePath(stagedApp, path.join(stagedApp, 'Contents', 'Info.plist'), '更新包清单文件无效，已取消安装。');
       const stagedBundleId = await readPlistValue(stagedPlist, 'CFBundleIdentifier', runAsync);
       if (stagedBundleId !== currentBundleId) {
         throw safeError('更新包应用标识与当前程序不一致，已取消安装。');
@@ -177,10 +195,11 @@ function createMacUnsignedUpdater({
         throw safeError('更新包版本与预期不一致，请重新检查更新。');
       }
       const executable = await readPlistValue(stagedPlist, 'CFBundleExecutable', runAsync);
-      const executablePath = resolveBundleExecutable(stagedApp, executable);
-      if (!executable || !fs.existsSync(executablePath)) {
-        throw safeError('更新包缺少可执行文件，已取消安装。');
-      }
+      const executablePath = assertBundlePath(
+        stagedApp,
+        resolveBundleExecutable(stagedApp, executable),
+        '更新包缺少可执行文件，已取消安装。',
+      );
       if (verifyArch) {
         const { stdout } = await runAsync('/usr/bin/lipo', ['-archs', executablePath], { encoding: 'utf8', timeout: 10000 });
         const archs = String(stdout || '').trim().split(/\s+/).filter(Boolean);

@@ -27,6 +27,17 @@ export function stepFeedIndex(index, length, delta) {
   return Math.min(length - 1, Math.max(0, Number(index || 0) + Number(delta || 0)));
 }
 
+export function wheelFeedAction({ now, deltaY, lastEventAt = 0, lastNavigationAt = 0, locked = false }) {
+  const lockedAfterGap = now - lastEventAt >= 180 ? false : locked;
+  if (Math.abs(deltaY) < 12) {
+    return { navigate: false, preventDefault: false, lastEventAt: now, lastNavigationAt, locked: lockedAfterGap };
+  }
+  if (lockedAfterGap || now - lastNavigationAt < 550) {
+    return { navigate: false, preventDefault: true, lastEventAt: now, lastNavigationAt, locked: lockedAfterGap };
+  }
+  return { navigate: true, preventDefault: true, lastEventAt: now, lastNavigationAt: now, locked: true };
+}
+
 export function randomFeedIndex(length, current = 0, random = Math.random) {
   if (!Number.isSafeInteger(length) || length <= 0) return -1;
   if (length === 1) return 0;

@@ -129,3 +129,41 @@ for (const kind of ['list', 'detail']) test(`invalid ${kind} pagination is an in
   assert.equal(result.complete, false);
   assert.match(result.warning, /分页/);
 });
+
+test('setFavorite(seriesId, true) adds a new series to the official shelf and confirms via readback', async t => {
+  let added = false;
+  const { service, calls } = await fixture(t, call => {
+    if (call.path.includes('/bookshelf/video/list/')) return shelf(added ? ['1001', '1002'] : ['1001']);
+    if (call.path.includes('/bookshelf/video/update/')) {
+      added = call.body?.update_bookshelf_video_list?.[0]?.book_id === '1002'
+        && call.body?.update_bookshelf_video_list?.[0]?.video_shelf_operate_type === 0;
+      return { code: 0, data: {} };
+    }
+  });
+  const result = await service.setFavorite('1002', true);
+  assert.equal(result.success, true);
+  assert.equal(result.confirmed, true);
+  assert.equal(result.favorite, true);
+  assert.equal(calls.filter(call => call.path.includes('/bookshelf/video/update/')).length, 1);
+  assert.equal(result.results.some(item => item.series_id === '1002'), true);
+});
+
+test('setFavorite(seriesId, true) is idempotent when series is already on shelf', async t => {
+  const { service, calls } = await fixture(t);
+  const result = await service.setFavorite('1001', true);
+  assert.equal(result.success, true);
+  assert.equal(result.confirmed, true);
+  assert.equal(result.favorite, true);
+  assert.equal(calls.some(call => call.path.includes('/update/')), false);
+});
+
+test('setFavorite(seriesId, true) does not treat a folder-only row as a confirmed shelf add', async t => {
+  const { service } = await fixture(t, call => {
+    if (call.path.includes('/bookshelf/video/list/')) return shelf([]);
+    if (call.path.includes('/bookshelf/video/update/')) throw new Error('模拟书架写入失败');
+  });
+  const result = await service.setFavorite('1001', true);
+  assert.equal(result.success, false);
+  assert.equal(result.confirmed, false);
+  assert.equal(result.results.find(item => item.series_id === '1001')?.onShelf, false);
+});

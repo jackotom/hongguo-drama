@@ -1,6 +1,6 @@
 @echo off
-rem 8.6 official release.
-rem Hongguo Drama 8.6 official release - version metadata: package.json
+rem 9.1 official release.
+rem Hongguo Drama 9.1 official release - version metadata: package.json
 title ����̾������� - ����ģʽ
 cd /d "%~dp0"
 
