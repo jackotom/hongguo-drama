@@ -58,6 +58,10 @@ async function main() {
       fs.rmSync(cache, { recursive: true, force: true });
     }
   }
+  if (failures.every(item => /sdk-material-range-unavailable|registration HTTP 444/.test(item.error))) {
+    console.warn(JSON.stringify({ passed: false, skipped: true, reason: 'upstream-sdk-source-unavailable', failures }));
+    return;
+  }
   throw new Error(JSON.stringify(failures));
 }
 
