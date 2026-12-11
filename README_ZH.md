@@ -247,9 +247,9 @@
 
 ## 界面预览
 
-![红果短剧 8.6：热播推荐与公开榜单](docs/screenshots/macos-v8.6-hot.png)
+![红果短剧 9.1：沉浸刷剧播放界面](docs/screenshots/macos-v9.1-immersive.png)
 
-<p align="center"><sub>macOS 8.6 正式版实拍：热播推荐页面。截图中的片单与热度为截取时的公开榜单内容，会随来源更新。</sub></p>
+<p align="center"><sub>macOS 9.1 实拍：沉浸刷剧播放界面。截图中的短剧、弹幕与互动数据来自截取时的页面。</sub></p>
 
 <details>
 <summary>观看 3 分钟功能介绍（基于 1.3，未包含后续更新）</summary>

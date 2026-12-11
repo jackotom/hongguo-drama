@@ -117,7 +117,7 @@ All shortcuts can be customized in **Settings → Playback Shortcuts**.
 
 ## Preview
 
-![Hongguo Drama Preview](docs/screenshots/macos-v1.6-hot.jpg)
+![Hongguo Drama immersive feed](docs/screenshots/macos-v9.1-immersive.png)
 
 ## FAQ
 
