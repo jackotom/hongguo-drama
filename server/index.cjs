@@ -1,4 +1,4 @@
-// Hongguo Drama 9.1 official release: server entry.
+// Hongguo Drama 9.2 official release: server entry.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');

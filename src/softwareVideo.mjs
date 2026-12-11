@@ -40,12 +40,13 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
     state.released = state.player ? bounded(state.player.destroy()).catch(() => {}) : Promise.resolve();
     return state.released;
   };
-  const load = nextSource => {
+  const load = (nextSource, extension = 'mp4') => {
     source = nextSource || '';
+    const ext = extension || 'mp4';
     desiredPlayback = false; playIntent++; ended = false; error = null; seeking = false; playPromise = null;
     nativePause(); video.srcObject = null;
     const previous = session;
-    const state = session = { source, player: null, stream: null };
+    const state = session = { source, ext, player: null, stream: null };
     const released = release(previous);
     emit('emptied');
     state.ready = bounded((async () => {
@@ -71,7 +72,7 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
       player.on('error', reason => fail(state, reason));
       player.setVolume(1);
       player.setPlaybackRate(rate);
-      await player.load(state.source, { ext: 'mp4', isLive: false });
+      await player.load(state.source, { ext: state.ext, isLive: false });
       if (!current(state)) return;
       state.duration = Number(player.getDuration()) / 1000;
       state.loaded = true;

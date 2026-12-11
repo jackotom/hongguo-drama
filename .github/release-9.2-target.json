@@ -1,7 +1,7 @@
 {
-  "publicVersion": "9.1",
-  "internalVersion": "9.1.0",
-  "desktopBuild": "9.1.1",
+  "publicVersion": "9.2",
+  "internalVersion": "9.2.0",
+  "desktopBuild": "9.2.1",
   "platforms": [
     "macOS arm64 (unsigned)",
     "macOS x64 (unsigned)",

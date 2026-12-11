@@ -1,7 +1,7 @@
-# Hongguo Drama 9.1 official release source; Docker is not a 9.1 Release attachment.
+# Hongguo Drama 9.2 official release source; Docker is not a 9.2 Release attachment.
 services:
   hongguo:
-    image: hongguo-drama:9.1
+    image: hongguo-drama:9.2
     platform: linux/amd64
     user: "${PUID:-1000}:${PGID:-1000}"
     ports:

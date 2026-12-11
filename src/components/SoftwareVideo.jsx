@@ -13,7 +13,7 @@ const loadPlayer = async () => {
   return (await playerModule).default;
 };
 
-export default function SoftwareVideo({ videoRef, src, onBeforeDestroy, ...props }) {
+export default function SoftwareVideo({ videoRef, src, extension = 'mp4', onBeforeDestroy, ...props }) {
   const elementRef = useRef(null);
   const controller = useRef(null);
   const onBeforeDestroyRef = useRef(onBeforeDestroy);
@@ -30,6 +30,6 @@ export default function SoftwareVideo({ videoRef, src, onBeforeDestroy, ...props
       if (videoRef.current === video) videoRef.current = null;
     };
   }, [videoRef]);
-  useLayoutEffect(() => { controller.current.load(src); }, [src]);
+  useLayoutEffect(() => { controller.current.load(src, extension); }, [src, extension]);
   return <video {...props} ref={elementRef} />;
 }

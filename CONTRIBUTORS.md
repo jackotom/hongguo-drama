@@ -1,4 +1,4 @@
-<!-- 9.1 official release; historical credits retained. -->
+<!-- 9.2 official release; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
 ## 9.0 官方收藏修复致谢（2026-12-10）
