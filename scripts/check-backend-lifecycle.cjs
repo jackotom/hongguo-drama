@@ -80,13 +80,16 @@ const checks = [
   }],
   ['startup cleans abandoned merge work only in recorded output directories', async () => {
     const h = fixture(), dir = path.join(h.root, 'series'); fs.mkdirSync(dir);
-    for (const name of ['.merge-Ab1234', '.merge-user', '.merge-Zz9876']) fs.mkdirSync(path.join(dir, name));
+    for (const name of ['.merge-Ab1234', '.merge-Cd5678', '.merge-user', '.merge-Zz9876']) fs.mkdirSync(path.join(dir, name));
+    fs.writeFileSync(path.join(dir, '.merge-Ab1234', '.hongguo-merge-owner'), 'hongguo-merge-v1:fixture\n');
     fs.writeFileSync(path.join(dir, '.merge-Ab1234', '0.mp4'), 'temporary');
+    fs.writeFileSync(path.join(dir, '.merge-Cd5678', '0.mp4'), 'unmarked');
     fs.writeFileSync(path.join(dir, '.merge-Zz9876', 'keep.txt'), 'unrelated');
     fs.writeFileSync(path.join(dir, 'original.mp4'), 'original');
     h.run('store.getMergeTasks = () => [{ output: ' + JSON.stringify(path.join(dir, '合集.mp4')) + ", status: 'running' }]; loadMergeTasks();");
     await h.run('mergeTempCleanup');
     assert.equal(fs.existsSync(path.join(dir, '.merge-Ab1234')), false);
+    assert.ok(fs.existsSync(path.join(dir, '.merge-Cd5678', '0.mp4')), 'unmarked matching directories must be preserved');
     assert.ok(fs.existsSync(path.join(dir, '.merge-user')));
     assert.ok(fs.existsSync(path.join(dir, '.merge-Zz9876', 'keep.txt')));
     assert.equal(fs.readFileSync(path.join(dir, 'original.mp4'), 'utf8'), 'original');
@@ -166,6 +169,16 @@ const checks = [
       assert.ok(h.state.requests.every(headers => headers.Range === 'bytes=2-4'));
       assert.ok(h.state.requests.length <= 2);
     }
+  }],
+  ['manual source-pack checks stay offline while proxy startup is in fallback', async () => {
+    const h = fixture();
+    h.run(`var sourcePackChecks = 0;
+      appSourcePacks = { status: () => ({ success: true, revision: 7 }), check: async () => { sourcePackChecks++; return { success: true }; } };
+      proxyStartupFallback = true;`);
+    const result = await h.handlers['check-source-pack']({});
+    assert.equal(result.success, false);
+    assert.match(result.error, /代理/);
+    assert.equal(h.run('sourcePackChecks'), 0);
   }],
   ['delete waiting retry releases timer and update blocker immediately', async () => {
     const h = fixture(); h.run("downloadTasks=[{id:'retry',status:'failed',retryAt:Date.now()+600000}]; armSourceRetry(downloadTasks[0]);");

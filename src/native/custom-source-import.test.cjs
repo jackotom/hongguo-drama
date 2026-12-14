@@ -180,6 +180,7 @@ test('fetches remote subscription list URL with public URL guard and preview pla
   });
   assert.equal(requestedUrl, 'https://sub.example/feeds/sources.json');
   assert.equal(capturedOptions.decompress, false);
+  assert.equal(capturedOptions.proxy, false);
   assert.equal(capturedOptions.headers['Accept-Encoding'], 'identity');
   assert.equal(capturedOptions.responseType, 'stream');
   assert.equal(fetched.sourceLabel, 'sub.example/feeds/sources.json');

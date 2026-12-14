@@ -1,5 +1,6 @@
 const axios = require('axios');
 const { readRouterData, publicMetadata } = require('./catalog');
+const { normalizeCoverUrl } = require('./cover-url');
 const SITE = 'https://hongguoduanju.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 const cache = new Map();
@@ -12,7 +13,7 @@ function reviews(value, max = 50) {
     .filter(item => typeof item?.content === 'string' && item.content.trim()).slice(0, max).map(item => {
       const created = count(item.create_time);
       return { author: typeof item.user_name === 'string' ? item.user_name.slice(0, 200) : '',
-        avatar: typeof item.user_avatar === 'string' && /^https?:\/\//i.test(item.user_avatar) ? item.user_avatar.slice(0, 4096) : '',
+        avatar: normalizeCoverUrl(typeof item.user_avatar === 'string' ? item.user_avatar.slice(0, 4096) : ''),
         content: item.content.slice(0, 20000), created_at: created ? created * (created < 1e12 ? 1000 : 1) : null,
         likes: count(item.digg_count), rating: count(item.rating) };
     }) };
@@ -28,7 +29,7 @@ function parsePublicDetails(html, seriesId, vid = '', options = {}) {
   return { success: true, series_id: seriesId, episode_id: vid || null,
     ...publicMetadata(data.seriesDetail),
     description: typeof data.seriesDetail.series_intro === 'string' ? data.seriesDetail.series_intro : '',
-    cover: typeof data.seriesDetail.series_cover === 'string' ? data.seriesDetail.series_cover : '',
+    cover: normalizeCoverUrl(data.seriesDetail.series_cover),
     rating: count(social.rating), rating_count: count(social.rating_count),
     like_count: count(social.series_like_count), favorite_count: count(social.series_favorite_count),
     reviews: reviews(social.reviews, options.reviewsLimit ?? 50), episode_reviews: vid ? reviews(data.episodeSocialInfo?.reviews, options.reviewsLimit ?? 50) : null,

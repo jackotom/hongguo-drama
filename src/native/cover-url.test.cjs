@@ -22,5 +22,8 @@ test('normalizeCoverUrl drops unknown HEIC URLs and keeps ordinary public image 
   assert.equal(normalizeCoverUrl('https://p3-novel.byteimg.com/novel-pic/ok~tplv-shrink:640:0.image'), 'https://p3-novel.byteimg.com/novel-pic/ok~tplv-shrink:640:0.image');
   assert.equal(normalizeCoverUrl('https://cdn.example.com/poster.jpg'), 'https://cdn.example.com/poster.jpg');
   assert.equal(normalizeCoverUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeCoverUrl('http://127.0.0.1/private.jpg'), '');
+  assert.equal(normalizeCoverUrl('http://192.168.1.2/private.jpg'), '');
+  assert.equal(normalizeCoverUrl('http://[::1]/private.jpg'), '');
   assert.equal(normalizeCoverUrl(''), '');
 });

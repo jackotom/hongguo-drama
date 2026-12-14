@@ -1,8 +1,33 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { buildMergePlan, canUseHardwareFrames } = require('./merge-plan');
 const { localMediaEnv } = require('./child-env');
+
+const MERGE_OWNER_FILE = '.hongguo-merge-owner';
+const MERGE_OWNER_PATTERN = /^hongguo-merge-v1:[A-Za-z0-9_-]{1,128}\n$/;
+const mergeOwner = value => `hongguo-merge-v1:${String(value || randomUUID()).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128) || 'unknown'}\n`;
+
+async function createMergeTemporary(outDir, owner) {
+  const temporary = await fs.promises.mkdtemp(path.join(outDir, '.merge-'));
+  try {
+    await fs.promises.writeFile(path.join(temporary, MERGE_OWNER_FILE), mergeOwner(owner), { flag: 'wx', mode: 0o600 });
+    return temporary;
+  } catch (error) {
+    await fs.promises.rm(temporary, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+    throw error;
+  }
+}
+
+async function hasMergeOwner(temporary) {
+  try {
+    const marker = path.join(temporary, MERGE_OWNER_FILE);
+    const stat = await fs.promises.lstat(marker);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 160) return false;
+    return MERGE_OWNER_PATTERN.test(await fs.promises.readFile(marker, 'utf8'));
+  } catch { return false; }
+}
 
 function publishMergedOutput(source, destination) {
   try { fs.linkSync(source, destination); }
@@ -37,9 +62,11 @@ async function cleanupMergeTemps(directories) {
     for (const entry of entries) {
       if (!entry.isDirectory() || !/^\.merge-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
       const temporary = path.join(directory, entry.name);
+      if (!await hasMergeOwner(temporary)) continue;
       const children = await fs.promises.readdir(temporary, { withFileTypes: true });
       // Only remove our flat work files, never unrelated folders or symbolic links.
-      if (children.some(child => !child.isFile() || !/^(?:\d+\.(?:mp4|ts)|list\.ffconcat|output\.mp4)$/.test(child.name))) continue;
+      if (children.some(child => !child.isFile()
+        || (child.name !== MERGE_OWNER_FILE && !/^(?:\d+\.(?:mp4|ts)|list\.ffconcat|output\.mp4)$/.test(child.name)))) continue;
       await fs.promises.rm(temporary, { recursive: true, force: true, maxRetries: 2 });
     }
   }
@@ -112,7 +139,7 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
       if (free < required) throw new Error(`磁盘空间不足：需要约 ${(required / 1073741824).toFixed(1)} GB，可用 ${(free / 1073741824).toFixed(1)} GB`);
     } catch (error) { if (error.message.startsWith('磁盘空间不足')) throw error; }
     check();
-    temporary = await fs.promises.mkdtemp(path.join(outDir, '.merge-'));
+    temporary = await createMergeTemporary(outDir, task.id);
     let files = ordered.map(e => e.path);
     if (normalize) {
       let encoder = plan.videoMode === 'encode' ? await pickEncoder(ffmpegPath, task) : null;
@@ -214,4 +241,4 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
   }
 }
-module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps };
+module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps, createMergeTemporary, MERGE_OWNER_FILE };

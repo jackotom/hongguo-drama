@@ -1,4 +1,4 @@
-<!-- 9.2 desktop official release; this directory keeps its existing scope. -->
+<!-- 9.3 desktop release target; this directory keeps its existing scope. -->
 <!-- 6.7 unified release. -->
 # 公告数据
 

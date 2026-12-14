@@ -1,6 +1,6 @@
-// Hongguo Drama 9.2 official release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.3 release target: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.2 下载器（独立版）主进程
+ * main.js - 红果短剧 9.3 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -71,7 +71,7 @@ const watchHistory = require('./src/native/watch-history');
 const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = require('./src/native/series-search');
-const { searchHongguo } = require('./src/native/hongguo-search');
+const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./src/native/hongguo-search');
 const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
@@ -1292,6 +1292,7 @@ const SEARCH_SITE = 'https://hongguoduanju.com';
 const SEARCH_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 const SEARCH_TIMEOUT_MS = 15000;
+const SIGNED_SEARCH_MAX_BYTES = 8 * 1024 * 1024;
 
 function sourcePageUrl(value) {
   const url = new URL(value);
@@ -1302,6 +1303,8 @@ function sourcePageUrl(value) {
 let searchWindow = null;
 let sniffWindow = null;
 let searchWindowReady = null;
+let signedSearchWindow = null;
+let signedSearchWindowReady = null;
 
 function getSearchWindow(background = false) {
   const current = background ? sniffWindow : searchWindow;
@@ -1336,6 +1339,136 @@ function getSearchWindow(background = false) {
   if (background) sniffWindow = win;
   else searchWindow = win;
   return win;
+}
+
+function timeoutAfter(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(message);
+      error.code = 'SEARCH_TIMEOUT';
+      reject(error);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function encodeJavaScriptValue(value) {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
+}
+
+function getSignedSearchWindow() {
+  if (signedSearchWindow && !signedSearchWindow.isDestroyed() && signedSearchWindowReady) return signedSearchWindow;
+  if (signedSearchWindow && !signedSearchWindow.isDestroyed()) signedSearchWindow.destroy();
+  const win = new BrowserWindow({
+    width: 800,
+    height: 600,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  for (const name of ['will-navigate', 'will-redirect']) {
+    win.webContents.on(name, (event, url) => {
+      try { sourcePageUrl(url); } catch (_) { event.preventDefault(); }
+    });
+  }
+  win.on('closed', () => {
+    if (signedSearchWindow !== win) return;
+    signedSearchWindow = null;
+    signedSearchWindowReady = null;
+  });
+  signedSearchWindow = win;
+  const ready = timeoutAfter(win.loadURL(`${SEARCH_SITE}/`), SEARCH_TIMEOUT_MS, '搜索页面加载超时');
+  signedSearchWindowReady = ready.catch((error) => {
+    if (signedSearchWindowReady === ready) signedSearchWindowReady = null;
+    if (!win.isDestroyed()) win.destroy();
+    throw error;
+  });
+  return win;
+}
+
+/** 官网 SDK 会为同源 /api/search/result 请求自动补 msToken 与 a_bogus。 */
+async function signedWebSearchRequest(keyword, page, { timeout = SEARCH_TIMEOUT_MS } = {}) {
+  const win = getSignedSearchWindow();
+  try {
+    await timeoutAfter(signedSearchWindowReady, timeout, '搜索页面加载超时');
+    const result = await timeoutAfter(win.webContents.executeJavaScript(`(async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ${Math.max(1000, timeout)});
+      try {
+        const keyword = JSON.parse(new TextDecoder().decode(Uint8Array.from(
+          atob('${encodeJavaScriptValue(keyword)}'), value => value.charCodeAt(0))));
+        const response = await fetch('/api/search/result?' + new URLSearchParams({
+          aid: '8662',
+          query: keyword,
+          page: ${JSON.stringify(String(page))},
+        }), { credentials: 'include', signal: controller.signal });
+        const declared = Number(response.headers.get('content-length'));
+        if (Number.isFinite(declared) && declared > ${SIGNED_SEARCH_MAX_BYTES}) {
+          controller.abort();
+          try { await response.body?.cancel?.(); } catch {}
+          return { tooLarge: true };
+        }
+        if (!response.body) {
+          const body = await response.text();
+          return { status: response.status, body, tooLarge: new TextEncoder().encode(body).byteLength > ${SIGNED_SEARCH_MAX_BYTES} };
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let size = 0;
+        for (;;) {
+          const item = await reader.read();
+          if (item.done) break;
+          size += item.value.byteLength;
+          if (size > ${SIGNED_SEARCH_MAX_BYTES}) {
+            controller.abort();
+            return { tooLarge: true };
+          }
+          chunks.push(item.value);
+        }
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return { status: response.status, body: new TextDecoder().decode(bytes) };
+      } catch (error) {
+        return { timedOut: controller.signal.aborted, error: error?.message || '搜索请求失败' };
+      } finally {
+        clearTimeout(timer);
+      }
+    })()`), timeout, '搜索超时，请稍后重试');
+    if (result?.timedOut) throw new HongguoSearchError('搜索超时，请稍后重试', 'timeout');
+    if (result?.tooLarge) throw new HongguoSearchError('搜索返回异常数据', 'format', { fallback: true });
+    if (result?.status < 200 || result?.status >= 300) {
+      throw classifyRequestError({ response: { status: Number(result?.status) } });
+    }
+    try { return JSON.parse(result.body); }
+    catch (error) {
+      throw new HongguoSearchError('搜索返回异常数据', 'format', { fallback: true, cause: error });
+    }
+  } catch (error) {
+    if (error instanceof HongguoSearchError) throw error;
+    if (error?.code === 'SEARCH_TIMEOUT') {
+      if (signedSearchWindow === win) {
+        signedSearchWindow = null;
+        signedSearchWindowReady = null;
+        if (!win.isDestroyed()) win.destroy();
+      }
+      throw new HongguoSearchError('搜索超时，请稍后重试', 'timeout', { cause: error });
+    }
+    throw new HongguoSearchError(`搜索页面加载失败：${error?.message || '连接失败'}`, 'upstream', { cause: error });
+  }
+}
+
+function searchHongguoWeb(keyword, options = {}) {
+  return searchHongguo(keyword, { ...options, request: options.request || signedWebSearchRequest });
 }
 
 /**
@@ -1866,7 +1999,7 @@ async function searchAtSourcePage(keyword, options = {}) {
       }
     }
     if (options?.channel === 'web') {
-      const response = await searchHongguo(keyword, { ...requestOptions, page });
+      const response = await searchHongguoWeb(keyword, { ...requestOptions, page });
       return { ...response, success: true, via: 'api', channel: 'web', page, cursor: { page, nextPage: response.nextPage || null }, hasMore: !!response.hasMore, meta: { total: response.total, page, totalPages: response.totalPages, hasMore: !!response.hasMore, relaxed: false } };
     }
     throw new Error('该搜索通道不支持加载更多，请重新搜索');
@@ -1893,7 +2026,7 @@ async function searchAtSourcePage(keyword, options = {}) {
   // 官网搜索页的结果由前端请求 /api/search/result 后渲染；直接调用接口
   // 避免一次页面加载失败就空等到 15 秒。接口结构变化时才退回页面嗅探。
   try {
-    const response = await searchHongguo(keyword, officialRequestOptions);
+    const response = await searchHongguoWeb(keyword, officialRequestOptions);
     let results = response.results;
     const attempted = [], fuzzyErrors = [];
     if (options?.fuzzy !== false && !hasTitleMatch(results)) {
@@ -1902,7 +2035,7 @@ async function searchAtSourcePage(keyword, options = {}) {
       for (const relaxed of relaxedHongguoQueries(keyword)) {
         if (deadline && Date.now() >= deadline) { fuzzyErrors.push('搜索时间预算已用完'); break; }
         try {
-          const extra = await searchHongguo(relaxed, officialRequestOptions);
+          const extra = await searchHongguoWeb(relaxed, officialRequestOptions);
           const merged = new Map(results.map(item => [String(item.series_id), item]));
           for (const item of extra.results) {
             const id = String(item.series_id);
@@ -4880,6 +5013,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       }
       // 已停止或失败的重新入队
       if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && !hasCompleteTaskFile(dup))) {
+        clearSourceRetry(dup);
         repairTaskDestination(dup);
         dup.status = 'pending';
         dup.cancelled = false;
@@ -5263,12 +5397,13 @@ async function currentDownloadTaskView(verifyFiles = false) {
   }
   const conflicts = pathConflicts(downloadTasks);
   const checks = new Map();
-  for (const task of downloadTasks) {
-    if (task.status !== 'completed') continue;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    checks.set(task, !conflicts.get(task.savePath)?.has(task) && hasCompleteTaskFile(task, conflicts));
+  const completed = downloadTasks.filter(task => task.status === 'completed');
+  for (let offset = 0; offset < completed.length; offset += 6) {
+    const batch = completed.slice(offset, offset + 6);
+    const checked = await Promise.all(batch.map(task => completeTaskFileForList(task, conflicts)));
+    batch.forEach((task, index) => checks.set(task, checked[index]));
   }
-  return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => checks.get(task) === true });
+  return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => !checks.get(task)?.error });
 }
 
 ipcMain.handle('get-download-tasks', (_event, options = {}) => currentDownloadTaskView(options?.verifyFiles !== false));
@@ -5847,6 +5982,9 @@ ipcMain.handle('set-source-pack-enabled', async (_event, enabled) => {
 });
 ipcMain.handle('check-source-pack', async () => {
   if (!appSourcePacks) return sourcePackUnavailable();
+  if (proxyStartupFallback) {
+    return { ...appSourcePacks.status(), success: false, error: '请先修复或明确关闭代理。' };
+  }
   const result = await appSourcePacks.check({ force: true });
   sendToRenderer('source-pack-status', result);
   return result;

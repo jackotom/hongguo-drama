@@ -42,6 +42,20 @@ test('account history parser keeps current APP rows with display metadata', () =
   assert.equal(rows.find(row => row.series_id === '1001').cover, 'https://p3-novel.byteimg.com/novel-pic/cover~tplv-shrink:320:0.webp');
 });
 
+test('account covers reject private and loopback image URLs while retaining public CDN images', () => {
+  const rows = parseHistory({
+    message: 'SUCCESS',
+    data: { data_list: [
+      { book_id: '1101', book_name: '公开封面', thumb_url: 'https://p3-novel.byteimg.com/public.jpg', vid: '9101', vid_index: 1, read_timestamp_ms: 1700000000000 },
+      { book_id: '1102', book_name: '本机封面', thumb_url: 'http://127.0.0.1/private.jpg', vid: '9102', vid_index: 1, read_timestamp_ms: 1700000001000 },
+      { book_id: '1103', book_name: '局域网封面', thumb_url: 'http://192.168.1.2/private.jpg', vid: '9103', vid_index: 1, read_timestamp_ms: 1700000002000 },
+    ] },
+  });
+  assert.equal(rows.find(row => row.series_id === '1101').cover, 'https://p3-novel.byteimg.com/public.jpg');
+  assert.equal(rows.find(row => row.series_id === '1102').cover, '');
+  assert.equal(rows.find(row => row.series_id === '1103').cover, '');
+});
+
 test('official favorites parser reads the cloud shelf with nested video data', () => {
   const rows = parseFavorites({
     message: 'success',
@@ -251,6 +265,25 @@ test('official favorite mutations write once and verify by reading the account a
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('an incomplete favorite read blocks folder moves before any write', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorites-move-incomplete-'));
+  let writes = 0;
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      accountRequest: async () => { writes++; throw new Error('write must not run'); },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    service.favorites = async () => ({ success: true, complete: false, warning: '部分收藏未读取', results: [] });
+    const result = await service.moveFavorite({ itemId: '2001', sourceFolderId: '7', targetFolderId: '8' });
+    assert.equal(result.success, false);
+    assert.equal(result.confirmed, false);
+    assert.match(result.error, /部分收藏未读取|不完整/);
+    assert.equal(writes, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('large account episode IDs stay exact strings', () => {  const raw = '{"vid":7390123456789012345,"other":7390123456789012345}';
   const preserved = preserveLargeJsonIntegers(raw, ['vid']);
   assert.equal(JSON.parse(preserved).vid, '7390123456789012345');
@@ -442,6 +475,24 @@ test('logout during lazy device registration cannot send the old account cookie'
   } finally { release?.(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('logout fails closed when the encrypted session file cannot be removed', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-logout-clear-fail-'));
+  const filePath = path.join(root, 'session.bin');
+  try {
+    const service = createAccountService({
+      filePath, safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    fs.unlinkSync(filePath);
+    fs.mkdirSync(filePath);
+    const result = await service.logout();
+    assert.equal(result.success, false);
+    assert.match(result.error, /无法清除本机登录凭据/);
+    assert.equal((await service.status()).signedIn, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 for (const action of ['cancelLogin', 'logout']) test(`${action} prevents a pending confirmation from saving credentials`, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'hg-login-cancel-'));
   let release, entered;
@@ -517,5 +568,81 @@ test('favorites service falls back to info and treats data:null as an empty shel
     const result = await service.favorites();
     assert.equal(result.success, true);
     assert.deepEqual(result.results, []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('favorites returns collected rows with complete:false when the folder budget expires', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorites-timeout-'));
+  let clock = 1000;
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => clock,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async url => {
+        if (url.includes('/reading/bookapi/bookshelf/video/list/v1/')) {
+          return { code: 0, data: { video_shelf_info: [
+            { series_title: '书架剧', collect_time: 1700000000, video_data: { series_id: '1001', title: '书架剧', episode_cnt: 10 } },
+          ] } };
+        }
+        if (url.includes('/reading/distribution/bookshelf_folder/list/v1/')) {
+          return { code: 0, data: { folders: [
+            { folder_id: 7, folder_name: '都市' },
+            { folder_id: 8, folder_name: '古装' },
+          ], has_more: false } };
+        }
+        if (url.includes('/reading/distribution/bookshelf_folder/detail/v1/')) {
+          clock += 21000;
+          return { code: 0, data: { items: [
+            { item_id: '2001', book_type: 2, video_detail: { video_data: { series_id: '2002', title: '夹内剧', episode_cnt: 5 } } },
+          ], has_more: false } };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.favorites();
+    assert.equal(result.success, true);
+    assert.equal(result.complete, false);
+    assert.match(result.warning, /收藏夹读取超时/);
+    assert.deepEqual(result.results.map(row => row.series_id).sort(), ['1001', '2002']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('favorites keeps rows read before a later folder request fails', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorites-partial-request-'));
+  try {
+    let detailCalls = 0;
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async url => {
+        if (url.includes('/reading/bookapi/bookshelf/video/list/v1/')) {
+          return { code: 0, data: { video_shelf_info: [
+            { series_title: '书架剧', collect_time: 1700000000, video_data: { series_id: '1001', title: '书架剧', episode_cnt: 10 } },
+          ] } };
+        }
+        if (url.includes('/reading/distribution/bookshelf_folder/list/v1/')) {
+          return { code: 0, data: { folders: [
+            { folder_id: 7, folder_name: '都市' },
+            { folder_id: 8, folder_name: '古装' },
+          ], has_more: false } };
+        }
+        if (url.includes('/reading/distribution/bookshelf_folder/detail/v1/')) {
+          detailCalls++;
+          if (detailCalls > 1) throw new Error('后续收藏夹请求失败');
+          return { code: 0, data: { items: [
+            { item_id: '2001', book_type: 2, video_detail: { video_data: { series_id: '2002', title: '夹内剧', episode_cnt: 5 } } },
+          ], has_more: false } };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.favorites();
+    assert.equal(result.complete, false);
+    assert.match(result.warning, /后续收藏夹请求失败/);
+    assert.deepEqual(result.results.map(row => row.series_id).sort(), ['1001', '2002']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

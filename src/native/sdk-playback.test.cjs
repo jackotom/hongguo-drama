@@ -100,6 +100,33 @@ test('executablePath resolves macOS arm64/x64 and Windows x64 binaries', () => {
     assert.equal(executablePath(devApp, 'linux', 'x64'), null);
 });
 
+test('SDK helper processes do not inherit proxy credentials', async () => {
+    const previousProxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = 'http://user:secret@proxy.example:8080';
+    resetFixtures();
+    try {
+        const pending = resolveSdkPlayback('10000000');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(spawnedCalls[0].opts.env.HTTPS_PROXY, undefined);
+        assert.equal(spawnedCalls[0].opts.env.PATH, process.env.PATH);
+        finish(children[0]);
+        await pending;
+
+        resetFixtures();
+        const session = createSdkPlaybackSession({ cacheDir: '/tmp/serve-cache' });
+        try {
+            session.resolve('10000001');
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(spawnedCalls[0].opts.env.HTTPS_PROXY, undefined);
+        } finally {
+            session.close();
+        }
+    } finally {
+        if (previousProxy === undefined) delete process.env.HTTPS_PROXY;
+        else process.env.HTTPS_PROXY = previousProxy;
+    }
+});
+
 test('SDK helpers are capped at three concurrent processes and report failures', async () => {
     resetFixtures();
     const pending = ['11', '12', '13', '14'].map(vid => resolveSdkPlayback(vid));

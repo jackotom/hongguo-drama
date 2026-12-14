@@ -69,6 +69,123 @@ test('openhongguo rejects a partial series batch instead of returning preview ep
   await assert.rejects(provider.list('7700000000000000002'), { code: 'INVALID_RESPONSE' });
 });
 
+test('openhongguo rejects duplicate episode indexes after the index+1 fallback', async () => {
+  const provider = createOpenhongguoSource({ getClient: async () => ({
+    async getSeriesBatch([sid]) {
+      return [{
+        series: { id: sid, title: '重复集号', episode_count: 2 },
+        episodes: [
+          { id: '7700000000000000211', series_id: sid, number: 0, playable: true },
+          { id: '7700000000000000212', series_id: sid, number: 1, playable: true },
+        ],
+      }];
+    },
+  }) });
+  await assert.rejects(provider.list('7700000000000000210'), { code: 'INVALID_RESPONSE' });
+});
+
+test('openhongguo search maps the SDK page to the server contract', async () => {
+  const calls = [];
+  const provider = createOpenhongguoSource({ getClient: async () => ({
+    async search(query, options) {
+      calls.push({ query, options });
+      return {
+        items: [{
+          id: '7700000000000000221',
+          title: '服务端搜索',
+          cover_url: 'https://img.example/search.jpg',
+          episode_count: 42,
+        }],
+        cursor: 'next-cursor',
+        has_more: true,
+      };
+    },
+  }) });
+  const result = await provider.search('测试剧', {
+    page: 2,
+    cursor: { value: 'cursor-1' },
+    pageSize: 20,
+    filters: ['content_type_short_play'],
+    deadline: Date.now() + 1000,
+  });
+  assert.deepEqual(calls, [{
+    query: '测试剧',
+    options: { cursor: 'cursor-1', pageSize: 20, filters: ['content_type_short_play'] },
+  }]);
+  assert.deepEqual(result, {
+    success: true,
+    results: [{
+      series_id: '7700000000000000221',
+      series_title: '服务端搜索',
+      cover: 'https://img.example/search.jpg',
+      episode_count: 42,
+    }],
+    page: 2,
+    total: 0,
+    totalPages: 0,
+    hasMore: true,
+    nextPage: 3,
+    channel: 'openhongguo',
+    cursor: { value: 'next-cursor' },
+  });
+
+  const finalPage = await provider.search('测试剧', { page: 50, cursor: { value: 'last-cursor' } });
+  assert.equal(finalPage.hasMore, false);
+  assert.equal(finalPage.nextPage, null);
+});
+
+test('openhongguo search rejects bad pages, missing cursors, timeout and cancellation', async () => {
+  let searches = 0;
+  const provider = createOpenhongguoSource({ getClient: async () => ({
+    async search() {
+      searches++;
+      return { items: [{ id: 1, title: '' }], has_more: false };
+    },
+  }) });
+  await assert.rejects(provider.search('测试剧'), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(provider.search('测试剧', { page: 2 }), { code: 'INVALID_OPTIONS' });
+  assert.equal(searches, 1);
+
+  const slow = createOpenhongguoSource({ getClient: async () => ({
+    search: () => new Promise(() => {}),
+  }) });
+  const keepAlive = setInterval(() => {}, 20);
+  try {
+    await assert.rejects(slow.search('超时', { timeoutMs: 5 }), { code: 'ETIMEDOUT' });
+  } finally {
+    clearInterval(keepAlive);
+  }
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(provider.search('取消', { signal: controller.signal }), { code: 'ERR_CANCELED' });
+  assert.equal(searches, 1);
+});
+
+test('openhongguo search honors anonymous cooldown and resets a rejected device once', async () => {
+  let clock = 1000, calls = 0, resets = 0;
+  const provider = createOpenhongguoSource({
+    now: () => clock,
+    anonymousLimitCooldownMs: 60000,
+    getClient: async () => ({
+      async search() {
+        calls++;
+        if (calls === 1) throw Object.assign(new Error('limited'), { code: 'ANONYMOUS_LIMITED' });
+        if (calls === 2) throw Object.assign(new Error('device rejected'), { code: 'DEVICE_REJECTED' });
+        return { items: [{ id: '7700000000000000301', title: '恢复成功' }], has_more: false };
+      },
+      async resetDevice() { resets++; },
+    }),
+  });
+  await assert.rejects(provider.search('受限'), { code: 'ANONYMOUS_LIMITED' });
+  await assert.rejects(provider.search('冷却'), { code: 'ANONYMOUS_LIMITED', cooldown: true });
+  assert.equal(calls, 1);
+  clock += 60001;
+  const result = await provider.search('恢复');
+  assert.equal(resets, 1);
+  assert.equal(result.results[0].series_title, '恢复成功');
+});
+
 test('openhongguo list resets rejected anonymous device once and preserves SDK content_type', async () => {
   let resets = 0, attempts = 0;
   const provider = createOpenhongguoSource({ getClient: async () => ({

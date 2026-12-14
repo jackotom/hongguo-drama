@@ -459,6 +459,7 @@ async function fetchCustomSourceListFromUrl(rawUrl, existingSources = [], {
   try {
     const response = await httpGet(parsed.href, {
       ...guard,
+      proxy: false,
       adapter: 'http',
       timeout: IMPORT_FETCH_TIMEOUT_MS,
       signal: controller.signal,

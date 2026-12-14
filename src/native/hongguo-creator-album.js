@@ -1,4 +1,5 @@
 const { signedMetadataRequest, requestJson } = require('./app-source');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const ALBUM_API = '/novel/player/album_detail/v1/';
 const MAX_EPISODES = 2000;
@@ -12,8 +13,7 @@ function text(value) {
 }
 
 function safeCover(value) {
-  const url = text(value);
-  return /^https?:\/\//i.test(url) && !/\.heic(?:\?|$)/i.test(url) ? url : '';
+  return normalizeCoverUrl(text(value));
 }
 
 function parseCreatorAlbum(payload, albumId) {

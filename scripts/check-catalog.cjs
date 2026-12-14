@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
+const { normalizeCoverUrl } = require('../src/native/cover-url');
 const root = path.join(__dirname, '..');
 const file = path.join(root, 'src/native/catalog.js');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -34,6 +35,7 @@ async function checkRankingRoutes() {
           return request;
         } } };
         if (name === './web-media-guard') return { webMediaRequestOptions: () => ({}) };
+        if (name === './cover-url') return { normalizeCoverUrl };
         if (name === 'axios') return { get: (_url, { signal }) => {
           axiosCalls++;
           if (!allowTrustedDns) return Promise.reject(new Error('direct route unavailable'));
@@ -104,6 +106,7 @@ async function checkBrowserTransport() {
     } } };
     if (name === 'axios') return { get: async () => { if (axiosHtml) return { data: axiosHtml }; throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); } };
     if (name === './web-media-guard') return { webMediaRequestOptions: () => ({}) };
+    if (name === './cover-url') return { normalizeCoverUrl };
     return require(name);
   }, Buffer, AbortController, URL, setTimeout: (fn, ms) => setTimeout(fn, ms === 10000 ? 80 : ms === 3000 ? 20 : ms), clearTimeout };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
@@ -181,7 +184,8 @@ async function main() {
   let response = (url) => url.endsWith('/comic') ? comic.promise : Promise.resolve({ data: html('real-drama', url.includes('page=2') ? 2 : 1) });
   const context = { module: { exports: {} }, require: name => name === 'axios' ? { get: (url, options) => {
     calls.push({ url, options }); return response(url);
-  } } : name === './web-media-guard' ? { webMediaRequestOptions: () => ({}) } : require(name), AbortController, setTimeout: (fn, ms) => setTimeout(fn, ms === 10000 ? 80 : ms === 3000 ? 20 : ms), clearTimeout, URL, console };
+  } } : name === './web-media-guard' ? { webMediaRequestOptions: () => ({}) }
+    : name === './cover-url' ? { normalizeCoverUrl } : require(name), AbortController, setTimeout: (fn, ms) => setTimeout(fn, ms === 10000 ? 80 : ms === 3000 ? 20 : ms), clearTimeout, URL, console };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   const { browseList } = context.module.exports;
   const slowComic = browseList({ category: 'comic' });

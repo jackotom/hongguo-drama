@@ -55,30 +55,31 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current Release: v9.2** (internal `9.2.0`, desktop build `9.2.1`).
+**Current Release: v9.3** (internal `9.3.0`, desktop build `9.3.1`).
 
-Highlights in v9.2:
+Highlights in v9.3:
 
-- **Custom-source long-video streaming (#237):** custom HLS and other non-MP4 online sources now play through a bounded session proxy instead of downloading the full episode first; SSRF/DNS checks, resource allowlists, Range support, candidate fallback, and session cleanup remain enforced.
-- **Per-series intro/outro skip (#238):** configure 0–600 seconds per drama in playback options; settings persist locally, short clips are protected, resume progress is not moved backward, and each episode auto-triggers the outro skip only once.
-- **Streaming and playback hardening:** redirected `.m3u8` URLs are detected, `416` responses are handled before playlist parsing, oversized playlists are aborted, compatibility MP4 no longer inherits the `m3u8` demuxer, and paused streaming/PiP overlays stay usable.
+- **Official website search restored (#240):** searches now run through a hidden same-origin website window so the official SDK supplies `msToken` and `a_bogus`; timeouts, response limits, and retry classification are enforced.
+- **Douyin QR login restored (#241):** the restricted website login window now permits only the official `open.douyin.com/platform/oauth/` authorization path while retaining the Hongguo-domain boundary.
+- **Search and account hardening:** the server falls back to signed `openhongguo` search, preserves pagination channels and 19-digit IDs, rejects duplicate episode numbers, and prevents partial favorite data from being modified.
+- **Network and file safety:** proxy credentials are no longer inherited by SDK child processes, custom sources use public-DNS direct connections, private/loopback covers are rejected, signed-search values cannot inject script, and download/NAS checks remain asynchronous and bounded.
 - Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
 
-| Platform | v9.2 Assets | Notes |
+| Platform | v9.3 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/Hongguo-9.2-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/Hongguo-9.2-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/hongguo-downloader-9.2-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/Hongguo-9.3-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/Hongguo-9.3-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/hongguo-downloader-9.3-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.2 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.2) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.2/SHA256SUMS.txt).
+[v9.3 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.3) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.3/SHA256SUMS.txt).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.2 is unsigned / unnotarized)**
+> **macOS (v9.3 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -91,7 +92,7 @@ Highlights in v9.2:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.2-linux-x64.AppImage && ./hongguo-downloader-9.2-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.3-linux-x64.AppImage && ./hongguo-downloader-9.3-linux-x64.AppImage` |
 
 ## Quick Start
 
@@ -116,7 +117,7 @@ All shortcuts can be customized in **Settings → Playback Shortcuts**.
 
 ## Preview
 
-![Hongguo Drama immersive feed](docs/screenshots/macos-v9.2-immersive.png)
+![Hongguo Drama immersive feed](docs/screenshots/macos-v9.3-immersive.png)
 
 ## FAQ
 
