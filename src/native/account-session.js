@@ -480,7 +480,7 @@ function secureSessionStore({ filePath, safeStorage }) {
 
 function createAccountService({
   filePath, safeStorage, webRequest = defaultWebRequest, identityRequest = getPlaybackDevice,
-  accountRequest = requestJson, now = Date.now, onAccountExpired = () => {},
+  accountRequest = requestJson, now = Date.now, onAccountExpired = () => {}, onProgress = () => {},
 }) {
   const sessionStore = secureSessionStore({ filePath, safeStorage });
   let credentials = null;
@@ -492,6 +492,69 @@ function createAccountService({
   let login = null;
   let loginGeneration = 0;
 
+  // A playback can outlive logout or a change of consent. Bind it to this opt-in only.
+  let syncId = '';
+  const queued = new Set();
+  let uploading = false;
+  let lastUpload = null;
+  function resetProgress() {
+    syncId = credentials?.syncEnabled ? randomUUID() : '';
+    queued.clear();
+    uploading = false;
+    lastUpload = null;
+  }
+
+  function progressStatus() {
+    return {
+      syncId,
+      pending: Object.keys(credentials?.pending || {}).length,
+      uploading,
+      lastUpload,
+    };
+  }
+
+  function persistProgress() {
+    sessionStore.save({ ...credentials, profile });
+    onProgress(progressStatus());
+  }
+
+  async function uploadProgress() {
+    if (uploading || !queued.size) return;
+    const session = syncId;
+    uploading = true;
+    onProgress(progressStatus());
+    try {
+      // Serialize writes and keep only the newest checkpoint for each series.
+      for (const id of queued) {
+        queued.delete(id);
+        const entry = credentials.pending[id];
+        const { seriesTitle, ...book } = entry;
+        const result = await accountJson(credentials, '/reading/bookapi/read_progress/upload/v1/', {}, {
+          payload: { books: [book], write_mode: 1 }, session,
+        });
+        if (session !== syncId) return;
+        responseDataAllowingEmpty(result);
+        if (![0, '0'].includes(result.code) && String(result.message).toLowerCase() !== 'success') continue;
+        if (credentials.pending[id] === entry) delete credentials.pending[id];
+        historyLoaded = false;
+        lastUpload = {
+          title: seriesTitle || history.find(row => row.series_id === id)?.series_title || `剧集 ${id}`,
+          index: entry.vid_index,
+          seconds: Math.floor(entry.current_play_time / 1000),
+        };
+        persistProgress();
+      }
+    } catch {
+      // Leave unconfirmed checkpoints on disk, without starting a retry loop.
+      if (session === syncId) queued.clear();
+    } finally {
+      if (session === syncId) {
+        uploading = false;
+        onProgress(progressStatus());
+      }
+    }
+  }
+
   const publicAccount = extra => ({
     success: true, signedIn: !!profile, account: profile ? { ...profile } : null, ...extra,
   });
@@ -502,6 +565,7 @@ function createAccountService({
       device_id: targetCredentials.deviceId, iid: targetCredentials.installId, cdid: targetCredentials.cdid,
     } : await withTimeout(identityRequest(accountRequest), 10000, '账号设备初始化超时，请重试');
     if (targetCredentials !== credentials) throw new Error('账号已退出，请重新登录');
+    if (requestOptions.session && requestOptions.session !== syncId) throw new Error('已关闭观看进度同步');
     const hasPayload = requestOptions.payload !== undefined;
     const signed = signedAccountRequest(apiPath, params, identity, hasPayload ? { payload: requestOptions.payload } : {});
     const deadline = Date.now() + 12000;
@@ -527,8 +591,14 @@ function createAccountService({
       if (cachedProfile) {
         credentials = saved;
         profile = cachedProfile;
+        resetProgress();
         withTimeout(verify(saved), 12000, '登录态验证超时').then(nextProfile => {
           if (token !== generation) return;
+          if (nextProfile.id !== profile.id) {
+            saved.syncEnabled = false;
+            saved.pending = {};
+            resetProgress();
+          }
           profile = nextProfile;
           try { sessionStore.save({ ...saved, profile: nextProfile }); } catch {}
         }).catch(error => {
@@ -536,6 +606,7 @@ function createAccountService({
           const message = safeMessage(error);
           if (!/会话过期|登录态未通过|账号编号无效|HTTP\s*(?:401|403)/i.test(message)) return;
           credentials = null;
+          resetProgress();
           profile = null;
           history = [];
           historyLoaded = false;
@@ -598,7 +669,7 @@ function createAccountService({
   return {
     async status() {
       const restored = await ensureRestored();
-      return restored.signedIn ? publicAccount() : restored;
+      return restored.signedIn ? publicAccount({ progress: progressStatus() }) : restored;
     },
 
     async completeWebLogin(cookie) {
@@ -613,7 +684,7 @@ function createAccountService({
       const nextCredentials = { cookie };
       let storageWarning = '';
       try { sessionStore.save({ ...nextCredentials, profile: nextProfile }); } catch (error) { storageWarning = safeMessage(error); }
-      credentials = nextCredentials; profile = nextProfile; history = []; historyLoaded = false;
+      credentials = nextCredentials; resetProgress(); profile = nextProfile; history = []; historyLoaded = false;
       generation++; restorePromise = Promise.resolve(publicAccount());
       return publicAccount({ status: 'signed-in', storageWarning });
     },
@@ -665,6 +736,7 @@ function createAccountService({
         try { sessionStore.save({ ...nextCredentials, profile: nextProfile }); }
         catch (error) { storageWarning = safeMessage(error); }
         credentials = nextCredentials;
+        resetProgress();
         profile = nextProfile;
         history = [];
         historyLoaded = false;
@@ -689,6 +761,7 @@ function createAccountService({
       loginGeneration++;
       generation++;
       credentials = null;
+      resetProgress();
       profile = null;
       history = [];
       historyLoaded = false;
@@ -699,27 +772,85 @@ function createAccountService({
       return publicAccount({ storageWarning });
     },
 
-    async refreshHistory() {
+    setProgressSync(accountId, enabled) {
+      if (!profile || accountId !== profile.id || typeof enabled !== 'boolean') throw new Error('请重新确认红果账号');
+      if (!!syncId !== enabled) {
+        sessionStore.save({ ...credentials, profile, syncEnabled: enabled, pending: {} });
+        credentials.syncEnabled = enabled;
+        credentials.pending = {};
+        resetProgress();
+        historyLoaded = false;
+        onProgress(progressStatus());
+      }
+      return publicAccount({ progress: progressStatus() });
+    },
+
+    async reportProgress(session, series, index, seconds, duration) {
+      if (!syncId || session !== syncId || !Number.isFinite(duration) || duration <= 0
+          || !Number.isFinite(seconds) || seconds <= 0 || seconds > duration + 1) return;
+      const id = String(series.series_id);
+      const episode = series.episodes?.find(row => Number(row.vid_index) === index);
+      if (!/^\d{6,30}$/.test(id) || !/^\d{1,30}$/.test(episode?.vid) || index < 1) return;
+      const time = Math.round(Math.min(seconds, duration) * 1000);
+      const total = Math.round(duration * 1000);
+      const entry = {
+        seriesTitle: series.series_title,
+        book_id: id, item_id: String(episode.vid), vid_index: index,
+        current_play_time: time, current_total_time: total, episode_count: series.episodes.length,
+        read_timestamp_ms: now(), book_type: 2, progress_rate: String(time / total),
+        player_cumulative_total_duration: time,
+      };
+      credentials.pending[id] = entry;
+      persistProgress();
+      queued.add(id);
+      return uploadProgress();
+    },
+
+    async refreshHistory(retry = false) {
       const current = credentials;
       if (!current || !profile) return { success: true, signedIn: false, account: null, results: [] };
       const token = generation;
-      const rows = parseHistory(await accountJson(current, '/reading/bookapi/read_history/list/v1/', {
+      const records = accountJson(current, '/reading/bookapi/read_history/list/v1/', {
         book_type: '2', limit: '0', offset: '0', last_min_read_timestamp_ms: '0',
         full_field: 'true', is_first_load: 'true', query_soft_deleted: 'false',
-      }));
-      if (token !== generation) return { success: true, signedIn: false, account: null, results: [] };
+      }).then(parseHistory);
+      const progress = syncId ? accountJson(current, '/reading/bookapi/read_progress/list/v1/', {
+        book_types: '2', limit: '50',
+      }).then(raw => parseHistory({ ...raw, data: { data_list: raw.data?.video_data ?? raw.video_data } })) : null;
+      const [historyResult, progressResult] = await Promise.allSettled([records, progress]);
+      if (!historyResult.value && !progressResult.value) throw historyResult.reason;
+      if (token !== generation || credentials !== current) return { success: true, signedIn: false, account: null, results: [] };
+      const bySeries = new Map((historyResult.value || []).map(row => [row.series_id, row]));
+      for (const row of progressResult.value || []) {
+        const old = bySeries.get(row.series_id);
+        if (!old || row.updatedAt >= old.updatedAt) {
+          bySeries.set(row.series_id, { ...row, series_title: old?.series_title || row.series_title,
+            cover: old?.cover || row.cover, total: row.total || old?.total || 0 });
+        }
+      }
+      if (retry && syncId && !uploading && progressResult.value && Object.keys(current.pending).length) {
+        for (const [id, entry] of Object.entries(current.pending)) {
+          if (bySeries.get(id)?.updatedAt >= entry.read_timestamp_ms) delete current.pending[id];
+          else queued.add(id);
+        }
+        persistProgress();
+        void uploadProgress();
+      }
+      const rows = [...bySeries.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
       history = rows.map(row => ({
         ...row,
         series_title: row.series_title || `剧集 ${row.series_id}`,
       }));
       historyLoaded = true;
-      return publicAccount({ results: history.map(row => ({ ...row })) });
+      const warning = progressResult.status === 'rejected' ? '播放进度暂时无法读取' :
+        historyResult.status === 'rejected' ? '观看历史暂时无法读取' : '';
+      return publicAccount({ results: history.map(row => ({ ...row })), warning });
     },
 
     async history({ refresh = false } = {}) {
       const current = credentials;
       if (!current || !profile) return { success: true, signedIn: false, account: null, results: [] };
-      if (!historyLoaded || refresh) return this.refreshHistory();
+      if (!historyLoaded || refresh) return this.refreshHistory(refresh);
       return publicAccount({ results: history.map(row => ({ ...row })) });
     },
 

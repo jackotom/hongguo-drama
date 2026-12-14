@@ -519,3 +519,59 @@ test('favorites service falls back to info and treats data:null as an empty shel
     assert.deepEqual(result.results, []);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('playback upload is opt-in, preserves IDs and milliseconds, and isolates sessions', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-progress-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const series = { series_id: '7000000000000000003', series_title: '春日来信', episodes: [{ vid_index: 1, vid: '7000000000000000005' }] };
+  const uploads = [];
+  let accept = false;
+  const options = {
+    filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+    webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+    identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+    accountRequest: async (url, request) => {
+      if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [
+        { book_id: series.series_id, vid: '54', book_name: '测试剧', read_timestamp_ms: 1700000000000 },
+      ] } };
+      if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [
+        { series_id: series.series_id, vid: series.episodes[0].vid, vid_index: 1, current_play_time: 8000, last_watch_time: 1700000001 },
+      ] } };
+      assert.equal(new URL(url).pathname, '/reading/bookapi/read_progress/upload/v1/');
+      assert.equal(request.method, 'POST');
+      uploads.push(JSON.parse(request.data));
+      return { code: accept ? 0 : 7, data: null };
+    },
+  };
+  const service = createAccountService(options);
+  await service.completeWebLogin('sessionid=fixture');
+  await service.reportProgress('', series, 1, 10, 60);
+  assert.equal(uploads.length, 0);
+  const { syncId } = service.setProgressSync('42', true).progress;
+  assert.ok(syncId);
+  assert.equal(uploads.length, 0);
+  await service.reportProgress(syncId, series, 1, 12.375, 60);
+  assert.equal('seriesTitle' in uploads[0].books[0], false);
+  assert.equal(uploads[0].books[0].item_id, series.episodes[0].vid);
+  assert.equal(uploads[0].books[0].book_id, series.series_id);
+  assert.equal(uploads[0].books[0].current_play_time, 12375);
+  assert.equal(uploads[0].books[0].current_total_time, 60000);
+  assert.equal((await service.status()).progress.pending, 1);
+  const restored = createAccountService(options);
+  assert.equal((await restored.status()).progress.pending, 1);
+  accept = true;
+  const rows = (await restored.history({ refresh: true })).results;
+  assert.equal(rows[0].series_title, '测试剧');
+  assert.equal(rows[0].currentTime, 8);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await restored.status()).progress.pending, 0);
+  assert.deepEqual((await restored.status()).progress.lastUpload, { title: '春日来信', index: 1, seconds: 12 });
+  assert.equal(uploads.length, 2);
+  const old = (await restored.status()).progress.syncId;
+  restored.setProgressSync('42', false);
+  restored.setProgressSync('42', true);
+  await restored.reportProgress(old, series, 1, 18, 60);
+  await restored.logout();
+  await restored.reportProgress(old, series, 1, 19, 60);
+  assert.equal(uploads.length, 2);
+});

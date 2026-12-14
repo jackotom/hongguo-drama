@@ -184,7 +184,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('watch-history-progress', listener);
   },
 
-  // 红果账号（网页扫码，只读同步 APP 观看记录）
+  // 红果账号
+  setProgressSync: (accountId, enabled) => ipcRenderer.invoke('set-progress-sync', accountId, enabled),
+  onAccountProgress: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('account-progress', listener);
+    return () => ipcRenderer.removeListener('account-progress', listener);
+  },
   getAccountStatus: () => ipcRenderer.invoke('get-account-status'),
   openAccountWebLogin: () => ipcRenderer.invoke('open-account-web-login'),
   startAccountLogin: () => ipcRenderer.invoke('start-account-login'),

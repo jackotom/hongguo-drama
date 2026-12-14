@@ -7,6 +7,7 @@ import './AccountManagement.css';
 export default function AccountManagement({ active = true, opening = '', onPlay, onNavigate }) {
   useLanguage();
   const [account, setAccount] = useState(null);
+  const [progress, setProgress] = useState(null);
   const [rows, setRows] = useState([]);
   const [query, setQuery] = useState('');
   const [qr, setQr] = useState(null);
@@ -45,6 +46,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       if (version !== request.current) return;
       if (!result?.success) throw new Error(result?.error || '账号状态读取失败');
       setAccount(result.account || null);
+      setProgress(result.progress || null);
       setError(result.error || '');
       setLoading(false);
       if (result.signedIn) {
@@ -72,7 +74,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         if (!result?.success) throw new Error(result?.error || '扫码状态读取失败');
         if (result.status === 'signed-in') {
           generation.current++;
-          setBusy(false); setQr(null); setAccount(result.account || null);
+          setBusy(false); setQr(null); setAccount(result.account || null); setProgress(null);
           setStatus(result.storageWarning || '登录成功');
           loadHistory();
           return;
@@ -119,6 +121,17 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     if (id) await window.electronAPI.cancelAccountLogin?.(id).catch(() => {});
   };
 
+  const toggleProgress = async enabled => {
+    setBusy(true); setError(''); setStatus('');
+    try {
+      const result = await window.electronAPI.setProgressSync(account.id, enabled);
+      if (!result.success) throw new Error(result.error);
+      setProgress(result.progress);
+      await loadHistory();
+    } catch (failure) { setError(failure.message || '无法更改同步设置'); }
+    finally { setBusy(false); }
+  };
+
   const logout = async () => {
     setBusy(true); setError(''); setStatus('');
     try {
@@ -145,6 +158,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     if (active) load();
     return () => { request.current++; historyRequest.current++; };
   }, [active]);
+  useEffect(() => window.electronAPI.onAccountProgress?.(setProgress), []);
   useEffect(() => window.electronAPI.onAccountUpdated?.(result => {
     if (!active) return;
     if (result?.error) setError(result.error);
@@ -178,7 +192,16 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       </header>
 
       {account ? <div className="account-meta-row">
-        <p>{t("最近 50 部；不会批量导入本机记录")}</p>
+        {window.electronAPI.setProgressSync ? <div className="account-sync">
+          <label><input type="checkbox" checked={!!progress?.syncId} disabled={busy}
+            onChange={event => toggleProgress(event.target.checked)} />{t("同步此后观看进度")}</label>
+          <p role="status">{!progress?.syncId ? t("仅同步开启后新播放的红果在线剧集，不上传旧记录。")
+            : progress.uploading ? t("正在上传观看进度…")
+            : progress.pending ? t("还有 {0} 部待同步，点击「刷新记录」重试。", [progress.pending])
+            : progress.lastUpload ? t("最近上报成功 · 《{0}》第 {1} 集 {2} 秒",
+              [progress.lastUpload.title, progress.lastUpload.index, progress.lastUpload.seconds])
+            : t("已开启，在线播放时每 15 秒及暂停时上报。")}</p>
+        </div> : <p>{t("最近 50 部；不会批量导入本机记录")}</p>}
         <div className="account-page-actions">
           <button className="btn btn-outline" type="button" disabled={busy || historyLoading} onClick={async () => {
             setBusy(true); setError(''); setStatus('');

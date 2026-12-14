@@ -395,6 +395,7 @@ const ACCOUNT_API_ALLOWLIST = [
     '/reading/user/info/v1/',
     '/reading/bookapi/read_history/list/v1/',
     '/reading/bookapi/read_progress/list/v1/',
+    '/reading/bookapi/read_progress/upload/v1/',
     '/reading/bookapi/multi-detail/v1/',
     '/reading/bookapi/bookshelf/video/info/v1/',
     '/reading/bookapi/bookshelf/video/list/v1/',
