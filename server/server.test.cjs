@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
@@ -34,6 +35,44 @@ test('accepts only catalogue episode IDs and does not accept URLs or paths', asy
   const first = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'] });
   const second = await api('/api/downloads', { seriesId: '123', episodeIds: ['456'] });
   assert.equal(first.status, 202); assert.equal(first.body.tasks[0].id, second.body.tasks[0].id);
+});
+test('search exposes the source episode count as the result total', async t => {
+  const { api } = await setup(t, {
+    search: async () => ({
+      success: true,
+      results: [{ series_id: '1234567', series_title: '搜索剧', cover: '', episode_count: 77 }],
+      hasMore: false,
+    }),
+  });
+  const result = await api('/api/search?q=搜索剧');
+  assert.equal(result.status, 200);
+  assert.equal(result.body.results[0].total, 77);
+});
+test('a disconnected client aborts the in-flight search signal', async t => {
+  let markStarted, markAborted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const aborted = new Promise(resolve => { markAborted = resolve; });
+  const { base } = await setup(t, {
+    search: async (_keyword, options) => {
+      markStarted();
+      return new Promise((_, reject) => {
+        options.signal.addEventListener('abort', () => {
+          markAborted();
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        }, { once: true });
+      });
+    },
+  });
+  const request = http.get(`${base}/api/search?q=${encodeURIComponent('断连')}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  request.on('response', response => response.destroy());
+  request.on('error', () => {});
+  request.end();
+  await started;
+  request.destroy();
+  await Promise.race([
+    aborted,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('search signal was not aborted')), 1000)),
+  ]);
 });
 test('persistent queue survives restart; running tasks require explicit retry', async t => {
   const { app, api, root } = await setup(t);

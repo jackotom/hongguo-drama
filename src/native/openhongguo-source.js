@@ -4,12 +4,13 @@
 const os = require('node:os');
 const path = require('node:path');
 const axios = require('axios');
-const { throwIfAborted, withAbort } = require('./request-signal');
+const { boundedSignal, throwIfAborted, withAbort } = require('./request-signal');
 const { normalizeDownloadQuality } = require('./download-quality');
 const { isPublicMediaUrl } = require('./web-media-guard');
 const { normalizeCoverUrl } = require('./cover-url');
 
 const ANONYMOUS_LIMIT_COOLDOWN_MS = 60_000;
+const DEFAULT_SEARCH_TIMEOUT_MS = 15_000;
 
 function isSafeHttpsMediaUrl(value) {
   if (!isPublicMediaUrl(value)) return false;
@@ -112,6 +113,56 @@ function axiosTransport({ request = axios, timeout = 15000 } = {}) {
 function streamPixels(stream) {
   const pair = [stream?.width, stream?.height].map(Number);
   return pair.every(value => Number.isFinite(value) && value > 0) ? Math.min(...pair) : 0;
+}
+
+function integerInRange(value, min, max, fallback = null) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= min && number <= max ? number : fallback;
+}
+
+function parseSearchPage(page, pageNumber) {
+  if (!page || typeof page !== 'object' || Array.isArray(page) || !Array.isArray(page.items)
+      || typeof page.has_more !== 'boolean') {
+    throw Object.assign(new Error('openhongguo 搜索返回数据结构异常'), { code: 'INVALID_RESPONSE' });
+  }
+  if (page.cursor != null && typeof page.cursor !== 'string') {
+    throw Object.assign(new Error('openhongguo 搜索分页游标无效'), { code: 'INVALID_RESPONSE' });
+  }
+  const cursorValue = page.cursor == null ? '' : page.cursor;
+  if (cursorValue.length > 8192 || page.has_more && !cursorValue) {
+    throw Object.assign(new Error('openhongguo 搜索分页游标无效'), { code: 'INVALID_RESPONSE' });
+  }
+  const seen = new Set(), results = [];
+  for (const item of page.items) {
+    if (!item || typeof item.id !== 'string' || !/^\d{1,30}$/.test(item.id)
+        || typeof item.title !== 'string' || !item.title.trim()) {
+      throw Object.assign(new Error('openhongguo 搜索结果字段无效'), { code: 'INVALID_RESPONSE' });
+    }
+    if (seen.has(item.id)) continue;
+    const episodeCount = item.episode_count == null ? 0 : integerInRange(item.episode_count, 0, Number.MAX_SAFE_INTEGER);
+    if (episodeCount === null) {
+      throw Object.assign(new Error('openhongguo 搜索结果集数无效'), { code: 'INVALID_RESPONSE' });
+    }
+    seen.add(item.id);
+    results.push({
+      series_id: item.id,
+      series_title: item.title.trim(),
+      cover: safeCoverUrl(item.cover_url),
+      episode_count: episodeCount,
+    });
+  }
+  const hasMore = page.has_more && pageNumber < 50;
+  return {
+    success: true,
+    results,
+    page: pageNumber,
+    total: 0,
+    totalPages: 0,
+    hasMore,
+    nextPage: hasMore ? pageNumber + 1 : null,
+    channel: 'openhongguo',
+    cursor: { value: cursorValue || null },
+  };
 }
 
 function selectStreams(playback, quality, allowLowerQuality) {
@@ -274,9 +325,10 @@ function createOpenhongguoSource({
         throw Object.assign(new Error('openhongguo 分集数据异常'), { code: 'INVALID_RESPONSE' });
       }
       const contentType = requestedContentType || episodeContentType(item?.content_type, seriesContentType || '1004');
+      const number = Number(item?.number);
       return {
         vid,
-        vid_index: Number(item.number) > 0 ? Number(item.number) : index + 1,
+        vid_index: Number.isSafeInteger(number) && number > 0 ? number : index + 1,
         title: item.title || '',
         series_id: sid,
         series_title: series.title || '未命名短剧',
@@ -287,6 +339,7 @@ function createOpenhongguoSource({
       };
     }).sort((a, b) => a.vid_index - b.vid_index);
     if (new Set(episodes.map(item => item.vid)).size !== episodes.length
+        || new Set(episodes.map(item => item.vid_index)).size !== episodes.length
         || Number(series.episode_count) > episodes.length) {
       throw Object.assign(new Error('openhongguo 分集列表不完整'), { code: 'INVALID_RESPONSE' });
     }
@@ -304,7 +357,81 @@ function createOpenhongguoSource({
     };
   }
 
-  return { resolve, list };
+  async function search(keyword, options = {}) {
+    throwIfAborted(options.signal);
+    if (now() < anonymousLimitedUntil) {
+      throw Object.assign(new Error('openhongguo 匿名设备暂时受限，已跳过本次请求'), {
+        code: 'ANONYMOUS_LIMITED',
+        cooldown: true,
+      });
+    }
+    const query = String(keyword ?? '').trim();
+    if (!query || query.length > 200) {
+      throw Object.assign(new Error('openhongguo 搜索词无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const page = integerInRange(options.page ?? 1, 1, 50);
+    if (page === null) {
+      throw Object.assign(new Error('openhongguo 搜索页码需为 1 至 50 的整数'), { code: 'INVALID_OPTIONS' });
+    }
+    const cursorValue = options.cursor && typeof options.cursor === 'object'
+      ? options.cursor.value
+      : options.cursor;
+    if (cursorValue != null && cursorValue !== '' && typeof cursorValue !== 'string') {
+      throw Object.assign(new Error('openhongguo 搜索分页游标无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const cursor = cursorValue == null || cursorValue === '' ? '' : cursorValue;
+    if (cursor.length > 8192 || page > 1 && !cursor) {
+      throw Object.assign(new Error('openhongguo 搜索分页游标无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const pageSize = options.pageSize == null ? null : integerInRange(options.pageSize, 1, 100);
+    if (options.pageSize != null && pageSize === null) {
+      throw Object.assign(new Error('openhongguo 搜索页大小无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const filters = options.filters == null ? undefined : options.filters;
+    if (filters !== undefined && (!Array.isArray(filters) || filters.length > 16
+        || filters.some(value => typeof value !== 'string' || !value.trim()))) {
+      throw Object.assign(new Error('openhongguo 搜索筛选条件无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const requestedTimeout = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_SEARCH_TIMEOUT_MS;
+    const deadline = Number(options.deadline) > 0 ? Number(options.deadline) : 0;
+    const remaining = deadline ? deadline - Date.now() : requestedTimeout;
+    const timeout = Math.max(1, Math.min(requestedTimeout, remaining));
+    const budget = boundedSignal(options.signal, timeout);
+    try {
+      throwIfAborted(budget.signal);
+      const client = await withAbort(getClient(), budget.signal);
+      throwIfAborted(budget.signal);
+      const request = () => withAbort(client.search(query, {
+          ...(cursor ? { cursor } : {}),
+          ...(pageSize ? { pageSize } : {}),
+          ...(filters ? { filters: [...filters] } : {}),
+        }), budget.signal);
+      let result;
+      try {
+        result = await request();
+      } catch (error) {
+        throwIfAborted(budget.signal);
+        noteFailure(error);
+        if (error?.code !== 'DEVICE_REJECTED' || typeof client.resetDevice !== 'function') throw error;
+        await withAbort(resetDeviceOnce(client), budget.signal).catch(() => {});
+        throwIfAborted(budget.signal);
+        try {
+          result = await request();
+        } catch (retryError) {
+          throw noteFailure(retryError);
+        }
+      }
+      throwIfAborted(budget.signal);
+      return parseSearchPage(result, page);
+    } catch (error) {
+      throwIfAborted(budget.signal);
+      throw noteFailure(error);
+    } finally {
+      budget.dispose();
+    }
+  }
+
+  return { resolve, list, search };
 }
 
 const provider = createOpenhongguoSource();
@@ -315,6 +442,8 @@ module.exports = {
   selectStreams,
   candidateFrom,
   createOpenhongguoSource,
+  parseSearchPage,
   fetchEpisodeList: (...args) => provider.list(...args),
   fetchPlayUrlSingle: (...args) => provider.resolve(...args),
+  search: (...args) => provider.search(...args),
 };

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { once } = require('node:events');
+const { Readable } = require('node:stream');
 const harness = fs.readFileSync(path.join(__dirname,'check-custom-media-integration.cjs'),'utf8').split('(async()=>{')[0];
 function load() {
   const module = {exports:{}};
@@ -23,10 +24,12 @@ async function waitFor(test) {
   await check('shared HLS consumers own the disk file before cache eviction',async()=>{
     const h=load();
     try {
+      const streamVid='xifan:fixture:1';
+      h.native.fetchPlayUrlSingle=async()=>({url:'https://fixture.example/media.m3u8',source:'xifan',format:'hls',vid:streamVid});
       let finish,file;
       h.context.prepareHlsFile=async(_info,output)=>{file=output;await new Promise(resolve=>finish=resolve);fs.writeFileSync(output,Buffer.alloc(200000));};
-      const first=h.handlers['prepare-online-play']({}, {vid:h.vid,seriesId:h.sid,requestId:'first'});
-      const second=h.handlers['prepare-online-play']({}, {vid:h.vid,seriesId:h.sid,requestId:'second'});
+      const first=h.handlers['prepare-online-play']({}, {vid:streamVid,seriesId:h.sid,requestId:'first'});
+      const second=h.handlers['prepare-online-play']({}, {vid:streamVid,seriesId:h.sid,requestId:'second'});
       while(!finish) await new Promise(setImmediate);
       h.context.originalTrim=h.context.trimOnlineCache;
       h.run(`onlineCache.set('other',{size:ONLINE_MAX_BYTES,lastUsed:Infinity}); allConsumersBound=false;
@@ -60,7 +63,7 @@ async function waitFor(test) {
       fs.createReadStream=originalRead;fs.rmSync=originalRemove;h.context.clearOnlineCache();fs.rmSync(h.root,{recursive:true,force:true});
     }
   });
-  for(const fallback of [false,true]) await check(fallback?'quit waits for protocol HLS fallback cleanup':'quit waits for released online preparation cleanup',async()=>{
+  await check('quit waits for released online preparation cleanup',async()=>{
     const h=load(), app=h.run('app'); let quits=0,finish,file,pending;
     app.quit=()=>quits++;
     h.context.prepareHlsFile=async(_info,output,{signal})=>{
@@ -69,15 +72,9 @@ async function waitFor(test) {
       if(signal.aborted)throw new Error('cancelled fixture');
     };
     try{
-      if(fallback){
-        h.native.fetchPlayUrlSingle=async()=>({url:'https://fixture.example/bad.mp4',source:'custom',format:'mp4',vid:h.vid,
-          candidates:[{url:'https://fixture.example/good.m3u8',source:'custom',format:'hls',vid:h.vid}]});
-        h.context.requestMedia=async()=>{throw Object.assign(new Error('bad MP4 candidate'),{mediaRetryable:true});};
-        h.context.registerStreamProtocol();
-        const prepared=await h.handlers['prepare-online-play']({}, {vid:h.vid,seriesId:h.sid,requestId:'closing'});
-        assert.equal(prepared.success,true,prepared.error);
-        pending=h.protocols['hongguo-stream'](new Request(prepared.url));
-      }else pending=h.handlers['prepare-online-play']({}, {vid:h.vid,seriesId:h.sid,requestId:'closing'});
+      const streamVid='xifan:fixture:1';
+      h.native.fetchPlayUrlSingle=async()=>({url:'https://fixture.example/media.m3u8',source:'xifan',format:'hls',vid:streamVid});
+      pending=h.handlers['prepare-online-play']({}, {vid:streamVid,seriesId:h.sid,requestId:'closing'});
       await waitFor(()=>!!finish);
       await h.handlers['release-online-play']({}, {requestId:'closing'});
       assert.equal(h.run('onlinePreparing.size'),0,'released job must be absent from preparation lookup');
@@ -90,6 +87,30 @@ async function waitFor(test) {
       assert.equal(quits,1);
     }finally{
       finish?.();if(pending)await pending;await flush();
+      h.context.clearOnlineCache();fs.rmSync(h.root,{recursive:true,force:true});
+    }
+  });
+  await check('protocol HLS fallback streams without disk preparation',async()=>{
+    const h=load();
+    try{
+      h.native.fetchPlayUrlSingle=async()=>({url:'https://fixture.example/bad.m3u8',source:'custom',format:'hls',vid:h.vid,
+        candidates:[{url:'https://fixture.example/good.m3u8',source:'custom',format:'hls',vid:h.vid}]});
+      h.context.requestMedia=async info=>{
+        if(info.url.includes('/bad'))throw Object.assign(new Error('bad HLS candidate'),{mediaRetryable:true});
+        return{status:200,headers:{'content-type':'application/vnd.apple.mpegurl'},data:Readable.from([Buffer.from('#EXTM3U\n#EXTINF:1,\ngood.ts\n#EXT-X-ENDLIST\n')]),config:{url:info.url}};
+      };
+      h.context.registerStreamProtocol();
+      const prepared=await h.handlers['prepare-online-play']({}, {vid:h.vid,seriesId:h.sid,requestId:'streaming'});
+      assert.equal(prepared.success,true,prepared.error);
+      assert.equal(prepared.stream,true);
+      assert.equal(prepared.extension,'m3u8');
+      const response=await h.protocols['hongguo-stream'](new Request(prepared.url));
+      assert.equal(response.status,200);
+      assert.match(await response.text(),/hongguo-stream:\/\/source\//);
+      assert.equal(h.run('onlineCache.size'),0,'progressive HLS must not create a disk MP4 cache');
+      await h.handlers['release-online-play']({}, {requestId:'streaming'});
+      assert.equal(h.run('onlineSessions.size'),0);
+    }finally{
       h.context.clearOnlineCache();fs.rmSync(h.root,{recursive:true,force:true});
     }
   });

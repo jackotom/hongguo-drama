@@ -50,6 +50,49 @@ function fixture(tabAnswer, v5Answer = '') {
     registrations: () => registrations.length, resets: () => resets };
 }
 
+function episodeFixture(payload, sid = '7700000000000000100') {
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(require.resolve('./app-source'), 'utf8'), {
+    module, Buffer, URL, AbortSignal, setTimeout, clearTimeout,
+    require(name) {
+      if (name === './playback-device') return {
+        async getPlaybackDevice() { return identity; },
+        async registerPlaybackDevice() { return identity; },
+      };
+      if (name === 'axios') return async config => {
+        if (new URL(config.url).pathname === '/novel/player/video_detail/v1/') {
+          return { status: 200, headers: {}, data: payload };
+        }
+        throw new Error(`unexpected request ${new URL(config.url).pathname}`);
+      };
+      return require(name.startsWith('.') ? path.join(__dirname, name) : name);
+    },
+  }, { filename: require.resolve('./app-source') });
+  return options => module.exports.fetchAppEpisodeList(sid, options);
+}
+
+test('App episode list preserves large IDs and keeps index+1 fallback when unique', async () => {
+  const sid = '7700000000000000100';
+  const list = episodeFixture(`{"code":0,"data":{"video_data":{"series_id":"${sid}","series_title":"大整数剧","episode_cnt":2,"video_list":[
+    {"vid":7701643128951802904,"vid_index":0,"title":"第一集"},
+    {"vid":7701643128951802905,"vid_index":2,"title":"第二集"}
+  ]}}}`, sid);
+  const result = await list({ content_type: '1004' });
+  assert.deepEqual(Array.from(result.episodes, item => [item.vid, item.vid_index]), [
+    ['7701643128951802904', 1],
+    ['7701643128951802905', 2],
+  ]);
+});
+
+test('App episode list rejects duplicate indexes created by fallback', async () => {
+  const sid = '7700000000000000101';
+  const list = episodeFixture(`{"code":0,"data":{"video_data":{"series_id":"${sid}","series_title":"重复集号","episode_cnt":2,"video_list":[
+    {"vid":7701643128951802914,"vid_index":0,"title":"第一集"},
+    {"vid":7701643128951802915,"vid_index":1,"title":"第二集"}
+  ]}}}`, sid);
+  await assert.rejects(list({ content_type: '1004' }), { code: 'INVALID_RESPONSE' });
+});
+
 test('empty V5 responses recover through the current episode video_tab with the same identity', async () => {
   const f = fixture(answer({ code: 0, data: { video_model_data: { [vid]: { video_model: model } } } }));
   assert.equal((await f.fetch()).url, media);

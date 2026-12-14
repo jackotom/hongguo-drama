@@ -185,3 +185,32 @@ test('one-page cache does not satisfy a later two-page search', async () => {
   assert.deepEqual(second.items.map(item => item.series_id).sort(), ['7400000000000000001', '7400000000000000002']);
   clearNewReleaseCache();
 });
+
+test('invalid or non-advancing cursors preserve rows but mark the result partial without caching', async () => {
+  clearNewReleaseCache();
+  let calls = 0;
+  const first = await listNewReleases({ pages: 2, request: async signed => {
+    calls++;
+    const body = JSON.parse(signed.body.toString());
+    return body.select_items.genre[0] === 'short_play'
+      ? page([row('7500000000000000001', '第一页保留')], true, 0, 'stalled')
+      : page([row('7500000000000000002', '另一分类')], false, 0, 'done');
+  } });
+  assert.equal(first.partial, true);
+  assert.deepEqual(first.items.map(item => item.series_id).sort(), [
+    '7500000000000000001',
+    '7500000000000000002',
+  ]);
+  assert.equal(calls, 2);
+
+  const second = await listNewReleases({ pages: 1, request: async signed => {
+    calls++;
+    const body = JSON.parse(signed.body.toString());
+    return page([row(body.select_items.genre[0] === 'short_play'
+      ? '7500000000000000003'
+      : '7500000000000000004', '重新读取')], false, 0);
+  } });
+  assert.equal(second.partial, false);
+  assert.equal(calls, 4, 'partial results must not be served from the complete-result cache');
+  clearNewReleaseCache();
+});

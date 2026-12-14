@@ -1,4 +1,4 @@
-// Hongguo Drama 9.1 official release: server entry.
+// Hongguo Drama 9.3 official release: server entry.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -103,8 +103,21 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
           if (route === '/api/search') {
             const q = (url.searchParams.get('q') || '').trim(), page = Number(url.searchParams.get('page') || 1);
             if (!q || q.length > 200 || !Number.isInteger(page) || page < 1 || page > 50) throw fail('搜索词或页码无效');
-            const result = await search(q, { page, retries: 1, deadline: Date.now() + 20000 });
-            const results = (result.results || []).filter(item => /^\d{1,30}$/.test(String(item.series_id))).map(item => ({ series_id: String(item.series_id), series_title: String(item.series_title || ''), cover: String(item.cover || ''), total: item.total }));
+            const controller = new AbortController();
+            const abort = () => { if (!response.writableEnded) controller.abort(); };
+            response.once('close', abort);
+            let result;
+            try {
+              result = await search(q, { page, retries: 1, deadline: Date.now() + 20000, signal: controller.signal });
+            } finally {
+              response.removeListener('close', abort);
+            }
+            const results = (result.results || []).filter(item => /^\d{1,30}$/.test(String(item.series_id))).map(item => ({
+              series_id: String(item.series_id),
+              series_title: String(item.series_title || ''),
+              cover: String(item.cover || ''),
+              total: Number(item.episode_count ?? item.total ?? 0) || 0,
+            }));
             return send(200, { success: true, results, page, hasMore: result.hasMore === true || result.has_more === true });
           }
           return send(200, { success: true, series: await media.series(numericId(route.split('/').pop())) });

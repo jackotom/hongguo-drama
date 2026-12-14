@@ -2,6 +2,7 @@ const axios = require('axios');
 let net;
 try { ({ net } = require('electron')); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
 const { webMediaRequestOptions } = require('./web-media-guard');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const SITE = 'https://hongguoduanju.com';
 const CATEGORIES = new Set(['real-drama', 'comic-drama', 'ai-drama', 'comic']);
@@ -60,7 +61,7 @@ function parseCatalog(html, category, page, sourceUrl) {
     seen.add(String(item.series_id));
     return true;
   }).map(item => ({
-    series_id: String(item.series_id), series_title: item.series_name.trim(), cover: item.series_cover || '',
+    series_id: String(item.series_id), series_title: item.series_name.trim(), cover: normalizeCoverUrl(item.series_cover),
     episode_count: Number(item.episode_cnt) || 0,
     tags: Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string').slice(0, 4) : [],
     ...publicMetadata(item),
@@ -106,7 +107,7 @@ function parseRanking(html, category, page, sourceUrl) {
     if (!/^\d{6,}$/.test(id) || !title || !Number.isSafeInteger(rank) || rank < 1 || seen.has(id)) return null;
     seen.add(id);
     return { series_id: id, series_title: title,
-      cover: typeof item.cover === 'string' && /^https?:\/\//.test(item.cover) ? item.cover : '',
+      cover: normalizeCoverUrl(item.cover),
       episode_count: Array.isArray(item.episodeVids) ? item.episodeVids.length : 0,
       tags: Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string').slice(0, 4) : [],
       rank, heat: typeof item.heatText === 'string' ? item.heatText.trim() : '',

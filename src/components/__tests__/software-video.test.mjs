@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { attachSoftwareVideo } from '../../softwareVideo.mjs';
+import { activeSoftwareStreamExtension } from '../playerHelpers.mjs';
 
 class Video extends EventTarget {
   _paused = true;
@@ -28,7 +29,7 @@ function fixture({ loading } = {}) {
     on(event, fn) { this.listeners.set(event, fn); }
     setVolume(value) { this.volume = value; }
     setPlaybackRate(value) { this.rate = value; }
-    async load(source) { await loading; this.loaded = true; this.source = source; }
+    async load(source, options) { await loading; this.loaded = true; this.source = source; this.loadOptions = options; }
     getDuration() { assert(this.loaded, 'duration is unavailable before format analysis'); return 120000n; }
     async play() { this.playing = true; }
     async pause() { this.playing = false; }
@@ -48,6 +49,7 @@ test('CPU decoder disables native codecs/MSE, keeps timeline, speed and pause', 
   assert.equal(player.options.enableHardware, false);
   assert.equal(player.options.enableWebCodecs, false);
   assert.equal(player.options.checkUseMSE(), false);
+  assert.deepEqual(player.loadOptions, { ext: 'mp4', isLive: false });
   assert.equal(video.duration, 120);
   assert.equal(video.currentSrc, player.source);
   video.currentTime = 37.25;
@@ -64,6 +66,19 @@ test('CPU decoder disables native codecs/MSE, keeps timeline, speed and pause', 
   adapter.destroy();
   assert.equal(player.destroyed, true);
   assert.equal(player.options.container.tracks[0].stopped, true);
+});
+
+test('stream extensions select the matching demuxer', async () => {
+  const { adapter, instances } = fixture();
+  adapter.load('hongguo-stream://source/token', 'm3u8');
+  await tick();
+  assert.deepEqual(instances[0].loadOptions, { ext: 'm3u8', isLive: false });
+  adapter.destroy();
+});
+
+test('compatibility MP4 never inherits the HLS stream extension', () => {
+  assert.equal(activeSoftwareStreamExtension('m3u8', ''), 'm3u8');
+  assert.equal(activeSoftwareStreamExtension('m3u8', 'hongguo-local://compat'), '');
 });
 
 test('source change cancels stale imports, decode events and playback', async () => {

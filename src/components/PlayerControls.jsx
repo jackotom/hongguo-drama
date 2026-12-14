@@ -7,6 +7,7 @@ import { VideoEnhancementControls } from './VideoEnhancement';
 import { DanmakuSettings } from './CommentDanmaku';
 import { formatClock, formatQualityMeta } from '../playerDisplay.mjs';
 import { ONLINE_QUALITY_OPTIONS, onlineQualityLabel } from './qualityModel.mjs';
+import { normalizeSeriesSkipSettings, SERIES_SKIP_SECONDS_MAX } from './playerHelpers.mjs';
 
 const formatTime = seconds => {
   const value = Math.max(0, Math.floor(seconds || 0));
@@ -14,7 +15,7 @@ const formatTime = seconds => {
 };
 const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{t(children)}</svg>;
 
-export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock }) {
+export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange }) {
   useLanguage();
   const mobile = window.electronAPI?.platform === 'android';
   const controlsIdleMs = immersive ? 2500 : 1000;
@@ -23,6 +24,11 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const [clock, setClock] = useState(() => formatClock());
   const [menuOpen, setMenuOpen] = useState(false);
   const [danmakuOpen, setDanmakuOpen] = useState(false);
+  const [skipDraft, setSkipDraft] = useState(() => ({
+    intro: String(seriesSkip.intro),
+    outro: String(seriesSkip.outro),
+  }));
+  const skipDraftRef = useRef(skipDraft);
   const [selectionPanel, setSelectionPanel] = useState(null);
   const selectionRef = useRef(null);
   const episodeButtonRef = useRef(null);
@@ -45,6 +51,40 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const idleDeadlineRef = useRef(0);
   const expanded = fullscreen || windowFill;
   const nextEpisode = episodes.find(episode => episode.vid_index > currentIndex && !episode.locked);
+
+  useEffect(() => {
+    const next = { intro: String(seriesSkip.intro), outro: String(seriesSkip.outro) };
+    skipDraftRef.current = next;
+    setSkipDraft(next);
+  }, [seriesSkip.intro, seriesSkip.outro]);
+
+  const changeSkipDraft = (key, value) => setSkipDraft(previous => {
+    const next = { ...previous, [key]: value };
+    skipDraftRef.current = next;
+    return next;
+  });
+
+  const commitSkipDraft = key => {
+    const value = skipDraftRef.current[key];
+    const normalized = normalizeSeriesSkipSettings({ ...skipDraftRef.current, [key]: value })[key];
+    const text = String(normalized);
+    skipDraftRef.current = { ...skipDraftRef.current, [key]: text };
+    setSkipDraft(skipDraftRef.current);
+    if (Number(seriesSkip[key]) !== normalized) onSeriesSkipChange?.({ ...seriesSkip, [key]: normalized });
+  };
+
+  const skipInputKeyDown = key => event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.currentTarget.blur();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      const value = String(seriesSkip[key]);
+      skipDraftRef.current = { ...skipDraftRef.current, [key]: value };
+      setSkipDraft(skipDraftRef.current);
+      event.currentTarget.blur();
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -437,6 +477,14 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
               </select></label>
               <span id="picture-mode-hint">{t(pictureMode === 'width' ? '按宽度显示，上下可能裁剪。按剧单独记忆。' : '完整显示，随窗口缩放。按剧单独记忆。')}</span>
             </>}
+            {onSeriesSkipChange && <div className="player-series-skip" role="group" aria-label={t('本剧跳过片头与片尾')}>
+              <strong>{t('本剧跳过片头与片尾')}</strong>
+              <label>{t('跳过片头')}<input type="number" inputMode="numeric" min="0" max={SERIES_SKIP_SECONDS_MAX} step="1" aria-label={t('跳过片头秒数')} value={skipDraft.intro}
+                onChange={event => changeSkipDraft('intro', event.target.value)} onBlur={() => commitSkipDraft('intro')} onKeyDown={skipInputKeyDown('intro')} /></label>
+              <label>{t('跳过片尾')}<input type="number" inputMode="numeric" min="0" max={SERIES_SKIP_SECONDS_MAX} step="1" aria-label={t('跳过片尾秒数')} value={skipDraft.outro}
+                onChange={event => changeSkipDraft('outro', event.target.value)} onBlur={() => commitSkipDraft('outro')} onKeyDown={skipInputKeyDown('outro')} /></label>
+              <span>{t('单位：秒。0 为关闭；只对当前剧生效，片尾到点后按“连播”设置切集。')}</span>
+            </div>}
             {enhancement && <VideoEnhancementControls enhancement={enhancement} available={available} />}
             {onOpenSettings && <button type="button" aria-label={t("播放设置")} onClick={() => { setMenuOpen(false); onOpenSettings(); }}>{t("播放设置")}</button>}
             {!mobile && SHORTCUT_ACTIONS.map(action => <span key={action.id}>{t(formatShortcut(shortcuts[action.id], t))}：{t(action.label)}</span>)}

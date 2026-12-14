@@ -1015,9 +1015,10 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
             throw Object.assign(new Error('App 详情分集数据异常'), { code: 'INVALID_RESPONSE' });
         }
         const contentType = requestedType || detailContentType(item?.content_type, seriesType || '1004');
+        const vidIndex = Number(item.vid_index);
         return {
             vid,
-            vid_index: Number(item.vid_index) > 0 ? Number(item.vid_index) : index + 1,
+            vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
             title: typeof item.title === 'string' ? item.title : '',
             series_id: sid,
             series_title: seriesTitle,
@@ -1028,6 +1029,7 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         };
     }).sort((a, b) => a.vid_index - b.vid_index);
     if (new Set(episodes.map(item => item.vid)).size !== episodes.length
+        || new Set(episodes.map(item => item.vid_index)).size !== episodes.length
         || Number(vd.episode_cnt) > episodes.length) {
         throw Object.assign(new Error('App 详情分集列表不完整'), { code: 'INVALID_RESPONSE' });
     }

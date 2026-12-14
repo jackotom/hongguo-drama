@@ -5,6 +5,16 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const esbuild = require('../../node_modules/esbuild');
 const { buildOptions } = require('../mobile/bundle.cjs');
+const { isPublicMediaUrl } = require('../mobile/web-media-guard.cjs');
+
+test('mobile public URL guard blocks private image hosts without Node networking', () => {
+  for (const url of ['http://127.0.0.1/a.jpg', 'http://10.0.0.2/a.jpg', 'http://192.168.1.2/a.jpg',
+    'http://[::1]/a.jpg', 'https://localhost/a.jpg', 'https://user:pass@cdn.example/a.jpg']) {
+    assert.equal(isPublicMediaUrl(url), false, url);
+  }
+  assert.equal(isPublicMediaUrl('https://p3-novel.byteimg.com/a.jpg'), true);
+  assert.equal(isPublicMediaUrl('https://[2606:4700:4700::1111]/a.jpg'), true);
+});
 
 async function bridge(initial, prepareMedia, faults = {}) {
   let saved = JSON.stringify(initial), writeCount = 0;

@@ -141,6 +141,42 @@ test('failure is not cached and old directory no-signal calls still share/cache 
     assert.equal(await f.native.cachedRequest('episodes:1', 60000, load), detail); assert.equal(loads, 1);
 });
 
+test('legacy directory JSON preserves 19-digit episode IDs exactly', async () => {
+    const sid = '7654322';
+    const payload = `{"code":0,"data":{"${sid}":{"video_data":{"series_id":"${sid}","series_title":"大整数备用剧","video_list":[` +
+        '{"vid":7701643128951802904,"vid_index":1,"series_id":"7654322"}' +
+        ']}}}}';
+    const native = loadNative({ axios: {
+        get: () => Promise.reject(Object.assign(new Error('offline'), { code: 'ENOTFOUND' })),
+        post: async () => ({ status: 200, headers: {}, data: Buffer.from(payload) }),
+    }, appFetch: async () => { throw new Error('unused'); } });
+    const keepAlive = setInterval(() => {}, 20);
+    try {
+        const result = await native.fetchEpisodeList(sid, { force: true });
+        assert.equal(result.episodes[0].vid, '7701643128951802904');
+    } finally {
+        clearInterval(keepAlive);
+    }
+});
+
+test('legacy directory rejects duplicate episode indexes after fallback', async () => {
+    const sid = '7654323';
+    const payload = `{"code":0,"data":{"${sid}":{"video_data":{"series_id":"${sid}","series_title":"重复集号","video_list":[` +
+        '{"vid":7701643128951802914,"vid_index":0,"series_id":"7654323"},' +
+        '{"vid":7701643128951802915,"vid_index":1,"series_id":"7654323"}' +
+        ']}}}}';
+    const native = loadNative({ axios: {
+        get: () => Promise.reject(Object.assign(new Error('offline'), { code: 'ENOTFOUND' })),
+        post: async () => ({ status: 200, headers: {}, data: Buffer.from(payload) }),
+    }, appFetch: async () => { throw new Error('unused'); } });
+    const keepAlive = setInterval(() => {}, 20);
+    try {
+        await assert.rejects(native.fetchEpisodeList(sid, { force: true }), /分集编号重复/);
+    } finally {
+        clearInterval(keepAlive);
+    }
+});
+
 test('canceling old consumers preserves the forced request and its pending/cache ownership', async () => {
     const f = controlled(), controller = new AbortController();
     const old = f.native.fetchPlayUrlSingle('11', '1', options(controller.signal)); await turn();

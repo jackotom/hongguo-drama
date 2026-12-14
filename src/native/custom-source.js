@@ -226,8 +226,8 @@ async function requestOnce(source, params, draft = false, formatMode = 'json') {
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const response = await axios.get(url.href, {
-      // Proxy selection follows app settings; the selected proxy owns final destination DNS.
-      ...guard, adapter: 'http', timeout: 12000, signal: controller.signal,
+      // Custom endpoints must use the checked direct-DNS path; a proxy could resolve a public URL privately.
+      ...guard, proxy: false, adapter: 'http', timeout: 12000, signal: controller.signal,
       maxContentLength: 8 * 1024 * 1024, maxBodyLength: 1024,
       responseType: 'text', transformResponse: [data => data],
       headers: { Accept: formatMode === 'xml' ? 'application/xml, text/xml, */*' : 'application/json, application/xml, text/xml', 'User-Agent': USER_AGENT },

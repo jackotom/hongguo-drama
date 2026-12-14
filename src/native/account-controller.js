@@ -1,5 +1,16 @@
 const path = require('node:path');
 
+function isAllowedLoginUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return false;
+    if (url.hostname === 'hongguoduanju.com' || url.hostname.endsWith('.hongguoduanju.com')) return true;
+    return url.hostname === 'open.douyin.com' && url.pathname.startsWith('/platform/oauth/');
+  } catch {
+    return false;
+  }
+}
+
 function createAccountController({
   ipcMain,
   app,
@@ -97,14 +108,11 @@ function createAccountController({
       session: accountSession, contextIsolation: true, nodeIntegration: false, sandbox: true,
     } });
     loginWindow = win;
-    const official = value => {
-      try {
-        const url = new URL(value);
-        return url.protocol === 'https:' && (url.hostname === 'hongguoduanju.com' || url.hostname.endsWith('.hongguoduanju.com'));
-      } catch { return false; }
-    };
-    for (const name of ['will-navigate', 'will-redirect']) win.webContents.on(name, (event, url) => { if (!official(url)) event.preventDefault(); });
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    for (const name of ['will-navigate', 'will-redirect']) win.webContents.on(name, (event, url) => { if (!isAllowedLoginUrl(url)) event.preventDefault(); });
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAllowedLoginUrl(url)) void win.loadURL(url).catch(() => {});
+      return { action: 'deny' };
+    });
     const observer = require('./account-web-login').createWebLoginObserver({
       readCookies: () => getWebSession().cookies.get({ url: 'https://hongguoduanju.com/' }),
       complete: cookie => action(current => current.completeWebLogin(cookie)),
@@ -153,8 +161,11 @@ function createAccountController({
     if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
     const result = await action(current => current.logout());
     if (result.success) {
-      await clearCookies();
+      let warning = '';
+      try { await clearCookies(); }
+      catch (error) { warning = `账号已退出，但浏览器 Cookie 清理失败：${safeMessage(error)}`; }
       send('account-updated', { signedIn: false });
+      if (warning) return { ...result, warning };
     }
     return result;
   });
@@ -235,4 +246,4 @@ function createAccountController({
   };
 }
 
-module.exports = { createAccountController };
+module.exports = { createAccountController, isAllowedLoginUrl };

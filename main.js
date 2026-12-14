@@ -1,6 +1,6 @@
-// Hongguo Drama 9.1 official release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.3 official release: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.1 下载器（独立版）主进程
+ * main.js - 红果短剧 9.3 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -71,7 +71,7 @@ const watchHistory = require('./src/native/watch-history');
 const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = require('./src/native/series-search');
-const { searchHongguo } = require('./src/native/hongguo-search');
+const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./src/native/hongguo-search');
 const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
@@ -1292,6 +1292,7 @@ const SEARCH_SITE = 'https://hongguoduanju.com';
 const SEARCH_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 const SEARCH_TIMEOUT_MS = 15000;
+const SIGNED_SEARCH_MAX_BYTES = 8 * 1024 * 1024;
 
 function sourcePageUrl(value) {
   const url = new URL(value);
@@ -1302,6 +1303,8 @@ function sourcePageUrl(value) {
 let searchWindow = null;
 let sniffWindow = null;
 let searchWindowReady = null;
+let signedSearchWindow = null;
+let signedSearchWindowReady = null;
 
 function getSearchWindow(background = false) {
   const current = background ? sniffWindow : searchWindow;
@@ -1336,6 +1339,136 @@ function getSearchWindow(background = false) {
   if (background) sniffWindow = win;
   else searchWindow = win;
   return win;
+}
+
+function timeoutAfter(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(message);
+      error.code = 'SEARCH_TIMEOUT';
+      reject(error);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function encodeJavaScriptValue(value) {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
+}
+
+function getSignedSearchWindow() {
+  if (signedSearchWindow && !signedSearchWindow.isDestroyed() && signedSearchWindowReady) return signedSearchWindow;
+  if (signedSearchWindow && !signedSearchWindow.isDestroyed()) signedSearchWindow.destroy();
+  const win = new BrowserWindow({
+    width: 800,
+    height: 600,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  for (const name of ['will-navigate', 'will-redirect']) {
+    win.webContents.on(name, (event, url) => {
+      try { sourcePageUrl(url); } catch (_) { event.preventDefault(); }
+    });
+  }
+  win.on('closed', () => {
+    if (signedSearchWindow !== win) return;
+    signedSearchWindow = null;
+    signedSearchWindowReady = null;
+  });
+  signedSearchWindow = win;
+  const ready = timeoutAfter(win.loadURL(`${SEARCH_SITE}/`), SEARCH_TIMEOUT_MS, '搜索页面加载超时');
+  signedSearchWindowReady = ready.catch((error) => {
+    if (signedSearchWindowReady === ready) signedSearchWindowReady = null;
+    if (!win.isDestroyed()) win.destroy();
+    throw error;
+  });
+  return win;
+}
+
+/** 官网 SDK 会为同源 /api/search/result 请求自动补 msToken 与 a_bogus。 */
+async function signedWebSearchRequest(keyword, page, { timeout = SEARCH_TIMEOUT_MS } = {}) {
+  const win = getSignedSearchWindow();
+  try {
+    await timeoutAfter(signedSearchWindowReady, timeout, '搜索页面加载超时');
+    const result = await timeoutAfter(win.webContents.executeJavaScript(`(async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ${Math.max(1000, timeout)});
+      try {
+        const keyword = JSON.parse(new TextDecoder().decode(Uint8Array.from(
+          atob('${encodeJavaScriptValue(keyword)}'), value => value.charCodeAt(0))));
+        const response = await fetch('/api/search/result?' + new URLSearchParams({
+          aid: '8662',
+          query: keyword,
+          page: ${JSON.stringify(String(page))},
+        }), { credentials: 'include', signal: controller.signal });
+        const declared = Number(response.headers.get('content-length'));
+        if (Number.isFinite(declared) && declared > ${SIGNED_SEARCH_MAX_BYTES}) {
+          controller.abort();
+          try { await response.body?.cancel?.(); } catch {}
+          return { tooLarge: true };
+        }
+        if (!response.body) {
+          const body = await response.text();
+          return { status: response.status, body, tooLarge: new TextEncoder().encode(body).byteLength > ${SIGNED_SEARCH_MAX_BYTES} };
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let size = 0;
+        for (;;) {
+          const item = await reader.read();
+          if (item.done) break;
+          size += item.value.byteLength;
+          if (size > ${SIGNED_SEARCH_MAX_BYTES}) {
+            controller.abort();
+            return { tooLarge: true };
+          }
+          chunks.push(item.value);
+        }
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return { status: response.status, body: new TextDecoder().decode(bytes) };
+      } catch (error) {
+        return { timedOut: controller.signal.aborted, error: error?.message || '搜索请求失败' };
+      } finally {
+        clearTimeout(timer);
+      }
+    })()`), timeout, '搜索超时，请稍后重试');
+    if (result?.timedOut) throw new HongguoSearchError('搜索超时，请稍后重试', 'timeout');
+    if (result?.tooLarge) throw new HongguoSearchError('搜索返回异常数据', 'format', { fallback: true });
+    if (result?.status < 200 || result?.status >= 300) {
+      throw classifyRequestError({ response: { status: Number(result?.status) } });
+    }
+    try { return JSON.parse(result.body); }
+    catch (error) {
+      throw new HongguoSearchError('搜索返回异常数据', 'format', { fallback: true, cause: error });
+    }
+  } catch (error) {
+    if (error instanceof HongguoSearchError) throw error;
+    if (error?.code === 'SEARCH_TIMEOUT') {
+      if (signedSearchWindow === win) {
+        signedSearchWindow = null;
+        signedSearchWindowReady = null;
+        if (!win.isDestroyed()) win.destroy();
+      }
+      throw new HongguoSearchError('搜索超时，请稍后重试', 'timeout', { cause: error });
+    }
+    throw new HongguoSearchError(`搜索页面加载失败：${error?.message || '连接失败'}`, 'upstream', { cause: error });
+  }
+}
+
+function searchHongguoWeb(keyword, options = {}) {
+  return searchHongguo(keyword, { ...options, request: options.request || signedWebSearchRequest });
 }
 
 /**
@@ -1866,7 +1999,7 @@ async function searchAtSourcePage(keyword, options = {}) {
       }
     }
     if (options?.channel === 'web') {
-      const response = await searchHongguo(keyword, { ...requestOptions, page });
+      const response = await searchHongguoWeb(keyword, { ...requestOptions, page });
       return { ...response, success: true, via: 'api', channel: 'web', page, cursor: { page, nextPage: response.nextPage || null }, hasMore: !!response.hasMore, meta: { total: response.total, page, totalPages: response.totalPages, hasMore: !!response.hasMore, relaxed: false } };
     }
     throw new Error('该搜索通道不支持加载更多，请重新搜索');
@@ -1893,7 +2026,7 @@ async function searchAtSourcePage(keyword, options = {}) {
   // 官网搜索页的结果由前端请求 /api/search/result 后渲染；直接调用接口
   // 避免一次页面加载失败就空等到 15 秒。接口结构变化时才退回页面嗅探。
   try {
-    const response = await searchHongguo(keyword, officialRequestOptions);
+    const response = await searchHongguoWeb(keyword, officialRequestOptions);
     let results = response.results;
     const attempted = [], fuzzyErrors = [];
     if (options?.fuzzy !== false && !hasTitleMatch(results)) {
@@ -1902,7 +2035,7 @@ async function searchAtSourcePage(keyword, options = {}) {
       for (const relaxed of relaxedHongguoQueries(keyword)) {
         if (deadline && Date.now() >= deadline) { fuzzyErrors.push('搜索时间预算已用完'); break; }
         try {
-          const extra = await searchHongguo(relaxed, officialRequestOptions);
+          const extra = await searchHongguoWeb(relaxed, officialRequestOptions);
           const merged = new Map(results.map(item => [String(item.series_id), item]));
           for (const item of extra.results) {
             const id = String(item.series_id);
@@ -3592,9 +3725,122 @@ function diskMediaResponse(request,entry,session) {
   return new Response(Readable.toWeb(reader),{status:range?206:200,headers});
 }
 
+function sourceStreamUrl(streamId, remote) {
+  return `${STREAM_SCHEME}://source/${streamId}/${Buffer.from(remote).toString('base64url')}`;
+}
+
+function rewriteHlsPlaylist(text, base, streamId, allowed) {
+  const rewrite = uri => {
+    const remote = new URL(uri, base);
+    if (!['http:', 'https:'].includes(remote.protocol)) throw new Error('HLS 资源地址无效');
+    if (allowed.size >= 10000 && !allowed.has(remote.href)) throw new Error('HLS 资源过多');
+    allowed.add(remote.href);
+    return sourceStreamUrl(streamId, remote.href);
+  };
+  return text.split(/\r?\n/).map(line => {
+    const value = line.trim();
+    if (!value || value.startsWith('#')) {
+      return line.replace(/\bURI="([^"]*)"/g, (_, uri) => `URI="${rewrite(uri)}"`);
+    }
+    return rewrite(value);
+  }).join('\n');
+}
+
+async function sourceStreamResponse(request, session, streamId, token) {
+  const source = session.entry?.sourceStream;
+  if (!source) return new Response('not ready', { status: 404 });
+  let remote;
+  try { remote = Buffer.from(token || '', 'base64url').toString('utf8'); }
+  catch (_) { return new Response('invalid source', { status: 400 }); }
+  if (!source.allowed.has(remote)) return new Response('source not allowed', { status: 403 });
+  try { checkCustomAccess(session.vid); } catch (_) { releaseOnlineSession(streamId); return new Response('source disabled', { status: 403 }); }
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+  const controller = new AbortController();
+  session.requests.add(controller);
+  const abort = () => controller.abort();
+  request.signal.addEventListener('abort', abort, { once: true });
+  if (request.signal.aborted) abort();
+  const cleanup = () => { session.requests.delete(controller); request.signal.removeEventListener('abort', abort); };
+  try {
+    const range = request.headers.get('range');
+    const rootRequest = remote === source.playInfo.url;
+    const seen = new Set();
+    const candidates = (rootRequest ? [source.selected, ...source.roots] : [{ ...(source.selected || source.playInfo), url: remote }])
+      .filter(item => {
+        if (!item?.url || seen.has(item.url)) return false;
+        seen.add(item.url);
+        return true;
+      });
+    let upstream, selected, lastError;
+    for (const candidate of candidates) {
+      try {
+        upstream = await requestMedia(
+          { ...candidate, candidates: undefined },
+          { method: request.method, signal: controller.signal, headers: range ? { Range: range } : {},
+            validateStatus: status => [200, 206, 416].includes(status) },
+        );
+        selected = candidate;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (controller.signal.aborted) throw error;
+      }
+    }
+    if (!upstream) throw lastError || new Error('片源请求失败');
+    if (rootRequest) source.selected = selected;
+    const type = String(upstream.headers['content-type'] || '');
+    const finalUrl = upstream.request?.res?.responseUrl || upstream.config?.url || selected?.url || remote;
+    const playlist = /mpegurl/i.test(type)
+      || /\.m3u8?$/i.test(new URL(remote).pathname)
+      || /\.m3u8?$/i.test(new URL(finalUrl).pathname)
+      || (rootRequest && selected?.format === 'hls');
+    const headers = { 'Cache-Control': 'no-store' };
+    for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      if (upstream.headers[name]) headers[name] = upstream.headers[name];
+    }
+    if (request.method === 'HEAD' || upstream.status === 416) {
+      upstream.data.destroy(); cleanup();
+      return new Response(null, { status: upstream.status, headers });
+    }
+    if (playlist) {
+      const parts = [];
+      let bytes = 0;
+      for await (const chunk of upstream.data) {
+        bytes += chunk.length;
+        if (bytes > 2 * 1024 * 1024) {
+          controller.abort();
+          throw new Error('HLS 清单过大');
+        }
+        parts.push(Buffer.from(chunk));
+      }
+      cleanup();
+      const text = Buffer.concat(parts).toString('utf8');
+      if (!text.trimStart().startsWith('#EXTM3U')) throw new Error('无效 HLS 清单');
+      return new Response(rewriteHlsPlaylist(text, finalUrl, streamId, source.allowed), {
+        status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' },
+      });
+    }
+    upstream.data.once('close', cleanup);
+    upstream.data.once('error', () => { if (!controller.signal.aborted) cleanup(); });
+    trackOnlineWork(controller, new Promise(resolve => upstream.data.once('close', resolve)));
+    return new Response(Readable.toWeb(upstream.data, { strategy: { highWaterMark: 64 * 1024, size: chunk => chunk.byteLength } }),
+      { status: upstream.status, headers });
+  } catch (error) {
+    cleanup();
+    const cancelled = request.signal.aborted || !onlineSessions.has(streamId);
+    return new Response('media unavailable', { status: cancelled ? 499 : 502 });
+  }
+}
+
 function registerStreamProtocol() {
   protocol.handle(STREAM_SCHEME, mediaWithCors(async (request) => {
     const url = new URL(request.url);
+    if (url.hostname === 'source') {
+      const [streamId, token] = url.pathname.slice(1).split('/');
+      const session = onlineSessions.get(streamId);
+      if (!session) return new Response('not ready', { status: 404 });
+      return sourceStreamResponse(request, session, streamId, token);
+    }
     const id = url.pathname.replace(/^\/+/, '');
     const session = url.hostname === 'play' && onlineSessions.get(id);
     if (!session || !session.entry) return new Response('not ready', { status: 404 });
@@ -3901,6 +4147,27 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
     const checkedPlayInfo = /^(xifan|hema|reelshort|dramabox|custom):/.test(sourceVid) ? await hongguo.fetchPlayUrlSingle(sourceVid, seriesId, { force, quality }) : null;
     if (!onlineSessions.has(streamId)) throw new Error('已取消播放');
     if (checkedPlayInfo && !checkedPlayInfo.url) throw new Error(checkedPlayInfo.error || '来源未开放该集');
+    if (sourceVid.startsWith('custom:') && needsMp4Remux(checkedPlayInfo)) {
+      const roots = [checkedPlayInfo, ...(Array.isArray(checkedPlayInfo.candidates) ? checkedPlayInfo.candidates : [])]
+        .filter((item, index, all) => item?.url && all.findIndex(other => other?.url === item.url) === index);
+      session.entry = {
+        sourceStream: {
+          playInfo: checkedPlayInfo,
+          roots,
+          allowed: new Set(roots.map(item => item.url)),
+        },
+      };
+      return {
+        success: true,
+        url: sourceStreamUrl(streamId, checkedPlayInfo.url),
+        streamId,
+        stream: true,
+        extension: checkedPlayInfo.format === 'hls' ? 'm3u8' : checkedPlayInfo.format,
+        cached: false,
+        streaming: true,
+        codec: checkedPlayInfo.codec || '',
+      };
+    }
     if (force) deleteOnlineCacheEntry(key);
     let entry = onlineCache.get(key), cached = !!entry;
     if (!entry) {
@@ -4746,6 +5013,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       }
       // 已停止或失败的重新入队
       if (dup.status === 'stopped' || dup.status === 'failed' || (dup.status === 'completed' && !hasCompleteTaskFile(dup))) {
+        clearSourceRetry(dup);
         repairTaskDestination(dup);
         dup.status = 'pending';
         dup.cancelled = false;
@@ -5129,12 +5397,13 @@ async function currentDownloadTaskView(verifyFiles = false) {
   }
   const conflicts = pathConflicts(downloadTasks);
   const checks = new Map();
-  for (const task of downloadTasks) {
-    if (task.status !== 'completed') continue;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    checks.set(task, !conflicts.get(task.savePath)?.has(task) && hasCompleteTaskFile(task, conflicts));
+  const completed = downloadTasks.filter(task => task.status === 'completed');
+  for (let offset = 0; offset < completed.length; offset += 6) {
+    const batch = completed.slice(offset, offset + 6);
+    const checked = await Promise.all(batch.map(task => completeTaskFileForList(task, conflicts)));
+    batch.forEach((task, index) => checks.set(task, checked[index]));
   }
-  return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => checks.get(task) === true });
+  return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => !checks.get(task)?.error });
 }
 
 ipcMain.handle('get-download-tasks', (_event, options = {}) => currentDownloadTaskView(options?.verifyFiles !== false));
@@ -5713,6 +5982,9 @@ ipcMain.handle('set-source-pack-enabled', async (_event, enabled) => {
 });
 ipcMain.handle('check-source-pack', async () => {
   if (!appSourcePacks) return sourcePackUnavailable();
+  if (proxyStartupFallback) {
+    return { ...appSourcePacks.status(), success: false, error: '请先修复或明确关闭代理。' };
+  }
   const result = await appSourcePacks.check({ force: true });
   sendToRenderer('source-pack-status', result);
   return result;

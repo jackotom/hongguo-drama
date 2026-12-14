@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { signedAccountRequest, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
+const { isPublicMediaUrl } = require('./web-media-guard');
 
 const WEB_BASE = 'https://hongguoduanju.com';
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -38,7 +39,7 @@ function cleanText(value) {
 function cleanCover(value) {
   const text = String(value || '').trim();
   const url = text.startsWith('//') ? `https:${text}` : text;
-  if (!/^https?:\/\//i.test(url)) return '';
+  if (!isPublicMediaUrl(url)) return '';
   try {
     const parsed = new URL(url);
     if (/\.heic$/i.test(parsed.pathname) && /-reading-sign\.fqnovelpic\.com$/i.test(parsed.hostname)) {
@@ -686,6 +687,11 @@ function createAccountService({
     },
 
     async logout() {
+      try {
+        sessionStore.clear();
+      } catch {
+        return { ...publicAccount(), success: false, error: '退出账号失败，无法清除本机登录凭据；请关闭占用后重试。' };
+      }
       loginGeneration++;
       generation++;
       credentials = null;
@@ -694,9 +700,7 @@ function createAccountService({
       historyLoaded = false;
       login = null;
       restorePromise = Promise.resolve(publicAccount());
-      let storageWarning = '';
-      try { sessionStore.clear(); } catch (error) { storageWarning = safeMessage(error); }
-      return publicAccount({ storageWarning });
+      return publicAccount();
     },
 
     async refreshHistory() {
@@ -747,13 +751,25 @@ function createAccountService({
       };
 
       const readFolders = async () => {
+        const deadline = now() + 20000;
         const folders = [];
         let offset = 0;
         let foldersComplete = false;
+        let folderListError = '';
         for (let page = 0; page < 10; page += 1) {
-          const raw = await accountJson(current, '/reading/distribution/bookshelf_folder/list/v1/', {}, {
-            payload: { offset, count: 50, preview_items_limit: 4, has_detail: true },
-          });
+          if (now() >= deadline) {
+            folderListError = '收藏夹列表读取超时';
+            break;
+          }
+          let raw;
+          try {
+            raw = await accountJson(current, '/reading/distribution/bookshelf_folder/list/v1/', {}, {
+              payload: { offset, count: 50, preview_items_limit: 4, has_detail: true },
+            });
+          } catch (error) {
+            if (token !== generation) throw error;
+            return { items: [], folders, complete: false, error: safeMessage(error) };
+          }
           folders.push(...parseBookshelfFolders(raw));
           const data = responseDataAllowingEmpty(raw) || {};
           if (data.has_more !== true) {
@@ -761,18 +777,43 @@ function createAccountService({
             break;
           }
           const next = Number(data.next_offset);
-          if (!Number.isFinite(next) || next <= offset) break;
+          if (!Number.isFinite(next) || next <= offset) {
+            folderListError = '收藏夹列表分页数据无效，无法确认完整收藏';
+            break;
+          }
           offset = next;
         }
-        if (!foldersComplete) throw new Error('收藏夹分页数据无效，无法确认完整收藏');
+        if (!foldersComplete) {
+          return { items: [], folders, complete: false, error: folderListError || '收藏夹列表分页数据无效，无法确认完整收藏' };
+        }
         const items = [];
+        let complete = true;
+        let partialError = '';
         for (const folder of folders) {
+          if (now() >= deadline) {
+            complete = false;
+            partialError = '收藏夹读取超时，已显示已读取部分';
+            break;
+          }
           let itemOffset = 0;
           let itemsComplete = false;
+          let itemError = '';
           for (let page = 0; page < 10; page += 1) {
-            const raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
-              payload: { folder_id: Number(folder.folder_id), offset: itemOffset, limit: 50, has_detail: true },
-            });
+            if (now() >= deadline) {
+              itemError = `收藏夹 ${folder.folder_name || folder.folder_id} 读取超时`;
+              break;
+            }
+            let raw;
+            try {
+              raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
+                payload: { folder_id: Number(folder.folder_id), offset: itemOffset, limit: 50, has_detail: true },
+              });
+            } catch (error) {
+              if (token !== generation) throw error;
+              complete = false;
+              partialError ||= safeMessage(error);
+              break;
+            }
             const data = responseDataAllowingEmpty(raw) || {};
             const list = Array.isArray(data.items) ? data.items : [];
             for (const item of list) {
@@ -784,12 +825,18 @@ function createAccountService({
               break;
             }
             const next = Number(data.next_offset);
-            if (!Number.isFinite(next) || next <= itemOffset) break;
+            if (!Number.isFinite(next) || next <= itemOffset) {
+              itemError = `收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`;
+              break;
+            }
             itemOffset = next;
           }
-          if (!itemsComplete) throw new Error(`收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`);
+          if (!itemsComplete) {
+            complete = false;
+            partialError ||= itemError || `收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`;
+          }
         }
-        return { items, folders };
+        return { items, folders, complete, error: partialError };
       };
 
       const shelfRows = await readShelf();
@@ -797,22 +844,25 @@ function createAccountService({
       let folderRows = [];
       let folders = [];
       let folderError = null;
+      let folderComplete = true;
       try {
         const folderResult = await readFolders();
         folderRows = folderResult.items;
         folders = folderResult.folders;
+        folderComplete = folderResult.complete !== false;
+        if (!folderComplete) folderError = new Error(folderResult.error || '收藏夹读取未完成');
       }
       catch (error) { folderError = error; console.warn('[Account] 读取官方收藏夹失败:', safeMessage(error)); }
       if (token !== generation) return { success: true, signedIn: false, account: null, results: [] };
       const merged = mergeFavorites(shelfRows, folderRows);
       // 书架为空且收藏夹读取失败：如实报错，避免把「读取失败」显示成「收藏为空」。
       // 但 404/405 表示该服务器没有收藏夹接口，属正常降级，不应把空书架报成错误。
-      if (!merged.length && folderError && ![404, 405].includes(Number(folderError?.status))) throw folderError;
+      if (!merged.length && folderError && folderComplete && ![404, 405].includes(Number(folderError?.status))) throw folderError;
       const folderDegraded = folderError && ![404, 405].includes(Number(folderError?.status));
       return publicAccount({
         results: merged.map(row => ({ ...row })),
         folders,
-        complete: !folderDegraded,
+        complete: !folderDegraded && folderComplete,
         warning: folderDegraded ? safeMessage(folderError) : '',
       });
     },
@@ -891,6 +941,14 @@ function createAccountService({
       const current = credentials;
       if (!current || !profile) return { success: false, signedIn: false, error: '请先登录红果账号' };
       const token = generation;
+      let before;
+      try { before = await this.favorites(); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation) return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新收藏' };
+      if (!before.success) return before;
+      if (before.complete === false) {
+        return { ...before, success: false, confirmed: false, error: before.warning || '官方收藏读取不完整，未执行修改' };
+      }
       const payload = folderMovePayload({ itemId, sourceFolderId, targetFolderId, content_type, book_type });
       let writeError = null;
       try {

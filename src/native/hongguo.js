@@ -127,7 +127,7 @@ async function apiCall(apiPath, body, retries = 3, timeout = 25000, deadline = 0
       }
       const text = buf.toString('utf8');
       try {
-        return JSON.parse(text);
+        return JSON.parse(preserveLargeJsonIntegers(text, ['vid', 'video_id', 'series_id']));
       } catch (e) {
         const err = new Error(`响应不是合法 JSON（HTTP 200，${buf.length} 字节）: ${text.slice(0, 100)}`);
         err.detail = signal;
@@ -236,6 +236,11 @@ function normalizeVideoUrl(raw) {
     .replace(/&amp;/g, '&')
     .replace(/([?&])Range=[^&]*/gi, '$1')
     .replace(/[?&]$/, '');
+}
+
+function preserveLargeJsonIntegers(raw, fields) {
+  const names = fields.map(field => String(field).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return raw.replace(new RegExp(`("(?:${names})"\\s*:\\s*)(-?\\d{16,})(?=\\s*[,}\\]])`, 'g'), '$1"$2"');
 }
 
 /** 拉取官网页面 HTML */
@@ -391,7 +396,7 @@ function parseEpisodeListHtml(html, seriesId) {
   if (!vids.length) throw new Error('官网分集列表为空');
 
   const seriesTitle = typeof detail.series_name === 'string' ? detail.series_name : '未命名短剧';
-  const cover = typeof detail.series_cover === 'string' ? detail.series_cover : '';
+  const cover = normalizeCoverUrl(detail.series_cover);
   const accessible = detail.accessible_episode_cnt;
   const webAccessibleEpisodes = accessible != null && /^\d+$/.test(String(accessible))
     ? Math.min(Number(accessible), vids.length) : null;
@@ -822,15 +827,24 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0, content_type } = 
   if (vl.some(item => item?.series_id && String(item.series_id) !== sid)) {
     throw new Error("备用接口返回了其他剧集的分集");
   }
-  const eps = vl.map((item) => ({
-    vid: String(item.vid),
-    vid_index: item.vid_index || 0,
-    title: item.title || '',
-    series_id: String(item.series_id || sid),
-    series_title: vd.series_title || '',
-    cover: normalizeCoverUrl(vd.series_cover || vd.cover_url || item.cover_url),
-  }));
+  const eps = vl.map((item, index) => {
+    const vid = String(item.vid);
+    if (!/^\d{1,30}$/.test(vid)) throw new Error("备用接口分集编号无效");
+    const vidIndex = Number(item.vid_index);
+    return {
+      vid,
+      vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
+      title: item.title || '',
+      series_id: String(item.series_id || sid),
+      series_title: vd.series_title || '',
+      cover: normalizeCoverUrl(vd.series_cover || vd.cover_url || item.cover_url),
+    };
+  });
   if (!eps.length) throw new Error('备用接口分集列表为空');
+  if (new Set(eps.map(item => item.vid)).size !== eps.length
+      || new Set(eps.map(item => item.vid_index)).size !== eps.length) {
+    throw new Error('备用接口分集编号重复');
+  }
   eps.sort((a, b) => a.vid_index - b.vid_index);
   return {
     series_id: String(sid),

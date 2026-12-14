@@ -181,6 +181,42 @@ test('3.7 completed low seasons skip automatic 6-hour checks but remain manually
   } finally { h.cleanup(); }
 });
 
+test('forced history refresh waits for the automatic run and honors its requested scope', async () => {
+  let finish;
+  const fetchWait = new Promise(resolve => { finish = resolve; });
+  const h = fixture({ fetchWait });
+  try {
+    const automatic = h.autoRefresh();
+    while (h.fetches.length < 2) await new Promise(resolve => setImmediate(resolve));
+    const forced = h.refresh({ scope: 'latest' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.fetches.length, 2, 'forced scope must wait for the automatic refresh');
+    finish();
+    const [, result] = await Promise.all([automatic, forced]);
+    assert.equal(result.scope, 'latest');
+    assert.equal(result.checked, 1);
+    assert.equal(h.fetches.filter(id => id === '1000003').length, 2);
+  } finally { finish(); h.cleanup(); }
+});
+
+test('manual single-row check waits for an in-flight automatic check and then reruns', async () => {
+  let finish;
+  const fetchWait = new Promise(resolve => { finish = resolve; });
+  const h = fixture({ fetchWait });
+  try {
+    const automatic = h.autoRefresh();
+    while (!h.fetches.includes('1000002')) await new Promise(resolve => setImmediate(resolve));
+    const manual = h.checkOne('1000002');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.fetches.filter(id => id === '1000002').length, 1);
+    finish();
+    const [, result] = await Promise.all([automatic, manual]);
+    assert.equal(result.success, true);
+    assert.equal(result.checked, 1);
+    assert.equal(h.fetches.filter(id => id === '1000002').length, 2);
+  } finally { finish(); h.cleanup(); }
+});
+
 test('3.7 episode failures remain separate from sequel results', async () => {
   const h = fixture({ failId: '1000002' });
   try {

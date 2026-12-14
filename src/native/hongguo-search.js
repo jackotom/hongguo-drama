@@ -7,6 +7,7 @@
  * 接口未公开，字段或可用性可能变化：调用方应保留页面嗅探作为兜底。
  */
 const axios = require('axios');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const SITE_ORIGIN = 'https://hongguoduanju.com';
 const SEARCH_ENDPOINT = `${SITE_ORIGIN}/api/search/result`;
@@ -56,7 +57,7 @@ function cleanText(value) {
 
 function safeCover(value) {
   const url = cleanUrl(value);
-  return /^https?:\/\//i.test(url) ? url : '';
+  return normalizeCoverUrl(url);
 }
 
 function episodeCountOf(video) {

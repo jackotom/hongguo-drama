@@ -23,7 +23,22 @@ function load(searchHongguo, searchApp = async () => { throw Object.assign(new E
   const overrides = {
     electron,
     './src/store': { getSettings: () => ({}) },
-    './src/native/hongguo-search': { searchHongguo },
+    './src/native/hongguo-search': {
+      searchHongguo,
+      HongguoSearchError: class HongguoSearchError extends Error {
+        constructor(message, kind, { fallback = false, cause } = {}) {
+          super(message, cause ? { cause } : undefined);
+          this.kind = kind;
+          this.fallback = fallback;
+        }
+      },
+      classifyRequestError: error => {
+        const result = new Error(`HTTP ${error?.response?.status || '未知'}`);
+        result.kind = 'upstream';
+        result.fallback = false;
+        return result;
+      },
+    },
     './src/native/hongguo-app-search': { searchApp },
     './src/native/hongguo-app-new': { searchNewReleasesDetailed: async () => ({ results: [], partial: false }) },
     './src/native/hongguo': { fetchEpisodeList: async () => ({ episodes: [] }) },
@@ -177,6 +192,24 @@ function failure(message, kind, fallback) {
   assert.equal(result.partial, true);
   assert.match(result.error, /补充搜索未完成/);
   assert.equal(result.results.length, 1);
+  harness.cleanup();
+
+  harness = load(async () => ({ results: [], total: 0, page: 1, totalPages: 0, hasMore: false }));
+  const tricky = '`${globalThis.__searchPwned=1}`\\查询';
+  assert.equal(harness.context.encodeJavaScriptValue(tricky), Buffer.from(JSON.stringify(tricky), 'utf8').toString('base64'));
+  assert.match(harness.context.signedWebSearchRequest.toString(), /atob\('/);
+  assert.equal(harness.context.globalThis?.__searchPwned, undefined);
+  harness.cleanup();
+
+  harness = load(async () => ({ results: [], total: 0, page: 1, totalPages: 0, hasMore: false }));
+  let destroyed = false;
+  harness.context.fakeSearchWindow = { isDestroyed: () => false, destroy: () => { destroyed = true; } };
+  harness.context.neverReady = new Promise(() => {});
+  vm.runInContext('signedSearchWindow = fakeSearchWindow; signedSearchWindowReady = neverReady', harness.context);
+  const started = Date.now();
+  await assert.rejects(harness.context.signedWebSearchRequest('超时', 1, { timeout: 25 }), /超时/);
+  assert.ok(Date.now() - started < 250, 'signed search load must obey the caller timeout');
+  assert.equal(destroyed, true);
   harness.cleanup();
 
   console.log('PASS hongguo search IPC: API first, format fallback, no page wait after timeout and bounded relaxed retries');

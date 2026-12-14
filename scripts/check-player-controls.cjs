@@ -71,13 +71,62 @@ const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/compon
     else if (document.fullscreenElement === stage) await document.exitFullscreen();
     else await stage.requestFullscreen();
   };
-  const context = { module: { exports: {} }, document, Date: TestDate, window: { addEventListener: (name, fn) => windowListeners.set(name, fn), removeEventListener: name => windowListeners.delete(name) }, setTimeout: (fn, delay) => { timers.set(++nextTimer, { fn, at: now + delay }); return nextTimer; }, clearTimeout: id => timers.delete(id), setInterval: (fn, delay) => { timers.set(++nextTimer, { fn, at: now + delay }); return nextTimer; }, clearInterval: id => timers.delete(id), require: name => name === '../i18n' ? i18nStub : name === 'react' ? react : name === '../shortcuts' ? shortcutModule.exports : name === '../playerDisplay.mjs' ? displayModule.exports : name === './qualityModel.mjs' ? qualityModel : name === './VideoEnhancement' ? videoEnhancementStub : {} };
+  const context = { module: { exports: {} }, document, Date: TestDate, window: { addEventListener: (name, fn) => windowListeners.set(name, fn), removeEventListener: name => windowListeners.delete(name) }, setTimeout: (fn, delay) => { timers.set(++nextTimer, { fn, at: now + delay }); return nextTimer; }, clearTimeout: id => timers.delete(id), setInterval: (fn, delay) => { timers.set(++nextTimer, { fn, at: now + delay }); return nextTimer; }, clearInterval: id => timers.delete(id), require: name => name === '../i18n' ? i18nStub : name === 'react' ? react : name === '../shortcuts' ? shortcutModule.exports : name === '../playerDisplay.mjs' ? displayModule.exports : name === './qualityModel.mjs' ? qualityModel : name === './playerHelpers.mjs' ? {
+    SERIES_SKIP_SECONDS_MAX: 600,
+    normalizeSeriesSkipSettings: value => {
+      const normalize = item => {
+        const seconds = Math.round(Number(item));
+        return Number.isFinite(seconds) ? Math.max(0, Math.min(600, seconds)) : 0;
+      };
+      return { intro: normalize(value?.intro), outro: normalize(value?.outro) };
+    },
+  } : name === './VideoEnhancement' ? videoEnhancementStub : {} };
   context.exports = context.module.exports; vm.runInNewContext(source, context);
   const nodes = () => { const out = []; const visit = node => { if (!node || typeof node !== 'object') return; out.push(node); node.children?.forEach(visit); }; visit(tree); return out; };
   const find = label => nodes().find(node => node.props['aria-label'] === label);
   const contains = (node, target) => node === target || !!node?.children?.some(child => contains(child, target));
   const render = () => { do { needsRender = false; cursor = 0; tree = context.module.exports.default(props); for (const node of nodes()) if (node.props.ref) node.props.ref.current = { contains: target => contains(node, target), focus() {}, querySelector: () => keyboardFocus ? {} : null }; effects.splice(0).forEach(fn => fn()); } while (needsRender); };
   render(); render();
+  let skipPatch = null;
+  props.seriesSkip = { intro: 10, outro: 20 };
+  props.onSeriesSkipChange = value => { skipPatch = value; };
+  find('更多播放选项').props.onClick(); render();
+  const introInput = find('跳过片头秒数');
+  assert.equal(introInput.props.max, 600);
+  assert.equal(introInput.props.value, '10');
+  introInput.props.onChange({ target: { value: '15' } });
+  assert.equal(skipPatch, null, 'typing must not immediately change the live skip threshold');
+  render();
+  find('跳过片头秒数').props.onBlur();
+  assert.equal(skipPatch.intro, 15);
+  assert.equal(skipPatch.outro, 20);
+  skipPatch = null;
+  find('跳过片头秒数').props.onChange({ target: { value: '' } });
+  render();
+  assert.equal(find('跳过片头秒数').props.value, '', 'clearing the draft must remain editable');
+  find('跳过片头秒数').props.onBlur();
+  assert.equal(skipPatch.intro, 0);
+  render();
+  assert.equal(find('跳过片头秒数').props.value, '0', 'cleared draft must return to the normalized value');
+  skipPatch = null;
+  find('跳过片头秒数').props.onChange({ target: { value: '-5' } });
+  render();
+  find('跳过片头秒数').props.onBlur();
+  render();
+  assert.equal(skipPatch.intro, 0);
+  assert.equal(find('跳过片头秒数').props.value, '0');
+  props.seriesSkip = { intro: 600, outro: 20 };
+  render();
+  skipPatch = null;
+  find('跳过片头秒数').props.onChange({ target: { value: '999' } });
+  render();
+  find('跳过片头秒数').props.onBlur();
+  render();
+  assert.equal(skipPatch, null, 'same normalized value must not submit another update');
+  assert.equal(find('跳过片头秒数').props.value, '600');
+  find('更多播放选项').props.onClick(); render();
+  delete props.seriesSkip;
+  delete props.onSeriesSkipChange;
   props.shortcuts = { ...shortcutModule.exports.DEFAULT_SHORTCUTS, play: 'shift+j', fullscreen: 'g' }; render();
   assert.equal(find('播放').props.title, '播放/暂停（Shift + J）');
   assert.equal(find('全屏').props.title, '全屏（G）');

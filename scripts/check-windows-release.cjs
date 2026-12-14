@@ -341,6 +341,7 @@ async function realFootage(mediaDir, ffmpeg, ffprobe, dataFile) {
   })()`);
   assert.deepEqual(qualityUi, { initial: 'auto', options: [
     { value: 'auto', label: '自动（兼容优先）' }, { value: '1080p', label: '1080P' }, { value: '720p', label: '720P' },
+    { value: '540p', label: '540P' }, { value: '360p', label: '360P' },
   ], saved: '1080p' });
   assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'data.json'), 'utf8')).settings.download_quality, '1080p');
   const qualityScreenshot = await cdp('Page.captureScreenshot', { format: 'png' });
@@ -350,7 +351,7 @@ async function realFootage(mediaDir, ffmpeg, ffprobe, dataFile) {
     return window.electronAPI.saveSettings({ ...current, download_quality: 'auto' });
   })()`)).success, true);
   result.downloadQuality = { ...qualityUi, persistedToIsolatedProfile: true, restoredDefault: 'auto', realPlatformDownloadTested: false };
-  result.checks.push('Actual single-file EXE: download quality settings offer auto/1080p/720p; UI saves 1080p to isolated profile; default restored without platform download');
+  result.checks.push('Actual single-file EXE: download quality settings offer auto/1080p/720p/540p/360p; UI saves 1080p to isolated profile; default restored without platform download');
   assert.equal((await evaluate('window.electronAPI.setWindowLayout("portrait")')).success, true);
   assert.equal(await evaluate('window.electronAPI.getWindowLayout()'), 'portrait');
   assert.equal(await evaluate('window.electronAPI.setAlwaysOnTop(true)'), true);

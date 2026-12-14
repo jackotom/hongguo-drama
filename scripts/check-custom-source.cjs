@@ -25,7 +25,7 @@ function fixture() {
     require: name => name === '../store' ? { getSettings: () => ({ custom_sources: state.sources }) }
       : name === './web-media-guard' ? guardContext.module.exports : name === 'axios' ? { get: async (url, options) => {
         state.calls.push({ url, options });
-        assert.equal(options.proxy, undefined, 'preserve the application proxy environment instead of forcing direct access');
+        assert.equal(options.proxy, false, 'custom endpoints must stay on the direct checked-DNS path');
         await new Promise((resolve, reject) => options.lookup(new URL(url).hostname, { all: true }, error => error ? reject(error) : resolve()));
         if (state.redirect) options.beforeRedirect({}, { headers: { location: state.redirect } }, { url });
         if (state.failure) throw state.failure;
@@ -148,15 +148,13 @@ test('source probe can validate an unsaved draft without persisting configuratio
   assert.equal(state.sources.length, 0);
 });
 
-test('requests retain the existing proxy configuration and allow its local socket lookup', async () => {
+test('custom source requests stay direct so target DNS cannot be supplied by a proxy', async () => {
   const { provider, state } = fixture();
   assert.equal((await provider.fetchCatalog({ source })).success, true);
   const options = state.calls.at(-1).options;
-  assert.equal(Object.hasOwn(options, 'proxy'), false);
+  assert.equal(options.proxy, false);
   state.address = '127.0.0.1';
-  const addresses = await new Promise((resolve, reject) => options.lookup('configured-proxy.local', { all: true },
-    (error, result) => error ? reject(error) : resolve(result)));
-  assert.equal(addresses[0].address, '127.0.0.1', 'user-selected local proxy is trusted; target DNS belongs to that proxy');
+  assert.equal((await provider.fetchCatalog({ source })).success, false);
 });
 
 test('supports MacCMS XML responses, automatic XML fallback, XXE rejection and expanded direct stream formats', async () => {

@@ -92,14 +92,17 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
   clearTimeout(timer);
   for (let i = 0; i < files.length; i++) { const stat = fs.statSync(files[i]); assert.deepEqual([stat.size, stat.mtimeMs], originals[i], 'source file changed'); }
   assert.ok(!fs.readdirSync(root).some(file => file.startsWith('.merge-') || file.endsWith('.part') || file.endsWith('.ffconcat.txt')), 'temporary files remain');
-  assert.ok(probeCalls.every(file => files.some(source => path.resolve(source) === file)), 'later normalization/output probes are not allowed');
+  const allowedProbes = new Set(files.map(file => path.resolve(file)));
+  if (result.event === 'merge-completed') allowedProbes.add(path.resolve(started.output));
+  assert.ok(probeCalls.every(file => allowedProbes.has(file)), 'merge probes must stay on source files and the final output');
   if (mode === 'cancel' || mode === 'cancel-ts') {
     assert.equal(result.event, 'merge-failed'); assert.equal(result.error, '已取消');
     assert.equal(fs.existsSync(started.output), false, 'cancel published a partial output');
     console.log('PASS cancellation: child stopped, partial files removed, sources unchanged');
     return;
   }
-  assert.equal(probeCalls.length, files.length, 'completed or failed merges must probe each source exactly once');
+  assert.equal(probeCalls.length, files.length + (result.event === 'merge-completed' ? 1 : 0),
+    'completed merges probe each source once and the final output once');
   if (mode === 'ffmpeg-fail') {
     assert.equal(result.event, 'merge-failed');
     assert.match(result.error, /FFmpeg 退出码/);
@@ -126,7 +129,7 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
   const task = savedTasks.find(item => item.id === result.id);
   const method = task?.method;
   if (expected?.method) assert.equal(method, expected.method);
-  assert.equal(task?.verified, '', 'completion must not claim a post-merge verification');
+  assert.equal(task?.verified, '合并输出时长与轨道校验通过');
   assert.equal(task?.stageText, '合并完成');
   const sizes = [...new Set(outputFrames.map(frame => `${frame.width}x${frame.height}`))].join(' -> ');
   console.log(`PASS ${label}: ${videoInfo.codec_name} ${sizes || `${videoInfo.width}x${videoInfo.height}`}, ${method}, ${Number(info.format.duration).toFixed(3)}s, ${frames.at(-1)} frames decoded`);
@@ -177,12 +180,16 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
     await merge('quality-1080-probe-reject', [h264[1080], h264[720]], false, 'quality-probe-fail', null, { require1080: true });
     await merge('cancel-hevc-ts', [hevc1080, hevc720], false, 'cancel-ts');
     const orphan = path.join(root, '.merge-Ts1234');
-    fs.mkdirSync(orphan); fs.writeFileSync(path.join(orphan, '0.ts'), '');
+    fs.mkdirSync(orphan); fs.writeFileSync(path.join(orphan, '.hongguo-merge-owner'), 'hongguo-merge-v1:fixture\n'); fs.writeFileSync(path.join(orphan, '0.ts'), '');
+    const unmarked = path.join(root, '.merge-Old123');
+    fs.mkdirSync(unmarked); fs.writeFileSync(path.join(unmarked, '0.ts'), '');
     const protectedTemp = path.join(root, '.merge-Keep12');
     fs.mkdirSync(protectedTemp); fs.writeFileSync(path.join(protectedTemp, 'notes.txt'), 'keep');
     await cleanupMergeTemps([root]);
     assert.equal(fs.existsSync(orphan), false, 'orphan TS temporary directory was not cleaned');
+    assert.equal(fs.existsSync(unmarked), true, 'unmarked matching directories must be preserved');
     assert.equal(fs.existsSync(protectedTemp), true, 'cleanup must not remove unrecognized files');
+    fs.rmSync(unmarked, { recursive: true, force: true });
     fs.rmSync(protectedTemp, { recursive: true, force: true });
     await merge('reject-ffmpeg-failure', [h264[1080], h264[720]], false, 'ffmpeg-fail');
     if (process.env.MERGE_ARTIFACT_DIR) {
