@@ -1,4 +1,4 @@
-Hongguo Drama 9.3 (Official Release)
-Internal version: 9.3.0
-Desktop build: 9.3.1
+Hongguo Drama 9.4 (Release Target)
+Internal version: 9.4.0
+Desktop build: 9.4.1
 Platforms: macOS arm64 (unsigned), macOS x64 (unsigned), Windows x64, Linux x64 AppImage

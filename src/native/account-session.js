@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { signedAccountRequest, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { isPublicMediaUrl } = require('./web-media-guard');
+const { boundedSignal, withAbort } = require('./request-signal');
 
 const WEB_BASE = 'https://hongguoduanju.com';
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -492,13 +493,17 @@ function createAccountService({
   let generation = 0;
   let login = null;
   let loginGeneration = 0;
+  let deviceIdentityPromise = null;
 
   // A playback can outlive logout or a change of consent. Bind it to this opt-in only.
   let syncId = '';
   const queued = new Set();
   let uploading = false;
+  let uploadAbort = null;
   let lastUpload = null;
   function resetProgress() {
+    uploadAbort?.abort();
+    uploadAbort = null;
     syncId = credentials?.syncEnabled ? randomUUID() : '';
     queued.clear();
     uploading = false;
@@ -522,6 +527,8 @@ function createAccountService({
   async function uploadProgress() {
     if (uploading || !queued.size) return;
     const session = syncId;
+    const controller = new AbortController();
+    uploadAbort = controller;
     uploading = true;
     onProgress(progressStatus());
     try {
@@ -531,11 +538,10 @@ function createAccountService({
         const entry = credentials.pending[id];
         const { seriesTitle, ...book } = entry;
         const result = await accountJson(credentials, '/reading/bookapi/read_progress/upload/v1/', {}, {
-          payload: { books: [book], write_mode: 1 }, session,
+          payload: { books: [book], write_mode: 1 }, session, signal: controller.signal,
         });
         if (session !== syncId) return;
         responseDataAllowingEmpty(result);
-        if (![0, '0'].includes(result.code) && String(result.message).toLowerCase() !== 'success') continue;
         if (credentials.pending[id] === entry) delete credentials.pending[id];
         historyLoaded = false;
         lastUpload = {
@@ -549,6 +555,7 @@ function createAccountService({
       // Leave unconfirmed checkpoints on disk, without starting a retry loop.
       if (session === syncId) queued.clear();
     } finally {
+      if (uploadAbort === controller) uploadAbort = null;
       if (session === syncId) {
         uploading = false;
         onProgress(progressStatus());
@@ -560,23 +567,37 @@ function createAccountService({
     success: true, signedIn: !!profile, account: profile ? { ...profile } : null, ...extra,
   });
 
+  function accountIdentity(targetCredentials) {
+    if (targetCredentials.deviceId && targetCredentials.installId && targetCredentials.cdid) {
+      return Promise.resolve({ device_id: targetCredentials.deviceId, iid: targetCredentials.installId, cdid: targetCredentials.cdid });
+    }
+    if (!deviceIdentityPromise) {
+      deviceIdentityPromise = withTimeout(identityRequest(accountRequest), 10000, '账号设备初始化超时，请重试')
+        .catch(error => { deviceIdentityPromise = null; throw error; });
+    }
+    return deviceIdentityPromise;
+  }
+
   async function accountJson(targetCredentials, apiPath, params = {}, requestOptions = {}) {
     // Website authentication does not depend on anonymous App device availability.
-    const identity = targetCredentials.deviceId && targetCredentials.installId && targetCredentials.cdid ? {
-      device_id: targetCredentials.deviceId, iid: targetCredentials.installId, cdid: targetCredentials.cdid,
-    } : await withTimeout(identityRequest(accountRequest), 10000, '账号设备初始化超时，请重试');
+    const identity = await accountIdentity(targetCredentials);
     if (targetCredentials !== credentials) throw new Error('账号已退出，请重新登录');
     if (requestOptions.session && requestOptions.session !== syncId) throw new Error('已关闭观看进度同步');
     const hasPayload = requestOptions.payload !== undefined;
     const signed = signedAccountRequest(apiPath, params, identity, hasPayload ? { payload: requestOptions.payload } : {});
     const deadline = Date.now() + 12000;
-    return accountRequest(signed.url, {
-      method: hasPayload ? 'POST' : 'GET',
-      headers: { ...signed.headers, Cookie: targetCredentials.cookie },
-      ...(hasPayload ? { data: signed.body } : {}),
-      // series_id / book_id 在红果是 19 位大整数，超过 Number 安全范围，必须按字符串保留。
-      preserveLargeIntegerFields: ['vid', 'video_id', 'item_id', 'series_id', 'book_id', 'series_id_str', 'book_id_str'],
-    }, deadline, AbortSignal.timeout(12000));
+    const budget = boundedSignal(requestOptions.signal, 12000);
+    try {
+      return await withAbort(accountRequest(signed.url, {
+        method: hasPayload ? 'POST' : 'GET',
+        headers: { ...signed.headers, Cookie: targetCredentials.cookie },
+        ...(hasPayload ? { data: signed.body } : {}),
+        // series_id / book_id 在红果是 19 位大整数，超过 Number 安全范围，必须按字符串保留。
+        preserveLargeIntegerFields: ['vid', 'video_id', 'item_id', 'series_id', 'book_id', 'series_id_str', 'book_id_str'],
+      }, deadline, budget.signal), budget.signal);
+    } finally {
+      budget.dispose();
+    }
   }
 
   async function verify(targetCredentials) {
@@ -818,12 +839,13 @@ function createAccountService({
         book_type: '2', limit: '0', offset: '0', last_min_read_timestamp_ms: '0',
         full_field: 'true', is_first_load: 'true', query_soft_deleted: 'false',
       }).then(parseHistory);
-      const progress = syncId ? accountJson(current, '/reading/bookapi/read_progress/list/v1/', {
+      const progress = accountJson(current, '/reading/bookapi/read_progress/list/v1/', {
         book_types: '2', limit: '50',
-      }).then(raw => parseHistory({ ...raw, data: { data_list: raw.data?.video_data ?? raw.video_data } })) : null;
+      }).then(raw => parseHistory({ ...raw, data: { data_list: raw.data?.video_data ?? raw.video_data } }));
       const [historyResult, progressResult] = await Promise.allSettled([records, progress]);
-      if (!historyResult.value && !progressResult.value) throw historyResult.reason;
+      if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
       if (token !== generation || credentials !== current) return { success: true, signedIn: false, account: null, results: [] };
+      const complete = historyResult.status === 'fulfilled' && progressResult.status === 'fulfilled';
       const bySeries = new Map((historyResult.value || []).map(row => [row.series_id, row]));
       for (const row of progressResult.value || []) {
         const old = bySeries.get(row.series_id);
@@ -832,7 +854,7 @@ function createAccountService({
             cover: old?.cover || row.cover, total: row.total || old?.total || 0 });
         }
       }
-      if (retry && syncId && !uploading && progressResult.value && Object.keys(current.pending).length) {
+      if (retry && complete && syncId && !uploading && Object.keys(current.pending).length) {
         for (const [id, entry] of Object.entries(current.pending)) {
           if (bySeries.get(id)?.updatedAt >= entry.read_timestamp_ms) delete current.pending[id];
           else queued.add(id);
@@ -845,7 +867,7 @@ function createAccountService({
         ...row,
         series_title: row.series_title || `剧集 ${row.series_id}`,
       }));
-      historyLoaded = true;
+      historyLoaded = complete;
       const warning = progressResult.status === 'rejected' ? '播放进度暂时无法读取' :
         historyResult.status === 'rejected' ? '观看历史暂时无法读取' : '';
       return publicAccount({ results: history.map(row => ({ ...row })), warning });

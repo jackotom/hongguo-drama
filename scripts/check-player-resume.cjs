@@ -251,12 +251,48 @@ if (require.main === module) (async () => {
       } });
       try {
         await ui.flush(); ui.metadata(); await ui.flush();
-        assert.ok(ui.saves.every(save => !save[3].syncId));
+        if (local) assert.ok(ui.saves.every(save => !save[3]?.syncId), 'local playback must never carry account sync consent');
         ui.media.currentTime = 16.7; ui.media.pause();
         ui.find(node => node.type === 'video').props.onPause({ currentTarget: ui.media });
         assert.equal(ui.saves.at(-1)[3].syncId, local ? undefined : 'session');
       } finally { ui.unmount(); }
     }
+  });
+  await test('pause before account status resolves still reports online progress once consent arrives', async () => {
+    let resolveStatus;
+    const ui = mount({ saved: { vid_index: 1, currentTime: 5 }, apiOverrides: {
+      setProgressSync: async () => {},
+      getAccountStatus: () => new Promise(resolve => { resolveStatus = resolve; }),
+    } });
+    try {
+      await ui.flush(); ui.metadata(); await ui.flush();
+      ui.media.currentTime = 16.7; ui.media.pause();
+      ui.find(node => node.type === 'video').props.onPause({ currentTarget: ui.media });
+      assert.ok(ui.saves.every(save => !save[3]?.syncId));
+      resolveStatus({ success: true, progress: { syncId: 'late-session' } });
+      await ui.flush();
+      const synced = ui.saves.find(save => save[1] === 1 && save[2] === 16.7 && save[3]?.syncId === 'late-session');
+      assert.ok(synced, 'the paused position must be reported after the consent arrives');
+      assert.equal(synced[3].syncOnly, true, 'the delayed account upload must not rewrite the local history record');
+    } finally { ui.unmount(); }
+  });
+  await test('switching episodes before account status resolves reports the old episode without rewriting the new one', async () => {
+    let resolveStatus;
+    const ui = mount({ saved: { vid_index: 1, currentTime: 5 }, apiOverrides: {
+      setProgressSync: async () => {},
+      getAccountStatus: () => new Promise(resolve => { resolveStatus = resolve; }),
+    } });
+    try {
+      await ui.flush(); ui.metadata(); await ui.flush();
+      ui.media.currentTime = 12.5;
+      ui.episode(2);
+      await ui.flush();
+      assert.ok(ui.saves.some(save => save[1] === 1 && save[2] === 12.5 && !save[3]?.syncId));
+      resolveStatus({ success: true, progress: { syncId: 'late-session' } });
+      await ui.flush();
+      assert.ok(ui.saves.some(save => save[1] === 1 && save[2] === 12.5
+        && save[3]?.syncId === 'late-session' && save[3]?.syncOnly === true));
+    } finally { ui.unmount(); }
   });
   await test('saved online episode resumes after metadata', async () => {
     const ui = mount({ saved: { vid_index: 2, currentTime: 34 } }); await ui.flush();

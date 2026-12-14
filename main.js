@@ -1,6 +1,6 @@
-// Hongguo Drama 9.3 official release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.4 release target: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.3 下载器（独立版）主进程
+ * main.js - 红果短剧 9.4 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -3447,9 +3447,11 @@ ipcMain.handle('save-playback-position', async (event, seriesId, vidIndex, curre
     const sid = String(seriesId);
     const series = seriesRegistry.find(item => String(item.series_id) === sid);
     if (!series) return { success: false, error: '未找到短剧档案' };
-    store.updatePlayback(map => {
-      map[sid] = watchHistory.recordPlayback(map[sid], series, Number(vidIndex), Number(currentTime), Date.now(), metadata);
-    });
+    if (metadata?.syncOnly !== true) {
+      store.updatePlayback(map => {
+        map[sid] = watchHistory.recordPlayback(map[sid], series, Number(vidIndex), Number(currentTime), Date.now(), metadata);
+      });
+    }
     if (metadata?.syncId && watchHistory.sourceOf(sid) === 'hongguo') {
       accountController.reportProgress(metadata.syncId, series, Number(vidIndex), Number(currentTime), metadata.duration)
         ?.catch(() => console.warn('[Account] 待同步进度保存失败'));

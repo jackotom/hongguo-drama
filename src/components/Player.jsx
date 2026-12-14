@@ -42,6 +42,21 @@ import {
   compatPrefetchKey,
 } from './playerHelpers.mjs';
 
+function requestMediaSync(media) {
+  if (!media?.online || media.syncId || !window.electronAPI?.setProgressSync
+      || typeof window.electronAPI.getAccountStatus !== 'function') return Promise.resolve(media?.syncId || '');
+  if (!media.syncPromise) {
+    media.syncPromise = window.electronAPI.getAccountStatus()
+      .then(result => {
+        media.syncId = result?.progress?.syncId || '';
+        return media.syncId;
+      })
+      .catch(() => '')
+      .finally(() => { media.syncPromise = null; });
+  }
+  return media.syncPromise;
+}
+
 /**
  * Player —— 内置播放器
  *
@@ -273,6 +288,26 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (media.syncId && media.lastReported !== seconds) {
       metadata.syncId = media.syncId;
       media.lastReported = seconds;
+    }
+    const onlineSync = media.online && window.electronAPI.setProgressSync;
+    if (onlineSync && media.syncId) media.pendingSync = null;
+    if (onlineSync && !media.syncId) {
+      const request = requestMediaSync(media);
+      if (force && seconds > 0) {
+        const snapshot = { seriesId: media.seriesId, vidIndex: media.vidIndex, seconds, duration: metadata.duration, ended: metadata.ended };
+        media.pendingSync = snapshot;
+        request.then(syncId => {
+          if (!syncId || media.pendingSync !== snapshot) return;
+          media.pendingSync = null;
+          window.electronAPI.savePlaybackPosition(snapshot.seriesId, snapshot.vidIndex, snapshot.seconds, {
+            duration: snapshot.duration, ended: snapshot.ended, syncId, syncOnly: true,
+          }).catch(() => {});
+        }).catch(() => {});
+      } else if (!force) {
+        request.then(syncId => {
+          if (syncId && loadedMediaRef.current === media && media.version === mediaVersion.current) persistPosition(true);
+        }).catch(() => {});
+      }
     }
     window.electronAPI.savePlaybackPosition(media.seriesId, media.vidIndex, seconds, metadata).catch(() => {});
   }, []);
@@ -1179,13 +1214,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (!activeRef.current || element.paused || media?.version !== mediaVersion.current || media.element !== element) return;
     // 先记录“这一集真的播起来了”，不要因为 canPlay/playbackVersion 的 React 状态晚一拍
     // 就永久跳过预取和断点保存；下面的解码判定仍要求状态已经对齐。
+    if (media.online) requestMediaSync(media);
     if (!media.played) {
       media.played = true;
-      if (isOnlinePlaying && window.electronAPI.setProgressSync) {
-        window.electronAPI.getAccountStatus().then(result => {
-          media.syncId = result.progress?.syncId;
-        }).catch(() => {});
-      }
       persistPosition(true);
     }
     if (playbackVersion !== mediaVersion.current || !canPlay) return;
@@ -1737,7 +1768,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     const skip = seriesSkipSettingsRef.current.seriesId === seriesId
       ? seriesSkipSettingsRef.current.value
       : readSeriesSkipSettings(seriesId);
-    loadedMediaRef.current = {
+    const media = {
       element: v,
       seriesId: activeSeriesId,
       vidIndex: currentIndex,
@@ -1745,7 +1776,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       played: false,
       outroTriggered: false,
       skip,
+      online: !!isOnlinePlaying,
     };
+    loadedMediaRef.current = media;
+    if (media.online) requestMediaSync(media);
     v.defaultPlaybackRate = playbackRateRef.current;
     v.playbackRate = playbackRateRef.current;
     const requestedSeek = Math.max(0, Number(pendingSeekRef.current) || 0);
