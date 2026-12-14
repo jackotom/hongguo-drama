@@ -2,7 +2,7 @@
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。
 
-状态：源码已冻结，待云端构建。公开版本 `9.3`，内部版本 `9.3.0`，桌面构建 `9.3.1`，冻结源码 `ae8fd2239dcaeed8c79a60867d257582f5cd71bb`。四平台尚待 GitHub Actions 云端构建、Draft 直传与统一公开。
+状态：源码已冻结，待云端构建。公开版本 `9.3`，内部版本 `9.3.0`，桌面构建 `9.3.1`，冻结源码 `ae8fd2281d9b40a8458b30f82003d328aa030001`。四平台尚待 GitHub Actions 云端构建、Draft 直传与统一公开。
 
 ## 本次更新
 
