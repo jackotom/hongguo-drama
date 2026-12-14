@@ -1,6 +1,6 @@
 @echo off
-rem 9.3 release target.
-rem Hongguo Drama 9.3 release target - version metadata: package.json
+rem 9.3 official release.
+rem Hongguo Drama 9.3 official release - version metadata: package.json
 title ����̾������� - ����ģʽ
 cd /d "%~dp0"
 

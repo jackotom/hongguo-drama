@@ -1,4 +1,4 @@
-// Hongguo Drama 9.3 release target: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.3 official release: desktop runtime; server entry is server/index.cjs.
 /**
  * main.js - 红果短剧 9.3 下载器（独立版）主进程
  *

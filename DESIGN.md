@@ -1,4 +1,4 @@
-<!-- 9.3 release target. -->
+<!-- 9.3 official release. -->
 # 红果短剧设计系统
 
 适用源码版本：9.3。产品交互与视觉规范沿用现有约定；实际发行和验收状态见 `docs/release-9.3.md`。
