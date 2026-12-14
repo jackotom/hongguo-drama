@@ -1910,6 +1910,31 @@ async function mount(file, api, props = {}, storage = null) {
       assert.equal(calendar?.props.active, false, 'hidden favorites panel must remain inactive');
     } finally { ui.unmount(); }
   });
+  await test('account progress needs an explicit opt-in and shows the last upload', async () => {
+    const changes = [];
+    let report;
+    const ui = await mount('AccountManagement', {
+      getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),
+      getAccountHistory: async () => ({ success: true, signedIn: true, results: [] }),
+      onAccountProgress: cb => { report = cb; },
+      setProgressSync: async (id, enabled) => {
+        changes.push([id, enabled]);
+        return { success: true, progress: { syncId: 'session' } };
+      },
+    });
+    try {
+      await ui.flush();
+      const checkbox = () => ui.find(node => node.props?.type === 'checkbox');
+      assert.equal(checkbox().props.checked, false);
+      await checkbox().props.onChange({ target: { checked: true } });
+      await ui.flush();
+      assert.deepEqual(changes, [['42', true]]);
+      assert.equal(checkbox().props.checked, true);
+      report({ syncId: 'session', lastUpload: { title: '春日来信', index: 3, seconds: 19 } });
+      await ui.flush();
+      assert.ok(ui.text().includes('最近上报成功 · 《春日来信》第 3 集 19 秒'));
+    } finally { ui.unmount(); }
+  });
   await test('account history formats elapsed time as minutes and seconds', async () => {
     const ui = await mount('AccountManagement', {
       getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),

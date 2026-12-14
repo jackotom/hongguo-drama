@@ -269,8 +269,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (!Number.isFinite(seconds) || seconds < 0) return;
     if (!force && Math.abs(seconds - lastSavedRef.current) < 3) return;
     lastSavedRef.current = seconds;
-    window.electronAPI.savePlaybackPosition(media.seriesId, media.vidIndex, seconds,
-      { duration: media.element.duration, ended: ended || media.element.ended === true }).catch(() => {});
+    const metadata = { duration: media.element.duration, ended: ended || media.element.ended === true };
+    if (media.syncId && media.lastReported !== seconds) {
+      metadata.syncId = media.syncId;
+      media.lastReported = seconds;
+    }
+    window.electronAPI.savePlaybackPosition(media.seriesId, media.vidIndex, seconds, metadata).catch(() => {});
   }, []);
 
   useEffect(() => window.electronAPI.onWatchHistoryUpdated?.(payload => {
@@ -1177,6 +1181,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     // 就永久跳过预取和断点保存；下面的解码判定仍要求状态已经对齐。
     if (!media.played) {
       media.played = true;
+      if (isOnlinePlaying && window.electronAPI.setProgressSync) {
+        window.electronAPI.getAccountStatus().then(result => {
+          media.syncId = result.progress?.syncId;
+        }).catch(() => {});
+      }
       persistPosition(true);
     }
     if (playbackVersion !== mediaVersion.current || !canPlay) return;
@@ -1198,7 +1207,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       }
     }, 2600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, tryAutoCompat, playbackVersion, canPlay, videoSrc, persistPosition, reportHardwareDecodeFailure]);
+  }, [currentIndex, tryAutoCompat, playbackVersion, canPlay, videoSrc, isOnlinePlaying, persistPosition, reportHardwareDecodeFailure]);
 
   /**
    * 在线播放：明文片源按需加载，加密片源准备后返回播放地址。

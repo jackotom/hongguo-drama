@@ -3450,6 +3450,10 @@ ipcMain.handle('save-playback-position', async (event, seriesId, vidIndex, curre
     store.updatePlayback(map => {
       map[sid] = watchHistory.recordPlayback(map[sid], series, Number(vidIndex), Number(currentTime), Date.now(), metadata);
     });
+    if (metadata?.syncId && watchHistory.sourceOf(sid) === 'hongguo') {
+      accountController.reportProgress(metadata.syncId, series, Number(vidIndex), Number(currentTime), metadata.duration)
+        ?.catch(() => console.warn('[Account] 待同步进度保存失败'));
+    }
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };

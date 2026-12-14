@@ -61,6 +61,7 @@ function createAccountController({
       service = createAccountService({
         filePath: path.join(app.getPath('userData'), 'account-session.bin'), safeStorage,
         webRequest: webRequest,
+        onProgress: progress => send('account-progress', progress),
         onAccountExpired: () => {
           clearCookies().catch(error => console.warn('[Account] 清除登录 Cookie 失败:', error.message));
           send('account-updated', { signedIn: false });
@@ -169,6 +170,8 @@ function createAccountController({
     }
     return result;
   });
+  ipcMain.handle('set-progress-sync', (_event, accountId, enabled) =>
+    action(current => current.setProgressSync(accountId, enabled)));
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
   // 官方「我的 → 收藏」：读的是账号云端书架，不是本机收藏列表。
   ipcMain.handle('get-account-favorites', async () => action(current => current.favorites()));
@@ -241,6 +244,7 @@ function createAccountController({
 
   return {
     takeResumePosition,
+    reportProgress: (...args) => service?.reportProgress(...args),
     peekWebSession: () => webSession,
     ready: () => webSessionReady,
   };

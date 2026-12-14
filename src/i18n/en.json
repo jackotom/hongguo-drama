@@ -1,4 +1,10 @@
 {
+  "同步此后观看进度": "Sync future playback",
+  "仅同步开启后新播放的红果在线剧集，不上传旧记录。": "Only new online Hongguo plays will be synced. Existing history stays local.",
+  "正在上传观看进度…": "Uploading progress…",
+  "还有 {0} 部待同步，点击「刷新记录」重试。": "{0} pending. Refresh history to retry.",
+  "最近上报成功 · 《{0}》第 {1} 集 {2} 秒": "Last upload · {0} · Episode {1}, {2}s",
+  "已开启，在线播放时每 15 秒及暂停时上报。": "Uploads every 15 seconds and when paused.",
   "窗口全屏": "Window fullscreen",
   "退出窗口全屏": "Exit window fullscreen",
   "退出窗口全屏（Esc）": "Exit window fullscreen (Esc)",

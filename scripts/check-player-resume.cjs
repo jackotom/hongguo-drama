@@ -243,6 +243,21 @@ if (require.main === module) (async () => {
     assert.ok(ui.button('重新连接片源')); assert.ok(!ui.button('转码后播放'), 'unavailable sources must not offer a decoder-only repair');
     ui.unmount();
   });
+  await test('only online playback carries the account consent on pause', async () => {
+    for (const local of [true, false]) {
+      const ui = mount({ local, saved: { vid_index: 1, currentTime: 5 }, apiOverrides: {
+        setProgressSync: async () => {},
+        getAccountStatus: async () => ({ progress: { syncId: 'session' } }),
+      } });
+      try {
+        await ui.flush(); ui.metadata(); await ui.flush();
+        assert.ok(ui.saves.every(save => !save[3].syncId));
+        ui.media.currentTime = 16.7; ui.media.pause();
+        ui.find(node => node.type === 'video').props.onPause({ currentTarget: ui.media });
+        assert.equal(ui.saves.at(-1)[3].syncId, local ? undefined : 'session');
+      } finally { ui.unmount(); }
+    }
+  });
   await test('saved online episode resumes after metadata', async () => {
     const ui = mount({ saved: { vid_index: 2, currentTime: 34 } }); await ui.flush();
     assert.equal(ui.prepares.at(-1)?.vidIndex, 2, 'saved online episode must be prepared');

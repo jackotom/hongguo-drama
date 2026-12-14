@@ -12,6 +12,9 @@
 .account-profile-count span { color: var(--text-secondary); font-size: 12px; }
 .account-profile-count strong { font-size: 20px; font-variant-numeric: tabular-nums; }
 .account-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 28px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); }
+.account-sync label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
+.account-sync input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.account-meta-row .account-sync p { margin-top: 4px; }
 .account-meta-row p { margin: 0; color: var(--text-secondary); font-size: 12px; }
 .account-login-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; padding: 18px 28px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); }
 .account-feedback { padding: 0 28px; }
