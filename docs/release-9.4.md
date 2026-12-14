@@ -2,7 +2,7 @@
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。
 
-状态：源码已冻结，待云端构建。公开版本 `9.4`，内部版本 `9.4.0`，桌面构建 `9.4.1`，冻结源码 `9b27b12b0039bbbc777b93a5236f96dc7aa74854`。四平台尚待 GitHub Actions 云端构建、Draft 直传与统一公开。
+状态：已于 2026-12-14 18:04:24（Asia/Shanghai）正式公开并设 Latest。公开版本 `9.4`，内部版本 `9.4.0`，桌面构建 `9.4.1`，冻结源码 `9b27b12b0039bbbc777b93a5236f96dc7aa74854`，Release ID `481394833`。
 
 ## 本次更新
 
@@ -48,4 +48,8 @@
 
 ## 云端发行回执
 
-待四平台云端构建与 Draft 直传完成后补充 Test、macOS、Windows、Linux、上传工作流、附件数量、总大小、Release ID 和 Latest 状态。
+- Test `49256562185`、macOS arm64/x64 `49256563611`（arm64 排队超时后仅重跑失败任务）、Windows x64 构建归档 `49256564876`、Linux x64 AppImage 构建归档 `49256566169`、Draft 直传 `49260314940` 全部成功。
+- macOS Intel 首次成功；Apple Silicon 首次因 GitHub 未分配 runner 等待 15 分钟被取消，仅重跑失败任务后 arm64 与 combine 均成功。
+- Windows 与 Linux 使用 `build_only=true`，不执行下载、播放、安装、重装或旧版覆盖升级验收；Test 与冻结源码身份、产物完整性、云端摘要校验保留。
+- Draft 共 12 份附件，全部 `uploaded`，总 `1,404,141,421` 字节；`SHA256SUMS.txt` 覆盖 11 个非自身文件。
+- Release 已公开并设 Latest；12 份附件匿名 Range 请求返回 HTTP 206。

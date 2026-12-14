@@ -1,4 +1,4 @@
-<!-- 9.4 release target; historical credits retained. -->
+<!-- 9.4 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
 ## 9.4 观看进度同步贡献（2026-12-14）

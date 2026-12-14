@@ -1,4 +1,4 @@
-<!-- 9.4 release target. -->
+<!-- 9.4 released. -->
 # Signed Source Packs
 
 This directory holds the Ed25519-signed declarative playback source policy (`hongguo-playback.pack.json` and `hongguo-playback.payload.json`).

@@ -1,4 +1,4 @@
-# Hongguo Drama 9.4 release target source; Docker is not a 9.4 Release attachment.
+# Hongguo Drama 9.4 release source; Docker is not a 9.4 Release attachment.
 services:
   hongguo:
     image: hongguo-drama:9.4

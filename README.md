@@ -55,7 +55,7 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Release target: v9.4** (internal `9.4.0`, desktop build `9.4.1`).
+**Current release: v9.4** (internal `9.4.0`, desktop build `9.4.1`).
 
 Highlights in v9.4:
 

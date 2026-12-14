@@ -1,4 +1,4 @@
-// 红果短剧 9.4 发行目标：界面入口；发行记录与验证范围见 docs/release-9.4.md。
+// 红果短剧 9.4 正式发行：界面入口；发行记录与验证范围见 docs/release-9.4.md。
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
