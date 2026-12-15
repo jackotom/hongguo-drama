@@ -71,6 +71,32 @@ function load(platform = 'win32', packaged = false) {
     const h = load('darwin'), ff = h.tool('resources/bin/ffmpeg');
     assert.equal(h.context.resolveFfmpeg('ffmpeg'), ff);
   });
+  await check('Linux packaged builds fall back to runnable system ffmpeg/ffprobe when bundled binary cannot execute', () => {
+    const dir = fs.mkdtempSync(path.join(root, 'linux-case-'));
+    const bundledDir = path.join(dir, 'resources', 'bin');
+    const systemDir = path.join(dir, 'usr', 'bin');
+    fs.mkdirSync(bundledDir, { recursive: true });
+    fs.mkdirSync(systemDir, { recursive: true });
+    const brokenBundled = path.join(bundledDir, 'ffmpeg');
+    const brokenLibrempeg = path.join(bundledDir, 'librempeg');
+    const systemFfmpeg = path.join(systemDir, 'ffmpeg');
+    fs.writeFileSync(brokenBundled, '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    fs.writeFileSync(brokenLibrempeg, '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    fs.writeFileSync(systemFfmpeg, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const fakeExecFileSync = file => {
+      if (file === systemFfmpeg) return '';
+      throw new Error('GLIBC_2.34 not found');
+    };
+    const context = vm.createContext({
+      fs, path: { ...path, delimiter: ':' }, __dirname: dir,
+      app: { isPackaged: true },
+      require: name => (name === 'child_process' ? { execFileSync: fakeExecFileSync } : require(name)),
+      process: { platform: 'linux', arch: 'x64', resourcesPath: path.join(dir, 'resources'), env: { PATH: systemDir, APPDIR: dir, LD_LIBRARY_PATH: `${dir}/usr/lib:/lib64` } },
+    });
+    vm.runInContext(discovery + '\n' + decryption, context, { filename: source });
+    assert.equal(context.resolveFfmpeg('ffmpeg'), systemFfmpeg);
+    assert.equal(context.resolveFfmpeg('librempeg'), null);
+  });
   assert.equal(failures.length, 0, failures.join('; '));
 })().catch(error => { console.error(error.message); process.exitCode = 1; })
   .finally(() => fs.rmSync(root, { recursive: true, force: true }));

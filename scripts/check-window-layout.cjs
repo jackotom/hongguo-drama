@@ -57,6 +57,8 @@ assert.equal(saved, beforeFailure, 'failed zoom save does not mutate existing se
 assert.throws(() => saveWindowZoom(store, 'invalid'), /Invalid/);
 const mainSource = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 const setWindowLayout = mainSource.slice(mainSource.indexOf("ipcMain.handle('set-window-layout'"), mainSource.indexOf('// ===== 窗口创建 ====='));
+assert.match(setWindowLayout, /if \(mode === 'immersive' && win\.isFullScreen\(\)\)\s*\{[\s\S]*?episodePanel\.close\(\);[\s\S]*?windowLayout = targetMode;[\s\S]*?return \{ success: true, mode: targetMode \};[\s\S]*?\}/,
+  'switching to immersive feed while fullscreen must keep fullscreen active');
 assert.match(setWindowLayout, /suppressLayoutMemory\(\);\s*win\.setBounds\(bounds\)/,
   'programmatic layout bounds must suppress asynchronous resize memory');
 assert.match(mainSource, /Date\.now\(\) >= layoutMemorySuppressedUntil/,

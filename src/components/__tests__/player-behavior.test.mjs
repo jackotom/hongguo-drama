@@ -72,7 +72,7 @@ function playerApi(overrides = {}) {
   });
 }
 
-function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
+function mountPlayer(props, { api, softwareDecode = false, savedSoftwareDecode, shortcuts } = {}) {
   let cursor = 0, tree;
   const stateSlots = [];
   const effectSlots = [];
@@ -145,7 +145,7 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
   const source = transformSync(fs.readFileSync(new URL('../Player.jsx', import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
   const windowMock = Object.assign(new EventTarget(), {
     electronAPI: api,
-    localStorage: { getItem: key => (key === 'hongguo:software-decode' ? (softwareDecode ? 'true' : null) : null), setItem() {} },
+    localStorage: { getItem: key => (key === 'hongguo:software-decode' ? (savedSoftwareDecode !== undefined ? savedSoftwareDecode : (softwareDecode ? 'true' : null)) : null), setItem() {} },
   });
   const documentMock = {
     baseURI: 'file:///software/',
@@ -570,4 +570,24 @@ test('compatibility prefetch keys distinguish changed episode sources', () => {
     playerHelpers.compatPrefetchKey('s1', 'v2', 2, '1080p'),
     playerHelpers.compatPrefetchKey('s1', 'v2', 2, 'auto'),
   );
+});
+
+test('Linux defaults to software decoding unless explicitly disabled by saved preference', async () => {
+  const linuxDefault = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, autoplay: true } }, {
+    api: playerApi({ platform: 'linux' }),
+    savedSoftwareDecode: null,
+  });
+  await tick();
+  linuxDefault.render();
+  assert.equal(playerControls(linuxDefault).props.decoderMode, 'software');
+  linuxDefault.unmount();
+
+  const linuxExplicitAuto = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, autoplay: true } }, {
+    api: playerApi({ platform: 'linux' }),
+    savedSoftwareDecode: 'false',
+  });
+  await tick();
+  linuxExplicitAuto.render();
+  assert.equal(playerControls(linuxExplicitAuto).props.decoderMode, 'auto');
+  linuxExplicitAuto.unmount();
 });

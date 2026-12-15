@@ -1,0 +1,13 @@
+{
+  "publicVersion": "9.5",
+  "internalVersion": "9.5.0",
+  "desktopBuild": "9.5.1",
+  "platforms": [
+    "macOS arm64 (unsigned)",
+    "macOS x64 (unsigned)",
+    "Windows x64",
+    "Linux x64 AppImage"
+  ],
+  "status": "candidate",
+  "releaseAssets": "binaries-only"
+}

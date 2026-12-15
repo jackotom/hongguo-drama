@@ -239,7 +239,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       <label className="official-favorite-group-toggle"><input type="checkbox" checked={groupSeasons} onChange={event => setGroupSeasons(event.target.checked)} />{t("归并同剧不同季")}</label>
       <button className="btn btn-outline" type="button" disabled={busy || !!busyRow} onClick={refresh}><RefreshCw size={15} />{t("刷新收藏")}</button>
     </div>
-    {!favorites.length ? <div className="account-history-empty">{t("红果账号的收藏夹是空的。")}</div>
+    {!favorites.length ? <div className="account-history-empty">{t(error ? "官方收藏夹读取失败，请点击「刷新收藏」重试。" : "红果账号的收藏夹是空的。")}</div>
       : !visibleFavorites.length ? <div className="account-history-empty">{t("没有匹配的收藏。")}</div>
       : groupSeasons
         ? <div className="official-favorite-groups">{favoriteGroups.map(group => <section key={group.key} className="official-favorite-group">

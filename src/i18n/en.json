@@ -1552,5 +1552,9 @@
   "已刷新关注列表": "Followed list refreshed",
   "请先登录红果账号查看 APP 观看记录。": "Sign in to Hongguo to view your app history.",
   "账号、观看记录、本机收藏与官方收藏统一管理。": "Manage your account, app watch history, local favorites, and official favorites in one place.",
-  "红果账号内容": "Hongguo account sections"
+  "红果账号内容": "Hongguo account sections",
+  "官方收藏夹读取失败，请点击「刷新收藏」重试。": "Could not load official favorites. Click Refresh to try again.",
+  "开启软件解码": "Use software decode",
+  "当前环境无法正常渲染视频画面，已自动切换为软件解码播放": "Hardware video output is unavailable here; switched to software decoding",
+  "转码工具在当前环境不可用，已自动切换为软件解码播放": "Transcoding is unavailable in this environment; switched to software decoding"
 }

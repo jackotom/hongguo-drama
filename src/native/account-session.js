@@ -7,6 +7,13 @@ const { isPublicMediaUrl } = require('./web-media-guard');
 const { boundedSignal, withAbort } = require('./request-signal');
 
 const WEB_BASE = 'https://hongguoduanju.com';
+const ACCOUNT_READ_HOSTS = [
+  'api5-normal-sinfonlinea.fqnovel.com',
+  'api5-normal-sinfonlineb.fqnovel.com',
+  'api5-normal-sinfonlinec.fqnovel.com',
+];
+const RETRYABLE_ACCOUNT_STATUSES = new Set([429, 502, 503, 504]);
+const RETRYABLE_ACCOUNT_CODES = new Set(['ETIMEDOUT', 'ECONNABORTED']);
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 const WEB_QUERY = {
   aid: '513755', passport_jssdk_version: '3.4.10', passport_jssdk_type: 'normal',
@@ -163,9 +170,9 @@ function parseBookshelfFolders(payload) {
   if (data === null) return [];
   const rows = Array.isArray(data.folders) ? data.folders : [];
   return rows.map(row => {
-    const id = pickNumber(row, ['folder_id']);
+    const id = pickField(row, ['folder_id_str', 'folder_id']);
     const name = pickField(row, ['folder_name', 'name']);
-    if (!id || !name) return null;
+    if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id) || !name) return null;
     const covers = [];
     const preview = Array.isArray(row?.items) ? row.items : [];
     for (const item of preview.slice(0, 4)) {
@@ -179,12 +186,22 @@ function parseBookshelfFolders(payload) {
     const own = cleanCover(pickField(row, ['folder_cover', 'cover', 'cover_url']));
     if (!covers.length && own) covers.push(own);
     return {
-      folder_id: String(id),
+      folder_id: id,
       folder_name: name,
       item_count: Math.floor(pickNumber(row, ['item_count', 'count'])),
       covers,
     };
   }).filter(Boolean);
+}
+
+function folderDetailPayload(folderId, offset, limit) {
+  const id = String(folderId || '');
+  if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) throw new Error('收藏夹编号无效');
+  const numeric = Number(id);
+  if (Number.isSafeInteger(numeric) && numeric > 0 && String(numeric) === id) {
+    return { folder_id: numeric, offset, limit, has_detail: true };
+  }
+  return `{"folder_id":${id},"offset":${Math.max(0, Math.floor(Number(offset) || 0))},"limit":${Math.max(1, Math.floor(Number(limit) || 20))},"has_detail":true}`;
 }
 
 /**
@@ -578,26 +595,59 @@ function createAccountService({
     return deviceIdentityPromise;
   }
 
+  function isRetryableAccountError(error) {
+    const status = Number(error?.status);
+    if (RETRYABLE_ACCOUNT_STATUSES.has(status)) return true;
+    const code = String(error?.code || '');
+    if (RETRYABLE_ACCOUNT_CODES.has(code)) return true;
+    return /HTTP\s*(?:429|502|503|504)\b/i.test(String(error?.message || ''));
+  }
+
   async function accountJson(targetCredentials, apiPath, params = {}, requestOptions = {}) {
     // Website authentication does not depend on anonymous App device availability.
     const identity = await accountIdentity(targetCredentials);
     if (targetCredentials !== credentials) throw new Error('账号已退出，请重新登录');
     if (requestOptions.session && requestOptions.session !== syncId) throw new Error('已关闭观看进度同步');
     const hasPayload = requestOptions.payload !== undefined;
-    const signed = signedAccountRequest(apiPath, params, identity, hasPayload ? { payload: requestOptions.payload } : {});
-    const deadline = Date.now() + 12000;
-    const budget = boundedSignal(requestOptions.signal, 12000);
-    try {
-      return await withAbort(accountRequest(signed.url, {
-        method: hasPayload ? 'POST' : 'GET',
-        headers: { ...signed.headers, Cookie: targetCredentials.cookie },
-        ...(hasPayload ? { data: signed.body } : {}),
-        // series_id / book_id 在红果是 19 位大整数，超过 Number 安全范围，必须按字符串保留。
-        preserveLargeIntegerFields: ['vid', 'video_id', 'item_id', 'series_id', 'book_id', 'series_id_str', 'book_id_str'],
-      }, deadline, budget.signal), budget.signal);
-    } finally {
-      budget.dispose();
+    const retryable = requestOptions.retryable === true || !hasPayload;
+    const hosts = retryable ? ACCOUNT_READ_HOSTS : [ACCOUNT_READ_HOSTS[0]];
+    const preserveLargeIntegerFields = apiPath.includes('/bookshelf_folder/')
+      ? ['vid', 'video_id', 'item_id', 'series_id', 'book_id', 'series_id_str', 'book_id_str', 'folder_id', 'folder_id_str', 'origin_folder_id']
+      : ['vid', 'video_id', 'item_id', 'series_id', 'book_id', 'series_id_str', 'book_id_str'];
+    let lastError;
+    for (let index = 0; index < hosts.length; index += 1) {
+      if (targetCredentials !== credentials) throw new Error('账号已退出，请重新登录');
+      if (requestOptions.session && requestOptions.session !== syncId) throw new Error('已关闭观看进度同步');
+      if (requestOptions.signal?.aborted) throw new Error('请求已取消');
+      if (Number.isFinite(requestOptions.deadline) && now() >= requestOptions.deadline) {
+        throw lastError || Object.assign(new Error('红果账号请求超时，请稍后重试'), { code: 'ETIMEDOUT' });
+      }
+      const signed = signedAccountRequest(apiPath, params, identity, {
+        ...(hasPayload ? { payload: requestOptions.payload } : {}),
+        host: hosts[index],
+      });
+      const remaining = Number.isFinite(requestOptions.deadline)
+        ? Math.max(1000, Math.min(12000, requestOptions.deadline - now()))
+        : 12000;
+      const deadline = Date.now() + remaining;
+      const budget = boundedSignal(requestOptions.signal, remaining);
+      try {
+        return await withAbort(accountRequest(signed.url, {
+          method: hasPayload ? 'POST' : 'GET',
+          headers: { ...signed.headers, Cookie: targetCredentials.cookie },
+          ...(hasPayload ? { data: signed.body } : {}),
+          // series_id / book_id / folder_id 在红果可能是 19 位大整数，超过 Number 安全范围，必须按字符串保留。
+          preserveLargeIntegerFields,
+        }, deadline, budget.signal), budget.signal);
+      } catch (error) {
+        lastError = error;
+        if (targetCredentials !== credentials || requestOptions.signal?.aborted) throw error;
+        if (!retryable || index + 1 >= hosts.length || !isRetryableAccountError(error)) throw error;
+      } finally {
+        budget.dispose();
+      }
     }
+    throw lastError;
   }
 
   async function verify(targetCredentials) {
@@ -909,7 +959,7 @@ function createAccountService({
         let offset = 0;
         let foldersComplete = false;
         let folderListError = '';
-        for (let page = 0; page < 10; page += 1) {
+        for (let page = 0; page < 50; page += 1) {
           if (now() >= deadline) {
             folderListError = '收藏夹列表读取超时';
             break;
@@ -917,11 +967,13 @@ function createAccountService({
           let raw;
           try {
             raw = await accountJson(current, '/reading/distribution/bookshelf_folder/list/v1/', {}, {
-              payload: { offset, count: 50, preview_items_limit: 4, has_detail: true },
+              payload: { offset, count: 20, preview_items_limit: 0, has_detail: false },
+              retryable: true,
+              deadline,
             });
           } catch (error) {
             if (token !== generation) throw error;
-            return { items: [], folders, complete: false, error: safeMessage(error) };
+            return { items: [], folders, complete: false, error: safeMessage(error), status: Number(error?.status) || 0 };
           }
           folders.push(...parseBookshelfFolders(raw));
           const data = responseDataAllowingEmpty(raw) || {};
@@ -942,6 +994,7 @@ function createAccountService({
         const items = [];
         let complete = true;
         let partialError = '';
+        let partialStatus = 0;
         for (const folder of folders) {
           if (now() >= deadline) {
             complete = false;
@@ -949,24 +1002,38 @@ function createAccountService({
             break;
           }
           let itemOffset = 0;
+          let pageLimit = 20;
           let itemsComplete = false;
           let itemError = '';
-          for (let page = 0; page < 10; page += 1) {
+          for (let page = 0; page < 50; page += 1) {
             if (now() >= deadline) {
               itemError = `收藏夹 ${folder.folder_name || folder.folder_id} 读取超时`;
               break;
             }
             let raw;
-            try {
-              raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
-                payload: { folder_id: Number(folder.folder_id), offset: itemOffset, limit: 50, has_detail: true },
-              });
-            } catch (error) {
-              if (token !== generation) throw error;
-              complete = false;
-              partialError ||= safeMessage(error);
-              break;
+            let pageLoaded = false;
+            while (!pageLoaded) {
+              try {
+                raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
+                  payload: folderDetailPayload(folder.folder_id, itemOffset, pageLimit),
+                  retryable: true,
+                  deadline,
+                });
+                pageLoaded = true;
+              } catch (error) {
+                if (token !== generation) throw error;
+                // 网关 504/超时常见于单页聚合剧集过多，自动减半批大小再试。
+                if (isRetryableAccountError(error) && pageLimit > 5 && now() < deadline) {
+                  pageLimit = Math.max(5, Math.floor(pageLimit / 2));
+                  continue;
+                }
+                complete = false;
+                partialError ||= safeMessage(error);
+                partialStatus ||= Number(error?.status) || 0;
+                break;
+              }
             }
+            if (!pageLoaded) break;
             const data = responseDataAllowingEmpty(raw) || {};
             const list = Array.isArray(data.items) ? data.items : [];
             for (const item of list) {
@@ -989,10 +1056,18 @@ function createAccountService({
             partialError ||= itemError || `收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`;
           }
         }
-        return { items, folders, complete, error: partialError };
+        return { items, folders, complete, error: partialError, status: partialStatus };
       };
 
-      const shelfRows = await readShelf();
+      let shelfRows = [];
+      let shelfError = null;
+      try {
+        shelfRows = await readShelf();
+      } catch (error) {
+        if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
+        shelfError = error;
+        console.warn('[Account] 读取云端书架失败:', safeMessage(error));
+      }
       if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
       let folderRows = [];
       let folders = [];
@@ -1003,20 +1078,25 @@ function createAccountService({
         folderRows = folderResult.items;
         folders = folderResult.folders;
         folderComplete = folderResult.complete !== false;
-        if (!folderComplete) folderError = new Error(folderResult.error || '收藏夹读取未完成');
+        if (!folderComplete) folderError = Object.assign(new Error(folderResult.error || '收藏夹读取未完成'), folderResult.status ? { status: folderResult.status } : {});
       }
       catch (error) { folderError = error; console.warn('[Account] 读取官方收藏夹失败:', safeMessage(error)); }
       if (token !== generation) return { success: true, signedIn: false, account: null, results: [] };
       const merged = mergeFavorites(shelfRows, folderRows);
-      // 书架为空且收藏夹读取失败：如实报错，避免把「读取失败」显示成「收藏为空」。
+      // 书架与收藏夹都未读到且发生错误：如实报错，避免把「读取失败」显示成「收藏为空」。
       // 但 404/405 表示该服务器没有收藏夹接口，属正常降级，不应把空书架报成错误。
-      if (!merged.length && folderError && folderComplete && ![404, 405].includes(Number(folderError?.status))) throw folderError;
-      const folderDegraded = folderError && ![404, 405].includes(Number(folderError?.status));
+      const folderDegraded = Boolean(folderError && ![404, 405].includes(Number(folderError?.status)));
+      if (!merged.length && shelfError && (!folderError || folderDegraded)) throw shelfError;
+      if (!merged.length && folderDegraded && folderComplete) throw folderError;
+      const warnings = [
+        shelfError ? safeMessage(shelfError) : '',
+        folderDegraded ? safeMessage(folderError) : '',
+      ].filter(Boolean);
       return publicAccount({
         results: merged.map(row => ({ ...row })),
         folders,
-        complete: !folderDegraded && folderComplete,
-        warning: folderDegraded ? safeMessage(folderError) : '',
+        complete: !shelfError && !folderDegraded && folderComplete,
+        warning: [...new Set(warnings)].join('；'),
       });
     },
 

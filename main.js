@@ -1,6 +1,6 @@
-// Hongguo Drama 9.4 release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.5 release: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.4 下载器（独立版）主进程
+ * main.js - 红果短剧 9.5 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -879,7 +879,7 @@ function verifyDownloadDecode(file, cancelToken = null) {
     }
     cancelToken?.subscribe?.(abort);
     child = execFile(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', '3', '-f', 'null', '-'],
-      { timeout: 30000, maxBuffer: 2 * 1024 * 1024, env: localMediaEnv() }, (error, stdout, stderr) => {
+      { timeout: 30000, maxBuffer: 2 * 1024 * 1024, env: localMediaEnv(process.env, ffmpeg) }, (error, stdout, stderr) => {
         if (error) {
           const code = String(error.code || '');
           if (error.killed || error.signal || code === 'ETIMEDOUT' || code === 'ABORT_ERR') {
@@ -2384,24 +2384,73 @@ const mergeRuns = new Map();
 function resolveFfmpeg(name) {
   const executable = process.platform === 'win32' ? `${name}.exe` : name;
   // 正式包只用随包二进制。PATH / WinGet 只留给开发运行，避免打包后误用系统上的任意同名程序。
+  // Linux 发行版（如 UOS / Debian 10 等旧 glibc 环境）若随包 ffmpeg/ffprobe 因 glibc 版本不匹配无法启动，
+  // 允许自动回退到系统 PATH 或标准目录中的可用版本。
   const devLookup = typeof app !== 'undefined' && app.isPackaged !== true;
-  const candidates = [
+  const linuxSystemFallback = process.platform === 'linux' && (name === 'ffmpeg' || name === 'ffprobe');
+  const bundledCandidates = [
     // 可执行资源必须位于 asar 外；Finder 启动不依赖终端的 PATH。
     process.resourcesPath ? path.join(process.resourcesPath, 'bin', executable) : null,
     path.join(__dirname, 'build', 'ffmpeg', `${process.platform}-${process.arch}`, executable),
     path.join(__dirname, 'build', 'ffmpeg', executable),
   ];
-  if (devLookup) {
-    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+  const systemCandidates = [];
+  if (devLookup || linuxSystemFallback) {
+    const seenDirs = new Set();
+    const pushDir = (dir) => {
       const bare = process.platform === 'win32' ? dir.replace(/^"(.*)"$/, '$1') : dir;
-      if (bare) candidates.push(path.join(bare, executable));
+      if (!bare || seenDirs.has(bare)) return;
+      seenDirs.add(bare);
+      systemCandidates.push(path.join(bare, executable));
+    };
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) pushDir(dir);
+    if (linuxSystemFallback) {
+      pushDir('/usr/local/bin');
+      pushDir('/usr/bin');
+      pushDir('/bin');
     }
   }
+  const canRunOnLinux = (file) => {
+    if (process.platform !== 'linux' || typeof require !== 'function') return true;
+    resolveFfmpeg._linuxProbeCache ||= new Map();
+    let mtimeMs = 0;
+    try { mtimeMs = fs.statSync(file).mtimeMs || 0; } catch (_) { return false; }
+    const cached = resolveFfmpeg._linuxProbeCache.get(file);
+    if (cached && cached.mtimeMs === mtimeMs) return cached.ok;
+    let ok = false;
+    try {
+      const { execFileSync } = require('child_process');
+      const env = { ...(process.env || {}) };
+      const appDir = typeof env.APPDIR === 'string' && env.APPDIR ? path.resolve(env.APPDIR) : '';
+      if (appDir) {
+        const resolved = path.resolve(file);
+        if (resolved !== appDir && !resolved.startsWith(`${appDir}${path.sep}`)) {
+          for (const key of ['LD_LIBRARY_PATH', 'LD_PRELOAD']) {
+            if (typeof env[key] !== 'string' || !env[key]) continue;
+            const kept = env[key].split(path.delimiter).filter(entry => {
+              if (!entry) return false;
+              const item = path.resolve(entry);
+              return item !== appDir && !item.startsWith(`${appDir}${path.sep}`);
+            });
+            if (kept.length) env[key] = kept.join(path.delimiter);
+            else delete env[key];
+          }
+        }
+      }
+      execFileSync(file, ['-version'], { timeout: 3000, stdio: 'ignore', env });
+      ok = true;
+    } catch (_) {
+      ok = false;
+    }
+    resolveFfmpeg._linuxProbeCache.set(file, { mtimeMs, ok });
+    return ok;
+  };
+  const candidates = [...bundledCandidates, ...systemCandidates];
   for (const c of candidates) {
     if (!c) continue;
     try {
       fs.accessSync(c, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
-      if (fs.statSync(c).isFile()) return c;
+      if (fs.statSync(c).isFile() && canRunOnLinux(c)) return c;
     } catch (_) {}
   }
   // 兜底：开发时扫 winget 安装目录
@@ -2449,7 +2498,7 @@ function probeDuration(ffprobePath, file, task) {
   return new Promise((resolve) => {
     const { execFile } = require('child_process');
     const child = execFile(ffprobePath, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
-      { timeout: 30000, env: localMediaEnv() },
+      { timeout: 30000, env: localMediaEnv(process.env, ffprobePath) },
       (err, stdout) => {
         if (task?.child === child) delete task.child;
         if (err) return resolve(0);
@@ -2465,7 +2514,7 @@ function probeVideoInfo(ffprobePath, file, task, rejectToolErrors = false) {
     const { execFile } = require('child_process');
     const child = execFile(ffprobePath, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_data_hash', 'sha256',
       '-show_entries', 'stream=codec_type,codec_name,codec_tag_string,profile,level,width,height,pix_fmt,sample_aspect_ratio,r_frame_rate,time_base,extradata_hash,sample_rate,channels,channel_layout,bit_rate,color_range,color_space,color_transfer,color_primaries,field_order:format=duration,bit_rate,size', '-of', 'json', file],
-      { timeout: 30000, env: localMediaEnv() }, (err, stdout) => {
+      { timeout: 30000, env: localMediaEnv(process.env, ffprobePath) }, (err, stdout) => {
         if (task?.child === child) delete task.child;
         if (err) {
           if (rejectToolErrors && (typeof err.code === 'string' || err.killed)) {
@@ -4023,7 +4072,7 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
       const child = spawn(executable, ['-y', '-hide_banner', '-loglevel', 'error',
         '-protocol_whitelist', 'file,pipe', '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
         '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output],
-      { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv() });
+      { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv(process.env, executable) });
       let cancelled = false, killTimer;
       const abort = () => {
         if (cancelled) return;
@@ -4495,7 +4544,7 @@ async function pickH264Encoder(ffmpegPath, task) {
   const { execFile } = require('child_process');
 
   const list = await new Promise((resolve) => {
-    const child = execFile(ffmpegPath, ['-hide_banner', '-encoders'], { timeout: 20000, env: localMediaEnv() }, (err, stdout) => {
+    const child = execFile(ffmpegPath, ['-hide_banner', '-encoders'], { timeout: 20000, env: localMediaEnv(process.env, ffmpegPath) }, (err, stdout) => {
       if (task?.child === child) delete task.child;
       resolve(String(stdout || ''));
     });
@@ -4505,10 +4554,12 @@ async function pickH264Encoder(ffmpegPath, task) {
 
   const candidates = (process.platform === 'darwin'
     ? ['h264_videotoolbox', 'libx264']
+    : process.platform === 'linux'
+    ? ['libx264', 'libopenh264']
     : ['libx264']).filter((e) =>
     list.includes(e)
   );
-  if (!candidates.includes('libx264')) candidates.push('libx264'); // 软件兜底
+  if (!candidates.includes('libx264') && !candidates.includes('libopenh264')) candidates.push('libx264'); // 软件兜底
 
   const works = (enc) =>
     new Promise((resolve) => {
@@ -4516,7 +4567,7 @@ async function pickH264Encoder(ffmpegPath, task) {
         ffmpegPath,
         ['-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=0.1',
          '-frames:v', '1', '-c:v', enc, '-f', 'null', '-'],
-        { timeout: 25000, env: localMediaEnv() },
+        { timeout: 25000, env: localMediaEnv(process.env, ffmpegPath) },
         (err) => { if (task?.child === child) delete task.child; resolve(!err); }
       );
       if (task) task.child = child;
@@ -4749,6 +4800,8 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
         : encoder === 'libx264'
         ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.2',
           ...(backgroundOnly ? ['-threads:v', '2', '-x264-params', 'lookahead_threads=1'] : [])]
+        : encoder === 'libopenh264'
+        ? ['-c:v', 'libopenh264', '-b:v', '4M', '-profile:v', 'main', ...(backgroundOnly ? ['-threads:v', '2'] : [])]
         : encoder === 'h264_videotoolbox'
         ? ['-c:v', 'h264_videotoolbox', '-b:v', '6M', '-pix_fmt', 'yuv420p']
         : encoder === 'h264_nvenc'
@@ -4776,7 +4829,7 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
       console.log(`[Compat] 转码 第${vidIndex}集  编码器=${encoder}  时长=${duration.toFixed(0)}s`);
       let stderrTail = '';
       const code = await new Promise((resolve) => {
-        const child = spawn(ffmpegPath, args, { windowsHide: true, env: localMediaEnv() });
+        const child = spawn(ffmpegPath, args, { windowsHide: true, env: localMediaEnv(process.env, ffmpegPath) });
         let killTimer;
         const abort = () => {
           try { child.kill('SIGTERM'); } catch (_) {}
@@ -6212,6 +6265,12 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
     const currentNormal = win.getNormalBounds();
     if (windowLayout === 'portrait') portraitBounds = currentNormal;
     else landscapeBounds = currentNormal;
+    if (mode === 'immersive' && win.isFullScreen()) {
+      episodePanel.close();
+      windowLayout = targetMode;
+      syncMainWindowScale();
+      return { success: true, mode: targetMode };
+    }
     if (win.isFullScreen()) {
       await new Promise((resolve, reject) => {
         const done = () => { clearTimeout(timer); resolve(); };
