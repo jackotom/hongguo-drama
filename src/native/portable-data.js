@@ -14,6 +14,7 @@ const DATA_FILES = Object.freeze([
   'danmaku-client.json',
   'account-session.bin',
   'source-packs.json',
+  'hongguo.db',
 ]);
 const PORTABLE_DATA_FOLDER = 'data';
 const PORTABLE_MARKER = 'portable.marker';

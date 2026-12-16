@@ -11,6 +11,7 @@ import CustomSources from './CustomSources';
 import SourcePackSettings from './SourcePackSettings';
 import BuiltinSources from './BuiltinSources';
 import AnnouncementSettings from './AnnouncementSettings';
+import DiagnosticsSettings from './DiagnosticsSettings';
 import { Settings, Folder, Check, Globe, X, RefreshCw, AlertCircle } from './icons';
 
 
@@ -668,6 +669,8 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <p className="settings-hint">{t("可重新打开已关闭的更新提醒、查看下载进度或安装已下载的新版。关闭检测后需重新开启并保存。")}</p>
         </div>
         </>}
+
+        <DiagnosticsSettings />
 
         {!preview && <AnnouncementSettings />}
 

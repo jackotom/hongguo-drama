@@ -705,8 +705,36 @@
   .player-lights-scrim { animation: none; }
 }
 
-/* Width mode follows the available width; only the stage clips the picture. */
+/* Picture fill modes: fit / cover / stretch / ambient / width. */
 .player-stage[data-picture-mode] .player-video { object-fit: contain; }
+.player-stage[data-picture-mode="cover"] .player-video,
+.player-stage[data-picture-mode="cover"] .player-transition-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.player-stage[data-picture-mode="stretch"] .player-video,
+.player-stage[data-picture-mode="stretch"] .player-transition-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.player-stage[data-picture-mode="ambient"] .player-video {
+  position: relative;
+  z-index: 1;
+  object-fit: contain;
+}
+.player-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(28px) brightness(0.62) saturate(1.25);
+  transform: scale(1.12);
+  pointer-events: none;
+  z-index: 0;
+}
 .player-stage[data-picture-mode="width"] .player-video,
 .player-stage[data-picture-mode="width"] .player-transition-frame {
   position: absolute;

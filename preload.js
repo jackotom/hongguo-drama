@@ -319,6 +319,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getProxyStatus: () => ipcRenderer.invoke('get-proxy-status'),
   testProxy: (draft) => ipcRenderer.invoke('test-proxy', draft),
 
+  // 一键诊断、修复、断链重连与 SQLite 待同步队列
+  relinkDownloads: (customDir) => ipcRenderer.invoke('relink-downloads', customDir),
+  diagnoseLocalPlay: () => ipcRenderer.invoke('diagnose-local-play'),
+  fixLoopbackProxy: () => ipcRenderer.invoke('fix-loopback-proxy'),
+  openFirewallSettings: () => ipcRenderer.invoke('open-firewall-settings'),
+  getHevcCache: () => ipcRenderer.invoke('hevc-cache-get'),
+  setHevcCache: (entry) => ipcRenderer.invoke('hevc-cache-set', entry),
+  getMediaStreamStats: () => ipcRenderer.invoke('media-stream-stats'),
+  getSqliteStatus: () => ipcRenderer.invoke('sqlite-status'),
+  listPendingSync: (kind) => ipcRenderer.invoke('sqlite-pending-list', kind),
+  enqueuePendingSync: (item) => ipcRenderer.invoke('sqlite-pending-enqueue', item),
+  flushPendingSync: () => ipcRenderer.invoke('sqlite-pending-flush'),
+
   // 下载管理
   getDownloadTasks: (options) => ipcRenderer.invoke('get-download-tasks', options),
   deleteTask: (taskId) => ipcRenderer.invoke('delete-task', taskId),

@@ -308,7 +308,7 @@ function mountSettings() {
       if (id === './useDialogKeyboard') return () => {};
       if (id === './Settings.css') return {};
       if (id === './icons') return Object.fromEntries(['Settings', 'Folder', 'Check', 'Globe', 'X', 'RefreshCw', 'AlertCircle', 'Moon', 'Zap'].map(name => [name, name]));
-      if (/^\.\/(?:AppearanceSettings|ShortcutSettings|StealthWakeRegion\.jsx|SourcePackSettings|CustomSources|BuiltinSources|AnnouncementSettings)$/.test(id)) {
+      if (/^\.\/(?:AppearanceSettings|ShortcutSettings|StealthWakeRegion\.jsx|SourcePackSettings|CustomSources|BuiltinSources|AnnouncementSettings|DiagnosticsSettings)$/.test(id)) {
         return { default: id.replace('./', '') };
       }
       throw new Error(`Unexpected import: ${id}`);

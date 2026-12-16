@@ -9,6 +9,7 @@ import { bindTouchHoldSpeed } from './touchHoldSpeed.mjs';
 import CommentDanmaku, { useCommentDanmaku } from './CommentDanmaku';
 import OfficialDanmaku, { useOfficialDanmaku } from './OfficialDanmaku';
 import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
+import { PICTURE_MODES, normalizePictureMode } from '../playerDisplay.mjs';
 import { SHORTCUT_ACTIONS, adjustPlaybackRate, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
 import CommunityPanel from './CommunityPanel';
 import SequelFinder from './SequelFinder';
@@ -110,17 +111,44 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     setSeriesSkipSettings(next);
   }, [activeSeriesId]);
   const [pictureChoice, setPictureChoice] = useState(null);
+  const ambientCanvasRef = useRef(null);
   const savedPictureMode = useMemo(() => {
-    try { return window.localStorage.getItem(`hongguo:picture-mode:${activeSeriesId}`) === 'width' ? 'width' : 'fit'; }
+    try { return normalizePictureMode(window.localStorage.getItem(`hongguo:picture-mode:${activeSeriesId}`)); }
     catch { return 'fit'; }
   }, [activeSeriesId]);
   const pictureMode = pictureChoice?.seriesId === activeSeriesId ? pictureChoice.mode : savedPictureMode;
   const changePictureMode = mode => {
-    if (!activeSeriesId || !['fit', 'width'].includes(mode)) return;
+    if (!activeSeriesId || !PICTURE_MODES.includes(mode)) return;
     setPictureChoice({ seriesId: activeSeriesId, mode });
     try { window.localStorage.setItem(`hongguo:picture-mode:${activeSeriesId}`, mode); }
     catch { showToast('画面模式已切换，但未能保存；下次打开可能恢复默认'); }
   };
+  useEffect(() => {
+    if (pictureMode !== 'ambient' || !active) return undefined;
+    let rafId = 0;
+    let lastDraw = 0;
+    let lastPausedKey = '';
+    const draw = (ts) => {
+      rafId = window.requestAnimationFrame(draw);
+      if (ts - lastDraw < 85) return; // ~12fps low-overhead ambient sampling
+      const video = videoRef.current;
+      const canvas = ambientCanvasRef.current;
+      if (!video || !canvas || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      if (video.paused) {
+        const key = `${video.currentSrc || ''}:${video.currentTime.toFixed(2)}`;
+        if (key === lastPausedKey) return;
+        lastPausedKey = key;
+      } else {
+        lastPausedKey = '';
+      }
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return;
+      lastDraw = ts;
+      try { ctx.drawImage(video, 0, 0, canvas.width, canvas.height); } catch {}
+    };
+    rafId = window.requestAnimationFrame(draw);
+    return () => { window.cancelAnimationFrame(rafId); };
+  }, [pictureMode, active]);
   const [detail, setDetail] = useState(null); // { series_title, episodes: [...], total, completedCount }
   const [detailError, setDetailError] = useState('');
   const [currentIndex, setCurrentIndex] = useState(1);
@@ -2585,6 +2613,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           clearTimeout(videoClickTimer.current);
           if (canPlay) return toggleFullscreen();
         }}>
+          {pictureMode === 'ambient' && (
+            <canvas ref={ambientCanvasRef} width={160} height={90} className="player-ambient-canvas" aria-hidden="true" />
+          )}
           {rateNotice !== null && <div className="player-rate-notice" role="status" aria-live="polite">{t(rateNotice)}×</div>}
           <VideoElement
             {...(softwareStream ? { videoRef, onBeforeDestroy: () => persistPosition(true), extension: activeStreamExtension || 'mp4' } : { ref: videoRef })}

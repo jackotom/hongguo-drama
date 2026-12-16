@@ -5,7 +5,7 @@ import './PlayerControls.css';
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, ignoresPlaybackShortcut, shortcutKey } from '../shortcuts';
 import { VideoEnhancementControls } from './VideoEnhancement';
 import { DanmakuSettings } from './CommentDanmaku';
-import { formatClock, formatQualityMeta } from '../playerDisplay.mjs';
+import { formatClock, formatQualityMeta, PICTURE_MODES, PICTURE_MODE_META, normalizePictureMode, nextPictureMode } from '../playerDisplay.mjs';
 import { ONLINE_QUALITY_OPTIONS, onlineQualityLabel } from './qualityModel.mjs';
 import { normalizeSeriesSkipSettings, SERIES_SKIP_SECONDS_MAX } from './playerHelpers.mjs';
 
@@ -443,6 +443,19 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           </form>
         )}
         <div className="player-controls-selection" data-player-menu ref={selectionRef}>
+          {immersive && onPictureModeChange && (() => {
+            const currentMode = normalizePictureMode(pictureMode);
+            const nextMode = nextPictureMode(currentMode);
+            const currentMeta = PICTURE_MODE_META[currentMode];
+            const nextMeta = PICTURE_MODE_META[nextMode];
+            return <button type="button" className={`player-series-lock ${currentMode !== 'fit' ? 'active' : ''}`}
+              aria-label={t('画面模式：{0}，点击切换为{1}', [t(currentMeta.label), t(nextMeta.label)])}
+              aria-pressed={currentMode !== 'fit'}
+              title={t('当前：{0}（点击切换：{1}）', [t(currentMeta.label), t(nextMeta.label)])}
+              onClick={() => onPictureModeChange(nextMode)}>
+              <span>{t(currentMeta.label)}</span>
+            </button>;
+          })()}
           {onToggleSeriesLock && <button type="button" className={`player-series-lock ${seriesLocked ? 'active' : ''}`}
             aria-label={t(seriesLocked ? '已锁定本剧' : '锁定本剧')} aria-pressed={seriesLocked}
             title={t(seriesLocked ? '滚轮和方向键切换本剧上下集' : '锁定后滚轮和方向键切换本剧上下集')}
@@ -528,11 +541,10 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
               {Array.from({ length: 16 }, (_, index) => (index + 1) / 4).map(value => <option key={value} value={value}>{t(value)}×</option>)}
             </select></label>}
             {!immersive && <>
-              <label className="player-picture-mode">{t("画面模式")}<select aria-label={t("画面模式")} aria-describedby="picture-mode-hint" value={pictureMode} onChange={event => onPictureModeChange(event.target.value)}>
-                <option value="fit">{t("适应窗口")}</option>
-                <option value="width">{t("保持宽度")}</option>
+              <label className="player-picture-mode">{t("画面模式")}<select aria-label={t("画面模式")} aria-describedby="picture-mode-hint" value={normalizePictureMode(pictureMode)} onChange={event => onPictureModeChange(event.target.value)}>
+                {PICTURE_MODES.map(mode => <option key={mode} value={mode}>{t(PICTURE_MODE_META[mode].label)}</option>)}
               </select></label>
-              <span id="picture-mode-hint">{t(pictureMode === 'width' ? '按宽度显示，上下可能裁剪。按剧单独记忆。' : '完整显示，随窗口缩放。按剧单独记忆。')}</span>
+              <span id="picture-mode-hint">{t(PICTURE_MODE_META[normalizePictureMode(pictureMode)].hint)}</span>
             </>}
             {onSeriesSkipChange && <div className="player-series-skip" role="group" aria-label={t('本剧跳过片头与片尾')}>
               <strong>{t('本剧跳过片头与片尾')}</strong>

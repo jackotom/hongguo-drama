@@ -1,8 +1,21 @@
+const DEFAULT_INITIAL_WIDTH = 1480;
+const DEFAULT_INITIAL_HEIGHT = 760;
+
 // Keep the complete window inside the current display, including after unplugging a monitor.
+function fitInitialWindowBounds(workArea) {
+  const width = Math.max(1, Math.min(DEFAULT_INITIAL_WIDTH, workArea.width));
+  const height = Math.max(1, Math.min(DEFAULT_INITIAL_HEIGHT, workArea.height));
+  return {
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height,
+  };
+}
 function fitWindowBounds(mode, current, workArea, previous) {
   if (!['portrait', 'landscape'].includes(mode)) throw new Error('Invalid window layout');
-  const height = Math.min(mode === 'portrait' ? (previous?.height || 940) : (previous?.height || 750), workArea.height);
-  const width = Math.min(mode === 'portrait' ? (previous?.width || Math.min(620, Math.round(height * 0.74))) : (previous?.width || 1100), workArea.width);
+  const height = Math.min(mode === 'portrait' ? (previous?.height || 940) : (previous?.height || DEFAULT_INITIAL_HEIGHT), workArea.height);
+  const width = Math.min(mode === 'portrait' ? (previous?.width || Math.min(620, Math.round(height * 0.74))) : (previous?.width || DEFAULT_INITIAL_WIDTH), workArea.width);
   const origin = mode === 'landscape' && previous ? previous : {
     x: Math.round(current.x + (current.width - width) / 2),
     y: Math.round(current.y + (current.height - height) / 2),
@@ -13,20 +26,8 @@ function fitWindowBounds(mode, current, workArea, previous) {
     width, height,
   };
 }
-function fitImmersiveBounds(workArea, margin = 24) {
-  const maxWidth = Math.min(workArea.width, Math.max(720, workArea.width - margin * 2));
-  const maxHeight = Math.min(workArea.height, Math.max(480, workArea.height - margin * 2));
-  const sidebarWidth = maxWidth <= 760 ? 164 : maxWidth <= 1060 ? 190 : 214;
-  const contentWidth = Math.min(Math.max(320, maxWidth - sidebarWidth), Math.round(maxHeight * 16 / 9));
-  const contentHeight = Math.round(contentWidth * 9 / 16);
-  const width = Math.min(maxWidth, contentWidth + sidebarWidth);
-  const height = Math.min(maxHeight, contentHeight);
-  return {
-    x: workArea.x + Math.round((workArea.width - width) / 2),
-    y: workArea.y + Math.round((workArea.height - height) / 2),
-    width,
-    height,
-  };
+function fitImmersiveBounds(workArea) {
+  return fitInitialWindowBounds(workArea);
 }
 // Window resizing changes available space, never the user's chosen text size.
 function getWindowScale(value = 1) {
@@ -110,4 +111,4 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
   });
 }
 
-module.exports = { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds };
+module.exports = { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds };
