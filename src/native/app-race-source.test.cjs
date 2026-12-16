@@ -284,3 +284,50 @@ test('appRaceSource coalesces concurrent sibling episode requests onto one in-fl
   assert.equal(r3.raceBatchHit, true);
 });
 
+test('appRaceSource cools down EMPTY_RESPONSE batch routes so subsequent batch calls start with healthy video_tab', async () => {
+  let clock = 1000;
+  let regSeq = 0;
+  const routesUsed = [];
+  const race = createAppRaceSource({
+    edgeHosts: ['h1.fqnovel.com', 'h2.fqnovel.com', 'h3.fqnovel.com'],
+    preloadHosts: ['p1.snssdk.com'],
+    routeKinds: ['preload', 'player', 'video_tab'],
+    hedgeDelaysMs: [0, 5000, 5000],
+    registerPacingMs: 0,
+    routeCooldownMs: 60000,
+    now: () => clock,
+    registerDevice: async () => {
+      regSeq += 1;
+      return { device_id: `900${regSeq}`, iid: `910${regSeq}`, cdid: `00000000-0000-4000-8000-00000000000${regSeq}` };
+    },
+    buildRaceRequest: (kind, identity, vid, _ct, host) => {
+      routesUsed.push(kind);
+      return { url: `https://${host}/${kind}?vid=${vid}`, method: kind === 'video_tab' ? 'GET' : 'POST', headers: {}, body: null };
+    },
+    requestJson: async (url) => {
+      if (url.includes('/preload?') || url.includes('/player?')) {
+        throw Object.assign(new Error('empty'), { code: 'EMPTY_RESPONSE', status: 200 });
+      }
+      const vid = new URL(url).searchParams.get('vid');
+      return { code: 0, data: { '1004': { [vid]: { video_model: { video_id: `v${vid}`, video_list: { a: {} } } } } } };
+    },
+    resolveAppPlayModel: async (model, vid) => ({
+      url: `https://v.fqnovelvod.com/${model.video_id}.mp4`,
+      codec: 'hevc',
+      width: 1920,
+      height: 1080,
+      quality: '1080p',
+      vid,
+    }),
+  });
+
+  const r1 = await race.fetchAppRacePlayUrl('301', { batchVids: ['301', '302'] });
+  assert.equal(r1.raceRoute, 'video_tab');
+  const countBefore = routesUsed.length;
+
+  clock += 1000;
+  const r2 = await race.fetchAppRacePlayUrl('302', { batchVids: ['302', '303'] });
+  assert.equal(r2.raceRoute, 'video_tab');
+  assert.equal(routesUsed[countBefore], 'video_tab', 'should skip cooling preload/player and start directly on video_tab');
+});
+

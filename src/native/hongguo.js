@@ -963,8 +963,12 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
           options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
         ), options);
     throwIfAborted(options.signal);
-    // Last-resort web recovery must not replace App priority during the penalty window.
-    if (skipWeb && result.source === 'web' && responseCache.get(cacheKey)?.value === result) responseCache.delete(cacheKey);
+    // Last-resort web 360P fallback must not stay cached when App providers are enabled,
+    // so the next retry immediately attempts high-resolution App sources again.
+    if (result.source === 'web' && (skipWeb || sourceOrder.some(id => id !== 'web'))
+        && responseCache.get(cacheKey)?.value === result) {
+      responseCache.delete(cacheKey);
+    }
     return result;
   } catch (error) {
     if (options.signal?.aborted) error = abortError(options.signal);

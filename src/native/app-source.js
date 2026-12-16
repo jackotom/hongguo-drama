@@ -948,17 +948,34 @@ async function fetchAppPlayUrlFresh(vid, options) {
                 ? (options.preferH264 === true ? '' : '1080p')
                 : (options.allowLowerQuality === true ? requestedQuality : '');
             if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
-                const strictOptions = { ...options, quality: targetQuality, allowLowerQuality: false };
+                const inlinePixels = Math.min(Number(parsed.width) || 0, Number(parsed.height) || 0);
+                const upgradeOptions = { ...options, quality: targetQuality, allowLowerQuality: true };
+                let bestUpgraded = null;
+                let bestPixels = inlinePixels;
+                let bestIsBytevc2 = parsed.codec === 'bytevc2';
                 for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
                     try {
                         const info = validateFallback(await readFallback(attempt));
                         throwIfAborted(signal);
-                        const upgraded = parseAppPlayModel(info, vid, strictOptions, false);
-                        rememberPreferredRoute();
-                        return upgraded;
+                        const upgraded = parseAppPlayModel(info, vid, upgradeOptions, false);
+                        if (meetsDownloadQuality(upgraded, targetQuality)) {
+                            rememberPreferredRoute();
+                            return upgraded;
+                        }
+                        const upgradedPixels = Math.min(Number(upgraded.width) || 0, Number(upgraded.height) || 0);
+                        const upgradedIsBytevc2 = upgraded.codec === 'bytevc2';
+                        if (upgradedPixels > bestPixels || (upgradedPixels === bestPixels && bestIsBytevc2 && !upgradedIsBytevc2)) {
+                            bestUpgraded = upgraded;
+                            bestPixels = upgradedPixels;
+                            bestIsBytevc2 = upgradedIsBytevc2;
+                        }
                     } catch (fallbackError) {
                         throwIfAborted(signal);
                     }
+                }
+                if (bestUpgraded) {
+                    rememberPreferredRoute();
+                    return bestUpgraded;
                 }
             }
             rememberPreferredRoute();
@@ -1026,7 +1043,9 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         const [width, height] = [[item.vwidth, item.vheight], [item.width, item.height], [meta.vwidth, meta.vheight], [meta.width, meta.height]]
             .map(pair => pair.map(Number)).find(pair => pair.every(value => Number.isFinite(value) && value > 0)) || [0, 0];
         const pixels = width && height ? Math.min(width, height) : Number(quality.match(/\d+/)?.[0] || 0);
-        return { item, codec, codecRank, quality, pixels, width, height };
+        const defPixels = Number(quality.match(/(\d+)\s*p/i)?.[1] || 0);
+        const bitrate = Number(item.bitrate || item.real_bitrate || meta.bitrate || meta.real_bitrate || 0) || 0;
+        return { item, codec, codecRank, quality, pixels, defPixels, bitrate, width, height };
     }).filter(row => row.codecRank < 3 && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
         && (row.codecRank !== 2 || (row.width > 0 && row.height > 0 && typeof info.video_id === 'string'
             && info.video_id.trim() && Number.isFinite(Number(info.video_duration)) && Number(info.video_duration) > 0)));
@@ -1034,14 +1053,14 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         if (requestedQuality === 'auto') {
             if ((a.codecRank === 2) !== (b.codecRank === 2)) return Number(a.codecRank === 2) - Number(b.codecRank === 2);
             return preferH264
-                ? a.codecRank - b.codecRank || b.pixels - a.pixels
-                : b.pixels - a.pixels || a.codecRank - b.codecRank;
+                ? a.codecRank - b.codecRank || b.pixels - a.pixels || b.defPixels - a.defPixels || b.bitrate - a.bitrate
+                : b.pixels - a.pixels || a.codecRank - b.codecRank || b.defPixels - a.defPixels || b.bitrate - a.bitrate;
         }
         const aMeets = meetsDownloadQuality(a, requestedQuality), bMeets = meetsDownloadQuality(b, requestedQuality);
         if (aMeets !== bMeets) return Number(bMeets) - Number(aMeets);
         const aPixels = Math.min(a.width, a.height), bPixels = Math.min(b.width, b.height);
         if (aMeets && (a.codecRank === 2) !== (b.codecRank === 2)) return Number(a.codecRank === 2) - Number(b.codecRank === 2);
-        return (aMeets ? aPixels - bPixels : bPixels - aPixels) || a.codecRank - b.codecRank;
+        return (aMeets ? aPixels - bPixels : bPixels - aPixels) || a.codecRank - b.codecRank || b.defPixels - a.defPixels || b.bitrate - a.bitrate;
     });
     if (!rows.length) {
         const strictQuality = compatibleRows.length > 0 && requestedQuality !== 'auto' && !allowLowerQuality;
@@ -1058,10 +1077,11 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
     let incompleteEncryptionMetadata = false;
     const variants = [];
     const seen = new Set();
-    // Auto means "best available". Keep every compatible encoding at the same
-    // resolution tier, but never silently fall through to a lower rendition.
+    // Auto and allowLowerQuality mean "best available tier". Keep every compatible
+    // encoding at the same highest resolution tier, and never mix lower tiers into
+    // variants where media recovery could silently fall down to 360p.
     const bestPixels = rows[0].pixels;
-    const selectedRows = requestedQuality === 'auto'
+    const selectedRows = (requestedQuality === 'auto' || allowLowerQuality)
         ? (bestPixels > 0 ? rows.filter(row => row.pixels === bestPixels) : rows.slice(0, 1))
         : rows;
     for (const selected of selectedRows) {
@@ -1350,16 +1370,29 @@ async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now
             ? (options.preferH264 === true ? '' : '1080p')
             : (options.allowLowerQuality === true ? requestedQuality : '');
         if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
-            const strictOptions = { ...options, quality: targetQuality, allowLowerQuality: false };
+            const inlinePixels = Math.min(Number(parsed.width) || 0, Number(parsed.height) || 0);
+            const upgradeOptions = { ...options, quality: targetQuality, allowLowerQuality: true };
+            let bestUpgraded = null;
+            let bestPixels = inlinePixels;
+            let bestIsBytevc2 = parsed.codec === 'bytevc2';
             for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
                 try {
                     const info = validateFallback(await readFallback(attempt));
                     throwIfAborted(signal);
-                    return parseAppPlayModel(info, vid, strictOptions, false);
+                    const upgraded = parseAppPlayModel(info, vid, upgradeOptions, false);
+                    if (meetsDownloadQuality(upgraded, targetQuality)) return upgraded;
+                    const upgradedPixels = Math.min(Number(upgraded.width) || 0, Number(upgraded.height) || 0);
+                    const upgradedIsBytevc2 = upgraded.codec === 'bytevc2';
+                    if (upgradedPixels > bestPixels || (upgradedPixels === bestPixels && bestIsBytevc2 && !upgradedIsBytevc2)) {
+                        bestUpgraded = upgraded;
+                        bestPixels = upgradedPixels;
+                        bestIsBytevc2 = upgradedIsBytevc2;
+                    }
                 } catch (fallbackError) {
                     throwIfAborted(signal);
                 }
             }
+            if (bestUpgraded) return bestUpgraded;
         }
         return parsed;
     } catch (error) {

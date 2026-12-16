@@ -29,6 +29,7 @@ const DEFAULT_REGISTER_PACING_MS = 4000;
 const DEFAULT_DEVICE_COOLDOWN_MS = 45000;
 const DEFAULT_HOST_BASE_COOLDOWN_MS = 15000;
 const DEFAULT_HOST_MAX_COOLDOWN_MS = 60000;
+const DEFAULT_ROUTE_COOLDOWN_MS = 60000;
 const DEFAULT_MODEL_CACHE_TTL_MS = 2 * 60 * 1000;
 const DEFAULT_MODEL_CACHE_MAX = 64;
 
@@ -197,6 +198,7 @@ function createAppRaceSource({
   maxDevices = DEFAULT_MAX_DEVICES,
   registerPacingMs = DEFAULT_REGISTER_PACING_MS,
   deviceCooldownMs = DEFAULT_DEVICE_COOLDOWN_MS,
+  routeCooldownMs = DEFAULT_ROUTE_COOLDOWN_MS,
   budgetMs = 11000,
   modelCacheTtlMs = DEFAULT_MODEL_CACHE_TTL_MS,
   modelCacheMax = DEFAULT_MODEL_CACHE_MAX,
@@ -212,6 +214,7 @@ function createAppRaceSource({
     now,
   });
   let winningRouteKind = routeKinds[0] || 'preload';
+  const routeCooldownUntil = new Map();
   const modelCache = new Map();
   const inFlightBatch = new Map(); // `${contentType}:${vid}` -> Promise
 
@@ -258,16 +261,28 @@ function createAppRaceSource({
 
   const BATCH_CAPABLE_ROUTES = new Set(['preload', 'player']);
 
+  const isRouteCooling = (kind, ts = now()) => (routeCooldownUntil.get(kind) || 0) > ts;
+
+  const isRouteRejectError = (error) => {
+    if (!error) return false;
+    return ['EMPTY_RESPONSE', 'MISSING_MODEL', 'BUSINESS_REJECTED'].includes(error.code);
+  };
+
   const pickPlan = (preferBatch = false) => {
-    let orderedRoutes = [
+    const ts = now();
+    const baseOrder = [
       winningRouteKind,
       ...routeKinds.filter(kind => kind !== winningRouteKind),
     ];
-    if (preferBatch) {
-      const batchFirst = orderedRoutes.filter(kind => BATCH_CAPABLE_ROUTES.has(kind));
-      const singleOnly = orderedRoutes.filter(kind => !BATCH_CAPABLE_ROUTES.has(kind));
-      if (batchFirst.length > 0) orderedRoutes = [...batchFirst, ...singleOnly];
-    }
+    const healthyRoutes = baseOrder.filter(kind => !isRouteCooling(kind, ts));
+    const coolingRoutes = baseOrder.filter(kind => isRouteCooling(kind, ts));
+    const sortBatch = (list) => {
+      if (!preferBatch) return list;
+      const batchFirst = list.filter(kind => BATCH_CAPABLE_ROUTES.has(kind));
+      const singleOnly = list.filter(kind => !BATCH_CAPABLE_ROUTES.has(kind));
+      return batchFirst.length > 0 ? [...batchFirst, ...singleOnly] : list;
+    };
+    const orderedRoutes = [...sortBatch(healthyRoutes), ...sortBatch(coolingRoutes)];
     const plan = [];
     const usedHosts = new Set();
     for (const kind of orderedRoutes) {
@@ -354,6 +369,7 @@ function createAppRaceSource({
       const elapsedMs = Math.max(1, now() - startedAt);
       hostPicker.markGood(candidate.host, elapsedMs);
       devicePool.markGood(slotIndex);
+      routeCooldownUntil.delete(candidate.kind);
       winningRouteKind = candidate.kind;
       return {
         ...parsed,
@@ -366,6 +382,7 @@ function createAppRaceSource({
       if (waveSignal.aborted) throw abortError(waveSignal);
       if (isHostError(error)) hostPicker.markBad(candidate.host);
       if (isDeviceRiskError(error)) devicePool.markBad(slotIndex, { hard: true });
+      if (isRouteRejectError(error)) routeCooldownUntil.set(candidate.kind, now() + routeCooldownMs);
       throw error;
     }
   }
@@ -552,6 +569,7 @@ function createAppRaceSource({
     devicePool.reset();
     modelCache.clear();
     inFlightBatch.clear();
+    routeCooldownUntil.clear();
     winningRouteKind = routeKinds[0] || 'preload';
   };
 

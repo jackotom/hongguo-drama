@@ -354,8 +354,21 @@ function getTasks() {
   return loadCache().tasks;
 }
 
+function stripTaskFunctions(tasks) {
+  if (!Array.isArray(tasks)) return [];
+  return tasks.map((task) => {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
+    const clean = {};
+    for (const [key, value] of Object.entries(task)) {
+      if (typeof value === 'function') continue;
+      clean[key] = value;
+    }
+    return clean;
+  });
+}
+
 function saveTasks(tasks) {
-  loadCache().tasks = tasks || [];
+  loadCache().tasks = stripTaskFunctions(tasks);
   flush();
 }
 

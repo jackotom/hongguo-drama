@@ -2,7 +2,9 @@ const SENSITIVE_ASSIGNMENT = /\b(Bearer|decryption_key)\s+\S+/gi;
 const HTTP_URL = /\bhttps?:\/\/[^\s<>"'）]+/gi;
 
 function safeErrorText(value, maxLength = 600) {
-  const text = String(value ?? '操作失败')
+  const raw = String(value ?? '操作失败');
+  if (/\bcould not be cloned\b/i.test(raw)) return '内部数据处理异常，请重试';
+  const text = raw
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1[认证已隐藏]@')
     .replace(SENSITIVE_ASSIGNMENT, '$1 [已隐藏]')
     .replace(HTTP_URL, raw => {

@@ -156,3 +156,53 @@ test('fetchPlayUrlSingle returns best lower quality without hitting web when no 
   assert.equal(result.url, 'https://cdn.example/race-720.mp4');
   assert.deepEqual(calls, ['app_race', 'app']);
 });
+
+test('parseAppPlayModel prefers higher definition/bitrate at equal pixel height and keeps variants at best tier only', async () => {
+  const inline = {
+    video_id: 'same-720-tier',
+    video_duration: 60,
+    video_list: [
+      { codec_type: 'bytevc1', quality_desc: '360p', vwidth: 640, vheight: 360, bitrate: 260000, main_url: 'https://qznovelvod.com/360.mp4', encrypt_info: { encrypt: false } },
+      { codec_type: 'bytevc1', quality_desc: '720p', vwidth: 1280, vheight: 720, bitrate: 542105, main_url: 'https://qznovelvod.com/720-low.mp4', encrypt_info: { encrypt: false } },
+      { codec_type: 'bytevc1', quality_desc: '1080p', vwidth: 1280, vheight: 720, bitrate: 683925, main_url: 'https://qznovelvod.com/1080-high.mp4', encrypt_info: { encrypt: false } },
+    ],
+  };
+  const f = loadAppSourceFixture(inline, () => null);
+  const autoRes = await f.fetch({ quality: 'auto' });
+  assert.equal(autoRes.url, 'https://qznovelvod.com/1080-high.mp4');
+  assert.ok(autoRes.variants.every(v => Math.min(v.width, v.height) === 720));
+
+  const lowerRes = await f.fetch({ quality: '1080p', allowLowerQuality: true });
+  assert.equal(lowerRes.url, 'https://qznovelvod.com/1080-high.mp4');
+  assert.ok(lowerRes.variants.every(v => Math.min(v.width, v.height) === 720), 'must not include 360p in variants');
+});
+
+test('app-source progressively upgrades inline 360p to fallback 720p even when 1080p is unavailable', async () => {
+  const inline360 = {
+    video_id: 'upgrade-360-to-720',
+    video_duration: 60,
+    fallback_api: fallbackUrl,
+    video_list: [
+      { codec_type: 'h264', quality_desc: '360p', vwidth: 640, vheight: 360, main_url: 'https://qznovelvod.com/inline-360.mp4', encrypt_info: { encrypt: false } },
+      { codec_type: 'bytevc2', quality_desc: '720p', vwidth: 1280, vheight: 720, main_url: 'https://qznovelvod.com/inline-720-vc2.mp4', encrypt_info: { encrypt: false } },
+    ],
+  };
+  const f = loadAppSourceFixture(inline360, url => ({
+    video_id: 'upgrade-360-to-720',
+    video_duration: 60,
+    video_list: url.searchParams.get('codec_type') === '1'
+      ? [
+          { codec_type: 'h265', quality_desc: '360p', vwidth: 640, vheight: 360, main_url: 'https://qznovelvod.com/fb-360.mp4', encrypt_info: { encrypt: false } },
+          { codec_type: 'h265', quality_desc: '720p', vwidth: 1280, vheight: 720, main_url: 'https://qznovelvod.com/fb-720.mp4', encrypt_info: { encrypt: false } },
+        ]
+      : [],
+  }));
+  const res = await f.fetch({ quality: '1080p', allowLowerQuality: true });
+  assert.equal(res.url, 'https://qznovelvod.com/fb-720.mp4');
+  assert.equal(res.height, 720);
+  assert.equal(res.codec, 'h265');
+
+  const autoRes = await f.fetch({ quality: 'auto' });
+  assert.equal(autoRes.url, 'https://qznovelvod.com/fb-720.mp4');
+  assert.equal(autoRes.height, 720);
+});

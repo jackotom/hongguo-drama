@@ -80,11 +80,11 @@ function routeFixture(appError = false) {
   return { ...native, calls };
 }
 const checks = [
-  ['download fallback keeps all lower tiers in descending order without changing strict playback', async () => {
+  ['download fallback keeps only best available tier in variants without silently mixing lower tiers', async () => {
     const f = appFixture({ low: stream('360', 360, 640), mid: stream('720', 720, 1280), high: stream('1080', 1080, 1920), sd: stream('480', 480, 854) });
     const result = await f.fetchAppPlayUrl('11', { quality:'1080p', allowLowerQuality:true });
-    assert.deepEqual(Array.from(result.variants, item => item.url), ['1080','720','480','360'].map(mediaUrl));
-    assert.equal(result.variants[1].quality, '720p');
+    assert.deepEqual(Array.from(result.variants, item => item.url), ['1080'].map(mediaUrl));
+    assert.equal(result.variants[0].quality, '1080p');
     const onlyLow = await appFixture({ low:stream('480',480,854) }).fetchAppPlayUrl('11',{quality:'1080p',allowLowerQuality:true});
     assert.equal(onlyLow.quality,'480p');
     await assert.rejects(f.fetchAppPlayUrl('11',{quality:'4k',allowLowerQuality:true}), /清晰度/);

@@ -519,7 +519,11 @@ function rebuildSeriesRegistryFromTasks() {
 function saveDownloadTasks() {
   invalidateSeriesProgress();
   const serializable = downloadTasks.map((task) => {
-    const { cancelSource, writer, ...rest } = task;
+    const rest = {};
+    for (const [key, value] of Object.entries(task)) {
+      if (key === 'cancelSource' || key === 'writer' || key === '_releaseNetworkSlot' || typeof value === 'function') continue;
+      rest[key] = value;
+    }
     if (rest.error) rest.error = safeErrorText(rest.error);
     return rest;
   });
@@ -685,13 +689,11 @@ async function runTask(task) {
     activeDownloads = Math.max(0, activeDownloads - 1);
     pumpQueue();
   };
-  task._releaseNetworkSlot = releaseNetworkSlot;
   try {
-    await executeDownload(task);
+    await executeDownload(task, { releaseNetworkSlot });
   } catch (error) {
     console.error('[Download Queue] 下载失败:', error);
   } finally {
-    delete task._releaseNetworkSlot;
     if (postSlotHeld) {
       activePostProcessing = Math.max(0, activePostProcessing - 1);
     }
@@ -892,9 +894,9 @@ function resumeAllTasks() {
 }
 
 // ===== 下载分发 =====
-async function executeDownload(task) {
+async function executeDownload(task, options = {}) {
   if (task.type === 'hongguo') {
-    await executeHongguoDownload(task);
+    await executeHongguoDownload(task, options);
     return;
   }
   throw new Error('未知任务类型: ' + task.type);
@@ -986,7 +988,7 @@ async function completeNasExports(task) {
   return warnings;
 }
 
-async function executeHongguoDownload(task) {
+async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
   const { id, hongguoInfo, filename } = task;
   const { vid, series_title } = hongguoInfo || {};
   const source = axios.CancelToken.source();
@@ -1177,7 +1179,7 @@ async function executeHongguoDownload(task) {
       if (!received || (totalLength && received !== totalLength)) throw mediaTransferError('视频下载不完整，请重试');
       // Network transfer finished; release download slot so the next episode starts immediately
       // while decryption / ffprobe verification / publish runs in the post-processing pipeline.
-      task._releaseNetworkSlot?.();
+      releaseNetworkSlot?.();
       if (playInfo.contentKey || playInfo.codec === 'bytevc2') {
         const decodedPath = temporary.output;
         try {
@@ -4396,7 +4398,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
           const prepared = await withMediaRecovery(sourceVid,seriesId,{playInfo:checkedPlayInfo,quality,allowLowerQuality,
             preferH264:preferH264 === true,
             content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
-            const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
+            const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',playSource:playInfo.source || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
             if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
             else if (!prefetch && !playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
             else {
@@ -4410,7 +4412,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
           prepared.lastUsed = Date.now();
           // Every waiter owns the finished file before eviction can remove its cache entry.
           for (const active of onlineSessions.values()) if (active.job === job) active.entry = {...prepared};
-          if (prepared.complete && onlinePreparing.get(key) === job) { onlineCache.set(key,prepared); trimOnlineCache(); }
+          if (prepared.complete && prepared.playSource !== 'web' && onlinePreparing.get(key) === job) { onlineCache.set(key,prepared); trimOnlineCache(); }
           return prepared;
         })().finally(() => { if (onlinePreparing.get(key) === job) onlinePreparing.delete(key); }));
         onlinePreparing.set(key, job);
@@ -4422,7 +4424,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
     if (!onlineSessions.has(streamId)) throw new Error('已取消播放');
     session.entry = { ...entry }; entry.lastUsed = Date.now();
     return { success: true, url: `${STREAM_SCHEME}://play/${streamId}`, streamId, size: entry.size,
-      cached, streaming: !!entry.playInfo, codec: entry.codec || '' };
+      cached, streaming: !!entry.playInfo, codec: entry.codec || '', playSource: entry.playSource || '' };
   } catch (error) {
     releaseOnlineSession(streamId);
     return { success: false, error: error.message, code: error.code,

@@ -1455,6 +1455,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         // Compatibility playback releases the stream, but still owns its quality recovery step.
         onlineQualityRef.current = request;
         if (!usedPrefetch && !res.cached && !res.stream) setMediaBuffering(true);
+        if (res.playSource === 'web') showToast('App 片源暂时异常，已临时回退到官网 360P 兜底片源（可稍后重试恢复高清）');
         setOnlineUrl(res.url);
         setSoftwareStreamExtension(request.extension);
         onlineRecoveryPlayedRef.current = `${activeSeriesId}:${vidIndex}`;

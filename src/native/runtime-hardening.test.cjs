@@ -94,3 +94,9 @@ test('proxy config snapshots system routing and keeps credentials out of public 
     auth: { username: 'fixture', password: 'secret' },
   });
 });
+
+test('safeErrorText hides function source leaked by structuredClone DataCloneError', () => {
+  const message = safeErrorText('() => { if (slotReleased) return; } could not be cloned.');
+  assert.equal(message, '内部数据处理异常，请重试');
+  assert.equal(message.includes('slotReleased'), false);
+});
