@@ -245,9 +245,9 @@
 
 ## 界面预览
 
-![红果短剧 9.4：沉浸刷剧播放界面](docs/screenshots/macos-v9.4-immersive.png)
+![红果短剧 9.9.1：发现短剧界面](docs/screenshots/macos-v9.9.1-discover.png)
 
-<p align="center"><sub>macOS 9.4 实拍：沉浸刷剧播放界面。截图中的短剧、弹幕与互动数据来自截取时的页面。</sub></p>
+<p align="center"><sub>macOS 9.9.1 实拍：发现短剧浏览界面。截图中的短剧与榜单数据来自截取时的页面。</sub></p>
 
 <details>
 <summary>观看 3 分钟功能介绍（基于 1.3，未包含后续更新）</summary>
