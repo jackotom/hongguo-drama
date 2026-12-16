@@ -11,6 +11,13 @@
 
 - 自下一版起，用户要求四平台云端构建成功后直接上传 Draft 附件，不再执行下载、播放、安装、重装、旧版升级等平台验收。Test、构建身份、产物完整性和校验材料仍保留。
 
+## 9.9 正式发行（2026-12-16）
+
+- 9.9 已于 2026-12-16 15:58:05（Asia/Shanghai）正式公开并设 Latest；内部 `9.9.0`、桌面构建 `9.9.1`，运行代码冻结 `4acc56f94fb11c346f8697dfd73b5ab9e5a8afb1`，标签 `v9.9`，Release ID `484422824`。
+- 本版新增本地媒体代理分块 LRU 缓存/并发 Range/预热/多线路竞速（`src/native/media-stream-cache.js`）、离线下载弹幕/评论 sidecar 与断链扫描重连（`src/native/offline-extras.js`）、一键播放诊断/回环代理修复/防火墙直达面板（`src/native/diagnostics.js` + `src/components/DiagnosticsSettings.jsx`）、内置 `node:sqlite` 单库持久化/损坏自愈/离线待同步队列（`src/native/sqlite-store.js` 并补齐 `portable-data.js` 白名单）、WebCodecs + WASM HEVC 双软解自动回退与好坏缓存（`src/softwareVideo.mjs`）、首次打开与沉浸刷剧统一 `1480 × 760` 大窗（`src/native/window-layout.js`）以及沉浸刷剧进度条下方 5 种画面铺放模式一键切换（适应窗口/铺满画面/拉伸铺满/实时同源虚化氛围铺满/保持宽度）。
+- Test `49746543839`、macOS arm64/x64 `49746548665`、Windows x64 构建归档 `49746556250`、Linux x64 AppImage 构建归档 `49746562205`、Draft 直传 `49748378712` 全部成功。Windows 与 Linux 按规则使用 `build_only=true` 未执行下载、播放、安装、重装或旧版升级验收。
+- Release 主动上传 12 份附件，共 `1,405,448,381` 字节；只含四平台二进制、更新清单和总 `SHA256SUMS.txt`，不主动上传源码包。
+
 ## 9.8 正式发行（2026-12-16）
 
 - 9.8 已于 2026-12-16 15:07:21（Asia/Shanghai）重新构建正式公开并设 Latest；内部 `9.8.0`、桌面构建 `9.8.1`，运行代码冻结 `dde628bc8329481f6d4d73494d395e69776725ff`，标签 `v9.8`，Release ID `484355477`。
