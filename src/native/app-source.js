@@ -930,24 +930,42 @@ async function fetchAppPlayUrlFresh(vid, options) {
             rememberPreferredRoute();
             return parsed;
         }
+        const duration = Number(model.video_duration);
+        const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
+            && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
+        const validateFallback = info => {
+            const fallbackDuration = Number(info?.video_duration);
+            if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
+                || Math.abs(fallbackDuration - duration) > 0.5) {
+                throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
+            }
+            return info;
+        };
         try {
             const parsed = parseAppPlayModel(model, vid, options, true);
+            const requestedQuality = normalizeDownloadQuality(options.quality);
+            const targetQuality = requestedQuality === 'auto'
+                ? (options.preferH264 === true ? '' : '1080p')
+                : (options.allowLowerQuality === true ? requestedQuality : '');
+            if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
+                const strictOptions = { ...options, quality: targetQuality, allowLowerQuality: false };
+                for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+                    try {
+                        const info = validateFallback(await readFallback(attempt));
+                        throwIfAborted(signal);
+                        const upgraded = parseAppPlayModel(info, vid, strictOptions, false);
+                        rememberPreferredRoute();
+                        return upgraded;
+                    } catch (fallbackError) {
+                        throwIfAborted(signal);
+                    }
+                }
+            }
             rememberPreferredRoute();
             return parsed;
         } catch (error) {
-            const duration = Number(model.video_duration);
             const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
-            if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback)
-                || typeof model.video_id !== 'string' || !model.video_id.trim()
-                || !Number.isFinite(duration) || duration <= 0 || !model.fallback_api) throw error;
-            const validateFallback = info => {
-                const fallbackDuration = Number(info?.video_duration);
-                if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
-                    || Math.abs(fallbackDuration - duration) > 0.5) {
-                    throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
-                }
-                return info;
-            };
+            if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback) || !canUseFallback) throw error;
             if (error.incompleteEncryptionMetadata) {
                 const info = validateFallback(await readFallback());
                 throwIfAborted(signal);
@@ -998,6 +1016,7 @@ async function resolveSdkAppPlayUrl(vid, options, onFailure) {
 function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata = inline, minimumPixels = 0) {
     const requestedQuality = normalizeDownloadQuality(options.quality);
     const allowLowerQuality = options.allowLowerQuality === true && requestedQuality !== 'auto';
+    const preferH264 = options.preferH264 === true;
     if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
     const compatibleRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
         const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
@@ -1012,7 +1031,12 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         && (row.codecRank !== 2 || (row.width > 0 && row.height > 0 && typeof info.video_id === 'string'
             && info.video_id.trim() && Number.isFinite(Number(info.video_duration)) && Number(info.video_duration) > 0)));
     const rows = compatibleRows.filter(row => allowLowerQuality || meetsDownloadQuality(row, requestedQuality)).sort((a, b) => {
-        if (requestedQuality === 'auto') return a.codecRank - b.codecRank || b.pixels - a.pixels;
+        if (requestedQuality === 'auto') {
+            if ((a.codecRank === 2) !== (b.codecRank === 2)) return Number(a.codecRank === 2) - Number(b.codecRank === 2);
+            return preferH264
+                ? a.codecRank - b.codecRank || b.pixels - a.pixels
+                : b.pixels - a.pixels || a.codecRank - b.codecRank;
+        }
         const aMeets = meetsDownloadQuality(a, requestedQuality), bMeets = meetsDownloadQuality(b, requestedQuality);
         if (aMeets !== bMeets) return Number(bMeets) - Number(aMeets);
         const aPixels = Math.min(a.width, a.height), bPixels = Math.min(b.width, b.height);
@@ -1064,7 +1088,7 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
                     variants.push({ url, contentKey, codec: selected.codec === 'bytevc1' ? 'hevc' : selected.codec,
                         source: 'app', sourceProvider: options.sourceProvider || 'official', vid,
                         userAgent: inline ? PLAYBACK_UA : VIDEO_UA, quality: allowLowerQuality ? (selected.width && selected.height ? `${Math.min(selected.width, selected.height)}p` : '') : requestedQuality === 'auto' ? selected.quality : requestedQuality,
-                        ...(requestedQuality === 'auto' ? {} : { width: selected.width, height: selected.height }) });
+                        ...(selected.width > 0 && selected.height > 0 ? { width: selected.width, height: selected.height } : {}) });
                     if (selected.codec === 'bytevc2') Object.assign(variants[variants.length - 1], {
                         width: selected.width, height: selected.height, duration: Number(info.video_duration),
                     });
