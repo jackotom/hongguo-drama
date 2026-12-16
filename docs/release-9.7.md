@@ -1,7 +1,9 @@
 # 红果短剧 9.7 发行记录
 
-- 公开版本：`9.7`（内部 `9.7.0`，桌面构建 `9.7.1`），标签 `v9.7`
-- 发行方式：GitHub Actions 四平台云端构建（macOS arm64 未签名、macOS x64 未签名、Windows x64、Linux x64 AppImage），Windows / Linux 按规则使用 `build_only=true`，构建完成后直传 Draft 附件。
+- 公开版本：`9.7`（内部 `9.7.0`，桌面构建 `9.7.1`），标签 `v9.7`，Release ID `484295250`
+- 正式公开时间：`2026-12-16 14:16:46`（Asia/Shanghai），冻结源码 `921d9434e41e137456481ba4e27961562e66fd4f`
+- 云端构建回执：Test `49724890823`、macOS arm64/x64 `49724893608`、Windows x64 `49724898563`（`build_only=true`）、Linux x64 AppImage `49724903636`（`build_only=true`）、Draft 直传 `49726031497`；共 12 份附件，`1,405,259,211` 字节。
+- 发行方式：GitHub Actions 四平台云端构建（macOS arm64 未签名、macOS x64 未签名、Windows x64、Linux x64 AppImage），Windows / Linux 按规则使用 `build_only=true`，构建完成后直传 Draft 附件并公开。
 
 ## 本版更新（9.6 → 9.7）
 
