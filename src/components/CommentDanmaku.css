@@ -1,6 +1,8 @@
 .comment-danmaku { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
 .comment-danmaku-item { position: absolute; top: 0; left: 0; white-space: nowrap; line-height: 1.25; font-family: "PingFang SC", "Microsoft YaHei", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000, 1px 0 2px #000, -1px 0 2px #000; will-change: transform; }
 .comment-danmaku-static .comment-danmaku-item { max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; will-change: auto; }
+.danmaku-emoji { display: inline-block; width: calc(16em / 14); height: calc(16em / 14); margin: 0 1px; vertical-align: calc(-3em / 14); line-height: calc(16 / 14); text-align: center; overflow: hidden; }
+.danmaku-emoji img { width: 100%; height: 100%; vertical-align: top; }
 .player-controls-danmaku { display: flex; align-items: center; gap: 2px; }
 .player-controls .danmaku-icon-button { flex: none; }
 .danmaku-symbol { position: relative; display: block; width: 18px; height: 20px; font-size: 16px; line-height: 18px; font-weight: 500; }

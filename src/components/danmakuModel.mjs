@@ -42,10 +42,30 @@ const DANMAKU_EMOJI = Object.freeze({
   拜拜: '👋', 鄙视: '😒', 难过: '😞', 撇嘴: '😕', 调皮: '😜', 做鬼脸: '😜',
   吐舌: '😛', 皱眉: '😣', 恐惧: '😨', 惊呆: '😮', 探究: '🧐', 机智: '🤓',
   顶帖: '🔝', 破涕为笑: '😂',
+  尬笑: '😅', 吐: '🤮', 敬礼: '🫡', 石化: '🗿', kiss: '💋', 懂了: '💡', 重拳出击: '👊',
+  你细品: '🧐', 赶稿中: '✍️', 注意: '⚠️', 码住: '📌', 学会了: '📚', 求爆更: '📣', 求关注: '🙏', 马上有福: '🐎',
 });
 
-export function danmakuDisplayText(value) {
-  return String(value ?? '').replace(/\[([^\[\]\r\n]{1,16})\]/g, (token, code) => DANMAKU_EMOJI[code.toLowerCase()] ?? token);
+// 红果官网 8662 表情编号。「马上有福」没有对应的网页图片，仅走 Unicode 回退。
+const HONGGUO_EMOJI = Object.freeze({
+  微笑: 1, 偷笑: 2, 笑: 3, 什么: 4, 害羞: 5, 爱慕: 6, 飞吻: 7, 奸笑: 8, 尬笑: 9, 思考: 10,
+  撇嘴: 11, 做鬼脸: 12, 酷: 13, 翻白眼: 14, 惊呆: 15, 震惊: 16, 送心: 17, 委屈: 18, 快哭了: 19, 笑哭: 20,
+  哭: 21, 大笑: 22, 舔屏: 23, 怒: 24, 捂脸: 25, 吐: 26, 恐惧: 27, 抓狂: 28, 敬礼: 29, 石化: 30,
+  ok: 31, 赞: 32, 爱心: 33, 伤心: 34, kiss: 35, 懂了: 36, 探究: 37, 重拳出击: 38, 吃瓜: 39, 盯: 40,
+  你细品: 41, 赶稿中: 42, 注意: 43, 饱了: 44, 码住: 45, 学会了: 46, 顶帖: 47, 求爆更: 48, 求关注: 49, 爽: 50,
+  鼓掌: 51, 没看够: 52, 送花: 53,
+});
+
+export function danmakuDisplayText(value, options) {
+  let removed = 0;
+  return String(value ?? '').replace(/\[([^\[\]\r\n]{1,16})\]/g, (token, code, index) => {
+    const name = code.toLowerCase();
+    if (!Object.hasOwn(DANMAKU_EMOJI, name)) return token;
+    const emoji = DANMAKU_EMOJI[name], id = HONGGUO_EMOJI[name];
+    if (id) options?.images?.push({ offset: index - removed, id, emoji });
+    removed += token.length - emoji.length;
+    return emoji;
+  });
 }
 
 export function commentIsBlocked(content, settings) {
@@ -77,11 +97,27 @@ export function groupDanmaku(items) {
   return groups;
 }
 
-export function danmakuText(content, count = 1) {
-  const display = danmakuDisplayText(content);
+export function danmakuText(content, count = 1, options) {
+  const display = danmakuDisplayText(content, options);
   const chars = Array.from(display);
   const text = chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : display;
   return count > 1 ? `${text} × ${count}` : text;
+}
+
+export function danmakuLine(content, count, fontSize) {
+  const line = content.includes('[') ? { images: [] } : {};
+  line.text = danmakuText(content, count, line);
+  // 截断可能落在多码位表情中间，只有完整的表情才替换为图片。
+  if (line.images) line.images = line.images.filter(({ emoji, offset }) => line.text.startsWith(emoji, offset));
+  line.width = danmakuWidth(line, fontSize);
+  return line;
+}
+
+export function danmakuWidth({ text, images }, fontSize) {
+  let width = (Array.from(text).length + 1) * fontSize;
+  // 用图片的实际占宽替代回退字符，与 .danmaku-emoji 同步。
+  for (const { emoji } of images || []) width += (16 / 14 - Array.from(emoji).length) * fontSize + 2;
+  return width;
 }
 
 export function appendCommentPage(feed, data, settings) {
@@ -182,10 +218,9 @@ export function advanceDanmaku(state, comments, elapsed, { width, height, settin
       count = comments.find(comment => comment.content === content)?.count || 1;
     }
     if (!content) return changed;
-    const text = danmakuText(content, count);
-    const textWidth = (Array.from(text).length + 1) * settings.fontSize;
-    const x = reducedMotion ? 12 : state.nextId === 0 ? Math.max(12, width - textWidth - 12) : width;
-    state.items.push({ id: state.nextId++, text, content, lane, x, y: top + lane * lineHeight, width: textWidth, age: 0 });
+    const line = danmakuLine(content, count, settings.fontSize);
+    const x = reducedMotion ? 12 : state.nextId === 0 ? Math.max(12, width - line.width - 12) : width;
+    state.items.push({ id: state.nextId++, ...line, content, lane, x, y: top + lane * lineHeight, age: 0 });
     state.cooldown = reducedMotion ? 6 : { sparse: 0.9, normal: 0.5, dense: 0.25 }[settings.density];
     changed = true;
   }
