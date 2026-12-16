@@ -8,6 +8,7 @@
     "Windows x64",
     "Linux x64 AppImage"
   ],
-  "status": "building",
-  "releaseAssets": "binaries-only"
+  "status": "released",
+  "releaseAssets": "binaries-only",
+  "frozenSha": "e89b2d8296c3f1676d35f39cfdbfd2209323557d"
 }
