@@ -1,4 +1,4 @@
-<!-- 9.8 target; historical credits retained. -->
+<!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
 ## 9.8 弹幕官方表情贡献（2026-12-16）
