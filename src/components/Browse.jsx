@@ -7,6 +7,7 @@ import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { Film, RefreshCw, ExternalLink, Download, Play, Check, X, Search } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
+import { applyTasteFilter } from './tasteFilter.mjs';
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
@@ -65,6 +66,9 @@ function Browse({ onNavigate, active = true }) {
   const [genre, setGenre] = useState('');
   const [page, setPage] = useState(1);
   const [completion, setCompletion] = useState('all');
+  const [sortOrder, setSortOrder] = useState('default');
+  const [tasteFilterOn, setTasteFilterOn] = useState(true);
+  const [tastePrefs, setTastePrefs] = useState({ preferTags: [], blockTags: [], dislikedIds: [] });
 
   const [results, setResults] = useState([]);
   const [meta, setMeta] = useState({ total: 0, totalPages: 0, genres: [] });
@@ -293,6 +297,26 @@ function Browse({ onNavigate, active = true }) {
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const apply = s => {
+      if (!s || typeof s !== 'object' || cancelled) return;
+      const hasPrefer = Object.hasOwn(s, 'taste_prefer_tags');
+      const hasBlock = Object.hasOwn(s, 'taste_block_tags');
+      const hasDisliked = Object.hasOwn(s, 'disliked_series_ids');
+      if (!hasPrefer && !hasBlock && !hasDisliked) return;
+      setTastePrefs(prev => ({
+        preferTags: hasPrefer ? (Array.isArray(s.taste_prefer_tags) ? s.taste_prefer_tags : []) : prev.preferTags,
+        blockTags: hasBlock ? (Array.isArray(s.taste_block_tags) ? s.taste_block_tags : []) : prev.blockTags,
+        dislikedIds: hasDisliked ? (Array.isArray(s.disliked_series_ids) ? s.disliked_series_ids : []) : prev.dislikedIds,
+      }));
+    };
+    window.electronAPI?.getSettings?.().then(apply).catch(() => {});
+    const onSettings = event => apply(event?.detail);
+    window.addEventListener('hongguo-playback-settings', onSettings);
+    return () => { cancelled = true; window.removeEventListener('hongguo-playback-settings', onSettings); };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -542,7 +566,14 @@ function Browse({ onNavigate, active = true }) {
 
   useDialogKeyboard(active && (!!detail || detailLoading), closeDetail, '.browse-drawer');
 
-  const visibleResults = completion === 'all' ? results : results.filter((item) => item.completion_status === completion);
+  const hasTasteRules = tastePrefs.preferTags.length > 0 || tastePrefs.blockTags.length > 0 || tastePrefs.dislikedIds.length > 0;
+  const visibleResults = useMemo(() => {
+    let list = completion === 'all' ? results : results.filter((item) => item.completion_status === completion);
+    if (tasteFilterOn && hasTasteRules) list = applyTasteFilter(list, tastePrefs);
+    if (sortOrder === 'episodes-desc') list = [...list].sort((a, b) => (Number(b.episode_count) || 0) - (Number(a.episode_count) || 0));
+    else if (sortOrder === 'episodes-asc') list = [...list].sort((a, b) => (Number(a.episode_count) || 9999) - (Number(b.episode_count) || 9999));
+    return list;
+  }, [completion, hasTasteRules, results, sortOrder, tasteFilterOn, tastePrefs]);
   // Keep the label and navigation anchored to the cards that actually loaded.
   const displayedPage = meta.page || page;
   const totalPages = meta.totalPages || 0;
@@ -637,12 +668,35 @@ function Browse({ onNavigate, active = true }) {
           <option value="completed">{t("已完结")}</option>
           <option value="ongoing">{t("更新中")}</option>
         </select>
+        <label htmlFor="browse-sort">{t("排序")}</label>
+        <select id="browse-sort" className="input-field" value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
+          <option value="default">{t("默认顺序")}</option>
+          <option value="episodes-desc">{t("集数较多")}</option>
+          <option value="episodes-asc">{t("集数精简")}</option>
+        </select>
+        {hasTasteRules && (
+          <label className="browse-taste-toggle">
+            <input type="checkbox" checked={tasteFilterOn} onChange={event => setTasteFilterOn(event.target.checked)} />
+            <span>{t("应用口味偏好过滤")}</span>
+          </label>
+        )}
         <span id="browse-completion-hint">{t("仅筛选当前页；状态未注明的剧集只在“全部”显示。")}</span>
-        {completion !== 'all' && <span role="status">{t("本页 ")}{t(visibleResults.length)} / {t(results.length)}{t(" 部")}</span>}
+        {(completion !== 'all' || (tasteFilterOn && hasTasteRules && visibleResults.length !== results.length)) && <span role="status">{t("本页 ")}{t(visibleResults.length)} / {t(results.length)}{t(" 部")}</span>}
       </div>
       {mobile && <p className="browse-source-note">{t("再点分类或题材可换一批；热播榜保持来源热度顺序。App与官网片单可能不同。")}</p>}
       </FilterContainer>
-      {!loading && !error && results.length > 0 && visibleResults.length === 0 && <div className="browse-filter-empty" role="status"><p>{t("本页没有明确标记为")}{t(completion === 'completed' ? '已完结' : '更新中')}{t("的剧集。")}</p><button className="btn btn-outline" onClick={() => setCompletion('all')}>{t("显示本页全部")}</button></div>}
+      {!loading && !error && results.length > 0 && visibleResults.length === 0 && (
+        <div className="browse-filter-empty" role="status">
+          <p>
+            {completion === 'all' && tasteFilterOn && hasTasteRules
+              ? t('本页剧集均已被口味偏好过滤隐藏。')
+              : completion !== 'all' && tasteFilterOn && hasTasteRules
+                ? t('当前筛选与口味偏好下本页没有可显示的剧集。')
+                : <>{t('本页没有明确标记为')}{t(completion === 'completed' ? '已完结' : '更新中')}{t('的剧集。')}</>}
+          </p>
+          <button className="btn btn-outline" onClick={() => { setCompletion('all'); setTasteFilterOn(false); }}>{t('显示本页全部')}</button>
+        </div>
+      )}
 
       {error && results.length > 0 && <div className="alert alert-error browse-update-error" role="alert">
         <span>{t(error)}</span><button className="btn btn-outline btn-sm" disabled={loading || sourcesLoading} onClick={retryList}>{t("重试")}</button>

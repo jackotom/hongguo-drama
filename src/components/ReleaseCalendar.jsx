@@ -12,7 +12,34 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
   const [library, setLibrary] = useState(readLocalLibrary);
   const [chosenMonth, setChosenMonth] = useState('');
   const [catalogCovers, setCatalogCovers] = useState(() => new Map());
+  const [reservedIds, setReservedIds] = useState(() => new Set());
+  const [reserveNotice, setReserveNotice] = useState('');
+  const [reserveBusyId, setReserveBusyId] = useState('');
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
+  useEffect(() => {
+    if (!active || !window.electronAPI?.getAccountReservations) return undefined;
+    let cancelled = false;
+    const syncReservations = () => {
+      window.electronAPI.getAccountReservations({ online: false, offset: 0 }).then(res => {
+        if (cancelled) return;
+        if (!res?.success || !res.signedIn || !Array.isArray(res.items)) {
+          setReservedIds(new Set());
+          return;
+        }
+        setReservedIds(new Set(res.items.map(item => String(item.series_id || item.reservationId || '')).filter(Boolean)));
+      }).catch(() => {});
+    };
+    syncReservations();
+    const unsub = window.electronAPI?.onAccountUpdated?.(payload => {
+      if (cancelled) return;
+      if (payload?.signedIn === false) setReservedIds(new Set());
+      else syncReservations();
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [active]);
   useEffect(() => {
     if (!library.items.some(item => !item.cover) || !window.electronAPI?.getSeriesList) return;
     let cancelled = false;
@@ -30,10 +57,36 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
   const days = [...new Set(monthItems.map(item => item.date))];
   const undated = filtered.filter(item => !item.date);
   const favoritesCount = rows.filter(item => item.favorite).length;
+  const toggleReserve = async item => {
+    if (!window.electronAPI?.setSeriesReservation || reserveBusyId) return;
+    const id = String(item.id);
+    const nextReserved = !reservedIds.has(id);
+    setReserveBusyId(id);
+    setReserveNotice('');
+    try {
+      const res = await window.electronAPI.setSeriesReservation({ itemId: id, reserved: nextReserved });
+      if (!res?.success) throw new Error(res?.error || '预约操作失败，请先登录红果账号');
+      setReservedIds(prev => {
+        const next = new Set(prev);
+        if (nextReserved) next.add(id); else next.delete(id);
+        return next;
+      });
+      setReserveNotice(nextReserved ? t('已预约《{0}》', [item.title]) : t('已取消预约《{0}》', [item.title]));
+    } catch (failure) {
+      setReserveNotice(failure.message || '预约操作失败，请先登录红果账号');
+    } finally {
+      setReserveBusyId('');
+    }
+  };
+
   const row = item => <li key={item.id} className="release-row">
     <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
     <div className="release-title"><strong>{item.title}</strong><span>{t(item.date ? `首次公开 ${item.date}` : '暂无首次公开时间')}</span></div>
     <div className="release-row-actions">
+      {/^\d{6,30}$/.test(String(item.id)) && window.electronAPI?.setSeriesReservation && (
+        <button type="button" className="btn btn-sm btn-outline" disabled={reserveBusyId === String(item.id)} aria-pressed={reservedIds.has(String(item.id))}
+          onClick={() => toggleReserve(item)}>{t(reservedIds.has(String(item.id)) ? '已预约' : '预约')}</button>
+      )}
       <button type="button" className="btn btn-sm btn-outline" aria-label={t(`${item.favorite ? '取消收藏' : '收藏'}《${item.title}》`)} aria-pressed={item.favorite} onClick={() => setLibrary(saveLocalSeries({ id: item.id, title: item.title, favorite: !item.favorite }))}>{t(item.favorite ? '已收藏' : '收藏')}</button>
       <button type="button" className="btn btn-sm btn-outline" aria-label={t(`移除《${item.title}》`)} title={t("仅移除本机收藏与日历记录，不删除视频文件")} onClick={() => setLibrary(removeLocalSeries(item.id))}>{t("移除")}</button>
       <button type="button" className="btn btn-sm" disabled={!onPlay || !!opening || !active} aria-label={t(`播放《${item.title}》`)} onClick={() => onPlay?.({ seriesId: item.id, title: item.title })}>{t(opening === item.id ? '打开中…' : '播放')}</button>
@@ -56,6 +109,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
     </div>
     {filter !== 'official' && <>
         <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{dated.length > 0 ? ` · ${dated[dated.length - 1].date} 至 ${dated[0].date}` : ''}{t("。按北京时间显示，不是完整上新排期。")}</p>
+        {reserveNotice && <p className="release-coverage" role="status">{t(reserveNotice)}</p>}
         {library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
         {!library.error && !filtered.length && <div className="release-empty"><h3>{t(filter === 'favorite' ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t("前往「发现短剧」打开官方短剧，展开「公开剧评」读取首次公开日期；也可以点「收藏到本机」，留待下次观看。")}</p></div>}
         {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul>{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}

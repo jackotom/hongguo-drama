@@ -1,8 +1,29 @@
 const axios = require('axios');
+const crypto = require('node:crypto');
 const { readRouterData, publicMetadata } = require('./catalog');
 const { normalizeCoverUrl } = require('./cover-url');
+const { preserveLargeJsonIntegers } = require('./app-source');
+const danmakuSign = require('./danmaku-sign');
 const SITE = 'https://hongguoduanju.com';
+const APP_COMMENT_BASE = 'https://api5-normal-sinfonlineb.fqnovel.com';
+const APP_COMMENT_UA =
+  'com.phoenix.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; ' +
+  'Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+const MISSING_ROUTER_DATA_RE = /来源页面未返回目录数据|来源目录数据不完整/;
+const REQUEST_HEADERS = {
+  'User-Agent': UA,
+  Referer: `${SITE}/`,
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+};
+let appCommentDevice = null;
+const getAppCommentDevice = () => {
+  if (!appCommentDevice) {
+    appCommentDevice = { deviceId: danmakuSign.newDeviceId(), installId: danmakuSign.newDeviceId() };
+  }
+  return appCommentDevice;
+};
 const cache = new Map();
 const pending = new Map();
 const count = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
@@ -12,10 +33,16 @@ function reviews(value, max = 50) {
   return { total: count(value?.total_count), items: (Array.isArray(value?.reviews) ? value.reviews : [])
     .filter(item => typeof item?.content === 'string' && item.content.trim()).slice(0, max).map(item => {
       const created = count(item.create_time);
-      return { author: typeof item.user_name === 'string' ? item.user_name.slice(0, 200) : '',
+      const commentId = /^\d{5,30}$/.test(String(item.comment_id || item.id || '').trim()) ? String(item.comment_id || item.id).trim() : '';
+      const userId = /^\d{5,30}$/.test(String(item.user_id || item.author_id || '').trim()) ? String(item.user_id || item.author_id).trim() : '';
+      return {
+        author: typeof item.user_name === 'string' ? item.user_name.slice(0, 200) : '',
         avatar: normalizeCoverUrl(typeof item.user_avatar === 'string' ? item.user_avatar.slice(0, 4096) : ''),
         content: item.content.slice(0, 20000), created_at: created ? created * (created < 1e12 ? 1000 : 1) : null,
-        likes: count(item.digg_count), rating: count(item.rating) };
+        likes: count(item.digg_count), rating: count(item.rating),
+        ...(commentId ? { comment_id: commentId } : {}),
+        ...(userId ? { user_id: userId } : {}),
+      };
     }) };
 }
 
@@ -37,26 +64,164 @@ function parsePublicDetails(html, seriesId, vid = '', options = {}) {
     sourceUrl: vid ? `${SITE}/player/${seriesId}/${vid}` : `${SITE}/detail?series_id=${seriesId}` };
 }
 
+function parseAppCommentList(payload, max = 50) {
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  const list = Array.isArray(data.data_list) ? data.data_list : [];
+  const total = count(data.common_list_info?.total);
+  const items = [];
+  for (const row of list) {
+    const comment = row?.comment;
+    if (!comment || typeof comment !== 'object') continue;
+    const common = comment.common && typeof comment.common === 'object' ? comment.common : {};
+    if (common.status !== undefined && String(common.status) !== '1') continue;
+    const text = typeof common.content?.text === 'string' ? common.content.text.trim() : '';
+    if (!text) continue;
+    const userInfo = common.user_info && typeof common.user_info === 'object' ? common.user_info : {};
+    const base = userInfo.base_info && typeof userInfo.base_info === 'object' ? userInfo.base_info : {};
+    const stat = comment.stat && typeof comment.stat === 'object' ? comment.stat : {};
+    const created = count(common.create_timestamp ?? common.create_time);
+    const commentId = /^\d{5,30}$/.test(String(comment.comment_id || '').trim()) ? String(comment.comment_id).trim() : '';
+    const userId = /^\d{5,30}$/.test(String(userInfo.user_id || base.user_id || '').trim())
+      ? String(userInfo.user_id || base.user_id).trim() : '';
+    items.push({
+      author: typeof base.user_name === 'string' ? base.user_name.slice(0, 200) : '',
+      avatar: normalizeCoverUrl(typeof (base.user_avatar || base.expand_user_avatar) === 'string'
+        ? String(base.user_avatar || base.expand_user_avatar).slice(0, 4096) : ''),
+      content: text.slice(0, 20000),
+      created_at: created ? created * (created < 1e12 ? 1000 : 1) : null,
+      likes: count(stat.digg_count),
+      rating: null,
+      reply_count: count(stat.reply_count) || 0,
+      ...(commentId ? { comment_id: commentId } : {}),
+      ...(userId ? { user_id: userId } : {}),
+    });
+    if (items.length >= max) break;
+  }
+  return { total: total ?? items.length, items };
+}
+
+async function fetchAppComments(seriesId, vid = '', { limit = 50, transport = axios.post } = {}) {
+  const groupId = vid || seriesId;
+  const stampMs = Date.now();
+  const stamp = Math.floor(stampMs / 1000);
+  const nonce = crypto.randomBytes(danmakuSign.NONCE_BYTES);
+  const { deviceId, installId } = getAppCommentDevice();
+  const rawQuery = danmakuSign.buildQuery({ stampMs, deviceId, installId });
+  const url = `${APP_COMMENT_BASE}/novel/commentapi/comment/list/${encodeURIComponent(groupId)}/v1/?${rawQuery}`;
+  const body = {
+    comment_source: 4,
+    server_channel: 18,
+    group_id: groupId,
+    group_type: 30,
+    comment_type: 4,
+    sort: 1,
+    count: Math.max(10, Math.min(50, Number(limit) || 20)),
+    cursor: '',
+    aid: 8662,
+    compliance_status: 0,
+    business_param: { book_id: seriesId, need_count: true, req_type: 0, insert_comment_ids: [] },
+  };
+  const response = await transport(url, JSON.stringify(body), {
+    timeout: 10000,
+    signal: AbortSignal.timeout(10000),
+    maxRedirects: 0,
+    responseType: 'text',
+    transformResponse: [data => data],
+    maxContentLength: 4 * 1024 * 1024,
+    headers: {
+      'User-Agent': APP_COMMENT_UA,
+      Accept: 'application/json',
+      'X-XS-From-Web': '0',
+      'Sdk-Version': '2',
+      'Content-Type': 'application/json; charset=utf-8',
+      'Comment-Source': '4',
+      'Server-Channel': '18',
+      ...danmakuSign.signCommentHeaders({ rawQuery, stamp, nonce }),
+    },
+  });
+  const payload = typeof response?.data === 'string'
+    ? JSON.parse(preserveLargeJsonIntegers(response.data, ['comment_id', 'reply_id', 'user_id', 'author_id', 'group_id', 'book_id']))
+    : response?.data;
+  if (!payload || (payload.code !== undefined && Number(payload.code) !== 0)) {
+    throw new Error('App 评论接口暂时不可用');
+  }
+  const parsed = parseAppCommentList(payload, limit);
+  return {
+    success: true,
+    series_id: seriesId,
+    episode_id: vid || null,
+    episode_label: '',
+    completion_status: 'unknown',
+    published_at: null,
+    description: '',
+    cover: '',
+    rating: null,
+    rating_count: null,
+    like_count: null,
+    favorite_count: null,
+    reviews: parsed,
+    episode_reviews: vid ? parsed : null,
+    episode_like_count: null,
+    sourceUrl: `${SITE}/detail?series_id=${seriesId}`,
+    via: 'app',
+  };
+}
+
 async function fetchPublicDetails(seriesId, vid = '', options = {}) {
   seriesId = String(seriesId || '');
   vid = String(vid || '');
   const reviewsLimit = Number.isInteger(options.reviewsLimit) && options.reviewsLimit > 0 ? options.reviewsLimit : 50;
+  const allowAppFallback = options.allowAppFallback === true;
   if (!/^\d{6,30}$/.test(seriesId) || (vid && !/^\d{6,30}$/.test(vid))) return { success: false, error: '仅支持有效的红果剧集和分集编号' };
   const url = vid ? `${SITE}/player/${seriesId}/${vid}` : `${SITE}/detail?series_id=${seriesId}`;
-  const cacheKey = `${url}#r${reviewsLimit}`;
+  const cacheKey = `${url}#r${reviewsLimit}${allowAppFallback ? '#app' : ''}`;
   if (cache.get(cacheKey)?.expires > Date.now()) return cache.get(cacheKey).data;
   if (pending.has(cacheKey)) return pending.get(cacheKey);
   const request = (async () => {
     try {
       // Axios defaults preserve the app's configured proxy; no cookies or account headers are added.
-      const response = await axios.get(url, { timeout: 10000, signal: AbortSignal.timeout(10000),
+      const fetchOnce = async targetUrl => axios.get(targetUrl, {
+        timeout: 10000, signal: AbortSignal.timeout(10000),
         maxRedirects: 0, responseType: 'text', maxContentLength: 8 * 1024 * 1024,
-        headers: { 'User-Agent': UA, Referer: `${SITE}/` } });
-      const data = parsePublicDetails(response.data, seriesId, vid, { reviewsLimit });
+        headers: REQUEST_HEADERS,
+      });
+      let data;
+      let lastParseError = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 350));
+        const response = await fetchOnce(url);
+        try {
+          data = parsePublicDetails(response.data, seriesId, vid, { reviewsLimit });
+          lastParseError = null;
+          break;
+        } catch (parseError) {
+          lastParseError = parseError;
+          if (!MISSING_ROUTER_DATA_RE.test(String(parseError?.message || ''))) throw parseError;
+        }
+      }
+      if (!data && vid && lastParseError && MISSING_ROUTER_DATA_RE.test(String(lastParseError.message || ''))) {
+        // 单集页偶发无 _ROUTER_DATA 时回退整剧详情页，避免评论区直接报错空屏。
+        const fallbackUrl = `${SITE}/detail?series_id=${seriesId}`;
+        const fallbackResp = await fetchOnce(fallbackUrl);
+        const fallbackData = parsePublicDetails(fallbackResp.data, seriesId, '', { reviewsLimit });
+        data = { ...fallbackData, episode_id: vid, episode_reviews: fallbackData.reviews };
+      } else if (!data && lastParseError) {
+        throw lastParseError;
+      }
       cache.set(cacheKey, { expires: Date.now() + 30000, data });
       if (cache.size > 64) cache.delete(cache.keys().next().value);
       return data;
     } catch (error) {
+      if (allowAppFallback) {
+        try {
+          const appData = await fetchAppComments(seriesId, vid, { limit: reviewsLimit, transport: options.appTransport });
+          cache.set(cacheKey, { expires: Date.now() + 30000, data: appData });
+          if (cache.size > 64) cache.delete(cache.keys().next().value);
+          return appData;
+        } catch (_) {
+          // App 评论回退失败时保留原始官网错误提示
+        }
+      }
       if (vid && error.response?.status === 302) {
         try {
           const redirect = new URL(error.response.headers?.location, SITE);
@@ -68,12 +233,16 @@ async function fetchPublicDetails(seriesId, vid = '', options = {}) {
           }
         } catch (_) {}
       }
+      const safeMsg = String(error?.message || '公开评论加载失败')
+        .replace(/https?:\/\/\S+/gi, '[地址]')
+        .replace(/(?:cookie|authorization|x-tt-token)\s*:\s*[^\r\n]+/gi, '[已隐藏]')
+        .slice(0, 160);
       return { success: false, sourceUrl: url, error: ['ECONNABORTED', 'ERR_CANCELED'].includes(error.code)
-        ? '公开评论加载超时，请重试' : error.response ? `公开评论加载失败（HTTP ${error.response.status}）` : error.message };
+        ? '公开评论加载超时，请重试' : error.response ? `公开评论加载失败（HTTP ${error.response.status}）` : safeMsg };
     } finally { pending.delete(cacheKey); }
   })();
   pending.set(cacheKey, request);
   return request;
 }
 
-module.exports = { fetchPublicDetails, parsePublicDetails };
+module.exports = { fetchPublicDetails, parsePublicDetails, parseAppCommentList, fetchAppComments };

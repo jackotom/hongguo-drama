@@ -11,7 +11,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 function harness(props,getPublicDetails,initialLibrary={items:[]}){
  let cursor=0,tree;const slots=[],effects=[];
- const react={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),useId:()=> 'community-fixture',useState(initial){const at=cursor++;if(!(at in slots))slots[at]=typeof initial==='function'?initial():initial;return[slots[at],value=>{slots[at]=typeof value==='function'?value(slots[at]):value;}];},useEffect(effect,deps){const at=cursor++,previous=slots[at];if(!previous||deps.some((value,index)=>value!==previous.deps[index])){previous?.cleanup?.();slots[at]={deps};effects.push(()=>slots[at].cleanup=effect());}}};
+ const react={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),useId:()=> 'community-fixture',useRef(initial){const at=cursor++;if(!(at in slots))slots[at]={current:initial};return slots[at];},useState(initial){const at=cursor++;if(!(at in slots))slots[at]=typeof initial==='function'?initial():initial;return[slots[at],value=>{slots[at]=typeof value==='function'?value(slots[at]):value;}];},useEffect(effect,deps){const at=cursor++,previous=slots[at];if(!previous||deps.some((value,index)=>value!==previous.deps[index])){previous?.cleanup?.();slots[at]={deps};effects.push(()=>slots[at].cleanup=effect());}}};
  const library={...initialLibrary,items:[...initialLibrary.items]};
  const module={exports:{}};
  const saveLocalSeries=patch=>{

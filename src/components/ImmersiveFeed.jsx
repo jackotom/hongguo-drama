@@ -16,6 +16,7 @@ import {
   wheelFeedAction,
 } from './immersiveFeedModel.mjs';
 import { Bookmark, Download, Film, Heart, Maximize2, MessageSquare, Minimize2, RefreshCw, Share2, Sparkles, X } from './icons';
+import { applyTasteFilter } from './tasteFilter.mjs';
 import './ImmersiveFeed.css';
 
 const HIDDEN_KEY = 'hongguo:immersive-hidden:v1';
@@ -88,6 +89,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [publicLoading, setPublicLoading] = useState(false);
   const [publicError, setPublicError] = useState('');
   const [commentRetry, setCommentRetry] = useState(0);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentSending, setCommentSending] = useState(false);
+  const [localComments, setLocalComments] = useState([]);
+  const [tastePrefs, setTastePrefs] = useState({ preferTags: [], blockTags: [], dislikedIds: [] });
   const listController = useRef(null);
   const playController = useRef(null);
   const feedRef = useRef(null);
@@ -114,10 +119,11 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const offset = ((guessSeed % items.length) + items.length) % items.length;
     return [...items.slice(offset), ...items.slice(0, offset)];
   }, [guessSeed, items, tab]);
-  const visibleItems = useMemo(
-    () => filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds),
-    [followedItems, hiddenIds, orderedItems, tab],
-  );
+  const visibleItems = useMemo(() => {
+    const base = filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds);
+    if (tab === 'follow') return base;
+    return applyTasteFilter(base, tastePrefs);
+  }, [followedItems, hiddenIds, orderedItems, tab, tastePrefs]);
   const currentIndex = playing ? visibleItems.findIndex(item => item.series_id === target?.seriesId) : -1;
   const selected = visibleItems[currentIndex >= 0 ? currentIndex : index] || null;
   const favorite = !!selected && library.items.some(item => item.id === selected.series_id && item.favorite);
@@ -137,6 +143,30 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const likeCount = publicLikeCount == null ? null : publicLikeCount + (episodeLiked ? 1 : 0);
 
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
+  useEffect(() => {
+    let cancelled = false;
+    const applySettings = s => {
+      if (!s || typeof s !== 'object' || cancelled) return;
+      const hasPrefer = Object.hasOwn(s, 'taste_prefer_tags');
+      const hasBlock = Object.hasOwn(s, 'taste_block_tags');
+      const hasDisliked = Object.hasOwn(s, 'disliked_series_ids');
+      if (!hasPrefer && !hasBlock && !hasDisliked) return;
+      setTastePrefs(prev => ({
+        preferTags: hasPrefer ? (Array.isArray(s.taste_prefer_tags) ? s.taste_prefer_tags : []) : prev.preferTags,
+        blockTags: hasBlock ? (Array.isArray(s.taste_block_tags) ? s.taste_block_tags : []) : prev.blockTags,
+        dislikedIds: hasDisliked ? (Array.isArray(s.disliked_series_ids) ? s.disliked_series_ids : []) : prev.dislikedIds,
+      }));
+    };
+    window.electronAPI?.getSettings?.().then(applySettings).catch(() => {});
+    const onSettings = event => {
+      const detail = event?.detail;
+      applySettings(detail);
+      if (detail?.__clearedDisliked) setHiddenIds(new Set());
+    };
+    window.addEventListener('hongguo-playback-settings', onSettings);
+    return () => { cancelled = true; window.removeEventListener('hongguo-playback-settings', onSettings); };
+  }, []);
+  useEffect(() => { setCommentDraft(''); }, [selected?.series_id]);
   useEffect(() => { onStageChange?.(stageMode); }, [onStageChange, stageMode]);
   useEffect(() => () => onStageChange?.(false), [onStageChange]);
   useEffect(() => { itemsRef.current = items; }, [items]);
@@ -165,7 +195,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     onTargetChange?.(null);
   }, [currentIndex, index, onTargetChange, playing]);
   useEffect(() => {
-    if (!active || !selected) return undefined;
+    if (!active || !selected || (playing && !episodeId)) return undefined;
     const controller = new AbortController();
     setPublicLoading(true);
     setPublicError('');
@@ -191,7 +221,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       }
     })();
     return () => controller.abort();
-  }, [active, commentRetry, episodeId, publicKey, selected?.series_id, selected?.series_title, selected?.cover]);
+  }, [active, commentRetry, episodeId, playing, publicKey, selected?.series_id, selected?.series_title, selected?.cover]);
 
   const loadList = useCallback(async (forceRefresh = false) => {
     if (!active || tab === 'follow') return;
@@ -524,10 +554,48 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const copyShare = async () => {
     if (!selected) return;
     try {
-      await navigator.clipboard.writeText(officialShareUrl(selected.series_id));
+      let text = officialShareUrl(selected.series_id);
+      if (window.electronAPI?.generateShareLink) {
+        const res = await window.electronAPI.generateShareLink({
+          seriesId: selected.series_id,
+          seriesTitle: selected.series_title,
+          vidIndex: episodeIndex,
+        });
+        if (res?.success && res.url) text = selected.series_title ? `《${selected.series_title}》 ${res.url}` : res.url;
+      }
+      await navigator.clipboard.writeText(text);
       setNotice('分享链接已复制');
     } catch {
       setNotice('复制失败，请重试');
+    }
+  };
+
+  const submitImmersiveComment = async event => {
+    event?.preventDefault?.();
+    const content = commentDraft.trim();
+    if (!selected || !content || commentSending || !window.electronAPI?.publishAccountInteraction) return;
+    setCommentSending(true);
+    try {
+      const res = await window.electronAPI.publishAccountInteraction({
+        kind: 'comments',
+        seriesId: selected.series_id,
+        videoId: episodeId || selected.series_id,
+        text: content,
+      });
+      if (!res?.success) throw new Error(res?.error || '发表评论失败，请先登录红果账号');
+      setLocalComments(prev => [{
+        series_id: selected.series_id,
+        author: t('我'),
+        content,
+        created_at: Date.now(),
+        likes: 0,
+      }, ...prev]);
+      setCommentDraft('');
+      setNotice('评论已发送');
+    } catch (failure) {
+      setNotice(failure.message || '发表评论失败，请先登录红果账号');
+    } finally {
+      setCommentSending(false);
     }
   };
 
@@ -546,13 +614,25 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const id = String(selected.series_id);
     const nextHidden = new Set(hiddenIds);
     nextHidden.add(id);
+    const nextDislikedIds = [...new Set([id, ...(tastePrefs.dislikedIds || [])])].slice(0, 300);
+    const nextTastePrefs = { ...tastePrefs, dislikedIds: nextDislikedIds };
     const sourceItems = tab === 'follow' ? followedItems : orderedItems;
-    const nextItems = filterHiddenItems(sourceItems, nextHidden);
+    const filteredBase = filterHiddenItems(sourceItems, nextHidden);
+    const nextItems = tab === 'follow' ? filteredBase : applyTasteFilter(filteredBase, nextTastePrefs);
     const nextIndex = Math.min(index, Math.max(0, nextItems.length - 1));
     const nextItem = nextItems[nextIndex];
     if (nextItem && playing && !await startItem(nextItem, nextIndex)) return;
     setHiddenIds(nextHidden);
     writeHiddenIds(nextHidden);
+    window.electronAPI?.dislikeSeries?.(id, true).catch(() => {});
+    setTastePrefs(nextTastePrefs);
+    window.dispatchEvent(new CustomEvent('hongguo-playback-settings', {
+      detail: {
+        taste_prefer_tags: nextTastePrefs.preferTags,
+        taste_block_tags: nextTastePrefs.blockTags,
+        disliked_series_ids: nextDislikedIds,
+      },
+    }));
     setIndex(nextIndex);
     if (!nextItem) {
       setPlaying(false);
@@ -567,6 +647,16 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const next = new Set();
     setHiddenIds(next);
     writeHiddenIds(next);
+    setTastePrefs(prev => ({ ...prev, dislikedIds: [] }));
+    window.electronAPI?.saveSettings?.({ disliked_series_ids: [] }).catch(() => {});
+    window.dispatchEvent(new CustomEvent('hongguo-playback-settings', {
+      detail: {
+        taste_prefer_tags: tastePrefs.preferTags,
+        taste_block_tags: tastePrefs.blockTags,
+        disliked_series_ids: [],
+        __clearedDisliked: true,
+      },
+    }));
     setIndex(0);
   };
 
@@ -636,7 +726,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         <button type="button" className={episodeLiked ? 'active' : ''} aria-pressed={episodeLiked} disabled={!episodeId} onClick={toggleLike}>
           <Heart size={22} /><span>{t(episodeLiked ? '已点赞' : '点赞')}</span>{likeCount > 0 && <small>{formatCount(likeCount)}</small>}
         </button>
-        <button type="button" onClick={() => setCommentsOpen(true)}>
+        <button type="button" onClick={() => {
+          setCommentsOpen(true);
+          if (!publicLoading && (publicError || !publicDetails)) setCommentRetry(value => value + 1);
+        }}>
           <MessageSquare size={22} /><span>{t('评论')}</span>{commentTotal > 0 && <small>{formatCount(commentTotal)}</small>}
         </button>
         <button type="button" onClick={downloadCurrent} disabled={!playing || resolving} title={playing ? t('下载当前集') : t('播放后可下载当前集')}>
@@ -676,8 +769,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
           <span>{t(publicError)}</span>
           <button type="button" onClick={() => setCommentRetry(value => value + 1)}>{t('重试')}</button>
         </div>}
-        {!publicLoading && !publicError && !commentItems.length && <p className="immersive-comment-status">{t('本集暂无可显示的公开评论')}</p>}
-        {commentItems.map((item, itemIndex) => {
+        {!publicLoading && !publicError && !commentItems.length && !localComments.some(item => item.series_id === selected.series_id) && <p className="immersive-comment-status">{t('本集暂无可显示的公开评论')}</p>}
+        {[...localComments.filter(item => item.series_id === selected.series_id), ...commentItems].map((item, itemIndex) => {
           const author = typeof item.author === 'string' && item.author.trim() ? item.author.trim() : t('公开用户');
           const likes = Number.isFinite(item.likes) ? item.likes : Number.isFinite(item.like_count) ? item.like_count : null;
           return <article className="immersive-comment" key={`${item.created_at || ''}:${itemIndex}`}>
@@ -693,10 +786,14 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
           {t('官网仅展示部分公开评论，更多评论请到红果 App 查看。')}
         </p>}
       </div>
-      <div className="immersive-comment-compose">
-        <textarea disabled aria-label={t('评论输入')} placeholder={t('公开评论只读，发送功能暂未接入')} />
-        <button type="button" disabled>{t('发送')}</button>
-      </div>
+      <form className="immersive-comment-compose" onSubmit={submitImmersiveComment}>
+        <textarea aria-label={t('评论输入')} maxLength={500} value={commentDraft} disabled={commentSending || !window.electronAPI?.publishAccountInteraction}
+          placeholder={t(window.electronAPI?.publishAccountInteraction ? '发表评论（需已登录红果账号）…' : '公开评论只读')}
+          onChange={event => setCommentDraft(event.target.value)} />
+        <button type="submit" disabled={commentSending || !commentDraft.trim() || !window.electronAPI?.publishAccountInteraction}>
+          {t(commentSending ? '发送中…' : '发送')}
+        </button>
+      </form>
     </aside>}
   </section>;
 }

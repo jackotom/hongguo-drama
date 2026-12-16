@@ -25,6 +25,8 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyRow, setBusyRow] = useState('');
+  const [folderEditor, setFolderEditor] = useState(null); // { mode: 'create' | 'rename', folderId?: string, name: string }
+  const [folderBusy, setFolderBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef(0);
@@ -173,6 +175,56 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
     try { await loadFavorites(); } finally { setBusy(false); }
   };
 
+  const selectedFolderObj = useMemo(() => {
+    if (!favoriteFolder.startsWith('folder:')) return null;
+    const id = favoriteFolder.slice(7);
+    return availableFolders.find(folder => String(folder.folder_id) === id) || null;
+  }, [availableFolders, favoriteFolder]);
+
+  const submitFolderEditor = async event => {
+    event?.preventDefault?.();
+    const name = String(folderEditor?.name || '').trim();
+    if (!folderEditor || !name || folderBusy) return;
+    setFolderBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = folderEditor.mode === 'rename'
+        ? await window.electronAPI.renameAccountFolder?.(folderEditor.folderId, name)
+        : await window.electronAPI.createAccountFolder?.(name);
+      if (!result?.success) throw new Error(result?.error || '收藏夹操作失败');
+      setFolderEditor(null);
+      if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
+      else await loadFavorites();
+      setNotice(folderEditor.mode === 'rename' ? t('已重命名收藏夹“{0}”', [name]) : t('已新建收藏夹“{0}”', [name]));
+    } catch (failure) {
+      setError(failure.message || '收藏夹操作失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const deleteSelectedFolder = async () => {
+    if (!selectedFolderObj || folderBusy) return;
+    if (window.confirm && !window.confirm(t('确定删除收藏夹“{0}”吗？删除后其中的短剧会移出该收藏夹。', [selectedFolderObj.folder_name]))) return;
+    setFolderBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await window.electronAPI.deleteAccountFolders?.([selectedFolderObj.folder_id]);
+      if (!result?.success) throw new Error(result?.error || '删除收藏夹失败');
+      setFavoriteFolder('all');
+      setFolderEditor(null);
+      if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
+      else await loadFavorites();
+      setNotice(t('已删除收藏夹“{0}”', [selectedFolderObj.folder_name]));
+    } catch (failure) {
+      setError(failure.message || '删除收藏夹失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const renderRow = row => {
     const folderNames = favoriteFolderNames(row);
     const membership = sourceMembership(row);
@@ -237,8 +289,23 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       </select></label>
       <label>{t("搜索")}<input className="input-field" type="search" value={favoriteQuery} onChange={event => setFavoriteQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
       <label className="official-favorite-group-toggle"><input type="checkbox" checked={groupSeasons} onChange={event => setGroupSeasons(event.target.checked)} />{t("归并同剧不同季")}</label>
+      {window.electronAPI?.createAccountFolder && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={() => setFolderEditor({ mode: 'create', name: '' })}>{t("新建收藏夹")}</button>}
+      {selectedFolderObj && window.electronAPI?.renameAccountFolder && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={() => setFolderEditor({ mode: 'rename', folderId: selectedFolderObj.folder_id, name: selectedFolderObj.folder_name })}>{t("重命名")}</button>}
+      {selectedFolderObj && window.electronAPI?.deleteAccountFolders && <button className="btn btn-outline" type="button" disabled={busy || folderBusy}
+        onClick={deleteSelectedFolder}>{t("删除收藏夹")}</button>}
       <button className="btn btn-outline" type="button" disabled={busy || !!busyRow} onClick={refresh}><RefreshCw size={15} />{t("刷新收藏")}</button>
     </div>
+    {folderEditor && <form className="official-folder-editor" onSubmit={submitFolderEditor}>
+      <input className="input-field" type="text" maxLength={20} value={folderEditor.name} disabled={folderBusy}
+        placeholder={t(folderEditor.mode === 'rename' ? '输入新收藏夹名称' : '输入收藏夹名称')}
+        onChange={event => setFolderEditor(prev => (prev ? { ...prev, name: event.target.value } : prev))} />
+      <button className="btn btn-primary btn-sm" type="submit" disabled={folderBusy || !folderEditor.name.trim()}>
+        {t(folderBusy ? '处理中…' : folderEditor.mode === 'rename' ? '保存名称' : '创建')}
+      </button>
+      <button className="btn btn-outline btn-sm" type="button" disabled={folderBusy} onClick={() => setFolderEditor(null)}>{t("取消")}</button>
+    </form>}
     {!favorites.length ? <div className="account-history-empty">{t(error ? "官方收藏夹读取失败，请点击「刷新收藏」重试。" : "红果账号的收藏夹是空的。")}</div>
       : !visibleFavorites.length ? <div className="account-history-empty">{t("没有匹配的收藏。")}</div>
       : groupSeasons

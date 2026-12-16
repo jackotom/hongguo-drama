@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { applyTasteFilter } from '../tasteFilter.mjs';
 import {
   filterHiddenItems,
   IMMERSIVE_TABS,
@@ -164,6 +165,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
       if (id === './immersiveFeedModel.mjs') return {
         filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
       };
+      if (id === './tasteFilter.mjs') return { applyTasteFilter };
       if (id === './icons') return iconStub;
       if (id === './ImmersiveFeed.css') return {};
       return {};

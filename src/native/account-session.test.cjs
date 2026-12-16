@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const {
   createAccountService, secureSessionStore, parseQr, parseHistory, parseFavorites,
   parseBookshelfFolders, parseBookshelfFolderItem, mergeFavorites,
-  favoriteUpdatePayload, folderMovePayload, folderRemovePayload,
+  favoriteUpdatePayload, folderMovePayload, folderRemovePayload, safeMessage,
 } = require('./account-session');
 const { preserveLargeJsonIntegers } = require('./app-source');
 
@@ -183,6 +183,21 @@ test('official favorite folder moves and removals preserve string item ids', () 
   });
   const remove = folderRemovePayload('9999999999999999999', ['7', '8', '8'], { content_type: 1 });
   assert.deepEqual(remove.operators.map(op => [op.operate_type, op.folder_id]), [[2, 7], [2, 8]]);
+
+  const bigMove = folderMovePayload({
+    itemId: '9999999999999999999',
+    sourceFolderId: '7384910283746519283',
+    targetFolderId: '7384910283746519284',
+    content_type: 1,
+    modifyTime: 1234,
+  });
+  assert.equal(typeof bigMove, 'string');
+  assert.ok(bigMove.includes('"folder_id":7384910283746519284'));
+  assert.ok(bigMove.includes('"origin_folder_id":7384910283746519283'));
+  const bigRemove = folderRemovePayload('9999999999999999999', ['7384910283746519283'], { content_type: 1 });
+  assert.equal(typeof bigRemove, 'string');
+  assert.ok(bigRemove.includes('"folder_id":7384910283746519283'));
+  assert.equal(safeMessage(new Error('sessionid=secret_abc')), 'sessionid=[已隐藏]');
 });
 
 test('official favorite mutations write once and verify by reading the account again', async () => {

@@ -90,3 +90,61 @@ test('跨站跨剧与普通跳转、HTTP错误和超时不误报来源未开放'
   failure = { code: 'ECONNABORTED' };
   assert.match((await fetchPublicDetails(SID, VID)).error, /超时/);
 });
+
+test('首次返回无 _ROUTER_DATA 的空壳页会自动重试一次并成功加载评论', async t => {
+  const retrySid = '7503745441910017099';
+  let attempt = 0;
+  t.mock.method(axios, 'get', async () => {
+    attempt += 1;
+    if (attempt === 1) return { data: '<html><body>loading...</body></html>' };
+    return { data: html(retrySid, VID) };
+  });
+  const result = await fetchPublicDetails(retrySid, VID);
+  assert.equal(attempt, 2);
+  assert.equal(result.success, true);
+  assert.equal(result.episode_reviews.items.length, 50);
+});
+
+test('官网返回 HTTP 404 时开启 allowAppFallback 自动回退 App 评论接口并保留评论与作者 ID', async t => {
+  const comicSid = '7503745441910017100';
+  const comicVid = '7503780574541122700';
+  t.mock.method(axios, 'get', async () => {
+    throw { response: { status: 404 } };
+  });
+  const result = await fetchPublicDetails(comicSid, comicVid, {
+    allowAppFallback: true,
+    appTransport: async (url, rawBody) => {
+      assert.match(url, /\/novel\/commentapi\/comment\/list\/7503780574541122700\/v1\//);
+      const body = JSON.parse(rawBody);
+      assert.equal(body.comment_type, 4);
+      assert.equal(body.business_param.book_id, comicSid);
+      return {
+        data: JSON.stringify({
+          code: 0,
+          data: {
+            common_list_info: { total: 88 },
+            data_list: [{
+              comment: {
+                comment_id: '7505607546338591550',
+                common: {
+                  status: 1,
+                  create_timestamp: 1747544972,
+                  content: { text: '漫剧建模太好看了' },
+                  user_info: { user_id: '4466650855245723', base_info: { user_name: '测试观众' } },
+                },
+                stat: { digg_count: 19, reply_count: 3 },
+              },
+            }],
+          },
+        }),
+      };
+    },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.via, 'app');
+  assert.equal(result.episode_reviews.total, 88);
+  assert.equal(result.episode_reviews.items[0].comment_id, '7505607546338591550');
+  assert.equal(result.episode_reviews.items[0].user_id, '4466650855245723');
+  assert.equal(result.episode_reviews.items[0].likes, 19);
+  assert.equal(result.episode_reviews.items[0].reply_count, 3);
+});

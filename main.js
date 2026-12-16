@@ -1,6 +1,6 @@
-// Hongguo Drama 9.5 release: desktop runtime; server entry is server/index.cjs.
+// Hongguo Drama 9.6 release: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 9.5 下载器（独立版）主进程
+ * main.js - 红果短剧 9.6 下载器（独立版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
@@ -9,7 +9,7 @@
  *   4. 下载管理：进度推送、暂停/取消、重试、删除、打开所在文件夹
  *   5. 设置：下载目录、命名规则、并发数（JSON 文件持久化）
  */
-const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage } = require('electron');
+const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, Tray, nativeImage, powerSaveBlocker } = require('electron');
 const path = require('path');
 const IS_PREVIEW = require('./package.json').name === 'hongguo-experience-preview';
 if (IS_PREVIEW) {
@@ -99,6 +99,8 @@ const APP_TITLE = IS_PREVIEW ? '红果短剧预览' : '红果短剧';
 const { createStealthController } = require('./src/native/stealth-window');
 const { DEFAULT_STEALTH_WAKE_REGION, validateStealthWakeRegion, normalizeStealthWakeRegion } = require('./src/native/stealth-region');
 const { createBossKeyController } = require('./src/native/boss-key');
+const { createDesktopUxController } = require('./src/native/desktop-ux');
+const { fetchSearchSuggest, resolveShareLink, generateShareLink, normalizeTagList } = require('./src/native/discovery-extras');
 
 const casting = require('./src/native/casting').createCastingService();
 const castFileRefs = new Map();
@@ -112,7 +114,7 @@ let pendingUpdateOperations = 0;
 let quitCleanup = null;
 let quitReady = false;
 let mergeTempCleanup = null;
-const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key']);
+const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key', 'set-mouse-passthrough-key', 'dislike-series', 'save-taste-preferences']);
 const ipcMain = {
   ...createIpcBoundary({
     rawIpcMain,
@@ -280,6 +282,15 @@ function getDefaultSettings() {
     background_compat_transcode: false,
     // 播放页关灯模式：压暗周围界面（默认关闭）
     lights_off_mode: false,
+    // 窗口托盘常驻与鼠标穿透全局快捷键
+    tray_enabled: false,
+    mouse_passthrough_key: 'CommandOrControl+Shift+T',
+    // 播放完最后一集自动检索并衔接下一季
+    auto_next_season: true,
+    // 刷剧偏好与屏蔽标签（本地过滤）
+    taste_prefer_tags: [],
+    taste_block_tags: [],
+    disliked_series_ids: [],
     fast_conversion: false,
     cache_next_episode: true,
     picture_in_picture_mode: 'custom',
@@ -5336,7 +5347,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -5354,12 +5365,28 @@ function applyEditableSettings(current, incoming) {
   if (Object.prototype.hasOwnProperty.call(source, 'fast_conversion') && typeof source.fast_conversion !== 'boolean') throw new Error('显卡加速设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'lights_off_mode') && typeof source.lights_off_mode !== 'boolean') throw new Error('关灯模式设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'background_compat_transcode') && typeof source.background_compat_transcode !== 'boolean') throw new Error('后台预转码设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'tray_enabled') && typeof source.tray_enabled !== 'boolean') throw new Error('托盘常驻设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'auto_next_season') && typeof source.auto_next_season !== 'boolean') throw new Error('自动检索下一季设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'picture_in_picture_mode')
     && !['native', 'custom'].includes(source.picture_in_picture_mode)) throw new Error('不支持的画中画小窗模式');
   const merged = { ...current };
   for (const key of SETTINGS_KEYS) {
     if (key === 'proxy_password') continue;
     if (Object.prototype.hasOwnProperty.call(source, key)) merged[key] = source[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'mouse_passthrough_key')) {
+    const { normalizePassthroughKey } = require('./src/native/desktop-ux');
+    merged.mouse_passthrough_key = normalizePassthroughKey(source.mouse_passthrough_key);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'taste_prefer_tags')) {
+    merged.taste_prefer_tags = typeof normalizeTagList === 'function' ? normalizeTagList(source.taste_prefer_tags) : [];
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'taste_block_tags')) {
+    merged.taste_block_tags = typeof normalizeTagList === 'function' ? normalizeTagList(source.taste_block_tags) : [];
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'disliked_series_ids')) {
+    merged.disliked_series_ids = [...new Set((Array.isArray(source.disliked_series_ids) ? source.disliked_series_ids : [])
+      .map(id => String(id || '').trim()).filter(id => /^\d{4,30}$/.test(id)))].slice(0, 300);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'stealth_wake_region')) merged.stealth_wake_region = validateStealthWakeRegion(source.stealth_wake_region);
   if (Object.prototype.hasOwnProperty.call(source, 'export_text')) merged.export_text = normalizeTextExportKinds(source.export_text);
@@ -5397,9 +5424,19 @@ async function saveSettings(settings) {
     const merged = applyEditableSettings(current, settings);
     merged.download_quality = normalizeDownloadQuality(merged.download_quality);
     validateProxyDraft(merged);
+    const hasPassthroughChange = Object.prototype.hasOwnProperty.call(settings || {}, 'mouse_passthrough_key')
+      && merged.mouse_passthrough_key !== current.mouse_passthrough_key;
+    const prevPassthroughKey = current.mouse_passthrough_key;
+    if (hasPassthroughChange && typeof desktopUx !== 'undefined') {
+      const ptRes = desktopUx.syncPassthroughKey(merged.mouse_passthrough_key);
+      if (!ptRes?.success) throw new Error(ptRes?.error || '快捷键设置失败');
+    }
     // 先让代理真正生效，再落盘；任一步失败都恢复旧代理，避免坏配置锁死下次启动。
     try { await applyProxyWithTimeout(merged, 15000); }
     catch (error) {
+      if (hasPassthroughChange && typeof desktopUx !== 'undefined') {
+        try { desktopUx.syncPassthroughKey(prevPassthroughKey); } catch (_) {}
+      }
       try { await applyProxyWithTimeout(current, 5000); } catch (_) { /* 旧配置也可能已不可用 */ }
       throw error;
     }
@@ -5411,11 +5448,17 @@ async function saveSettings(settings) {
       playbackSourceOrder.setSourceOrder(latest.playback_source_order);
     }
     catch (error) {
+      if (hasPassthroughChange && typeof desktopUx !== 'undefined') {
+        try { desktopUx.syncPassthroughKey(prevPassthroughKey); } catch (_) {}
+      }
       try { await applyProxyWithTimeout(current, 5000); } catch (_) { /* 旧配置也可能已不可用 */ }
       throw error;
     }
     invalidateSeriesProgress();
     if (merged.app_updates_enabled === false) { updateDownloadGeneration++; appUpdateInstaller?.cancel(); }
+    if (typeof desktopUx !== 'undefined') {
+      desktopUx?.syncTraySetting?.(latest.tray_enabled === true);
+    }
     if (wasCheckingUpdates !== (merged.app_updates_enabled !== false)) {
       sendToRenderer('app-update-preference', merged.app_updates_enabled !== false);
     }
@@ -6089,7 +6132,7 @@ function appUpdateSupport() {
 // ===== 应用信息 =====
 ipcMain.handle('get-public-details', async (event, seriesId, vid) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return { success: false, error: 'Window unavailable' };
-  return fetchPublicDetails(seriesId, vid);
+  return fetchPublicDetails(seriesId, vid, { allowAppFallback: true });
 });
 ipcMain.handle('get-episode-comments', async (event, options) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return { success: false, error: 'Window unavailable' };
@@ -6203,16 +6246,147 @@ function suppressLayoutMemory(quietMs = 1500) {
   layoutMemoryTimer.unref?.();
 }
 const stealth = createStealthController({ screen, BaseWindow, View, getWindow: () => mainWindow, getWakeRegion: () => getCurrentSettings().stealth_wake_region });
+const desktopUx = createDesktopUxController({
+  app,
+  Tray,
+  Menu,
+  nativeImage,
+  powerSaveBlocker,
+  globalShortcut,
+  screen,
+  getMainWindow: () => mainWindow,
+  getSettings: () => getCurrentSettings(),
+  saveSettingsPatch: patch => {
+    store.saveSettings({ ...getCurrentSettings(), ...patch });
+  },
+  sendToRenderer,
+  isQuitting: () => quitReady,
+  onQuit: () => { app.quit(); },
+  isStealthEnabled: () => stealth.enabled,
+  onExitStealth: () => { stealth.setEnabled(false); syncMainWindowScale(); desktopUx.updateTrayMenu(); },
+  onBeforeShow: () => { if (typeof bossKey !== 'undefined' && bossKey.hidden) bossKey.restore(); },
+  getConflictingShortcut: () => {
+    if (typeof bossKey === 'undefined') return '';
+    const state = bossKey.getState();
+    return state?.enabled ? state.accelerator : '';
+  },
+  getWindowLayout: () => windowLayout,
+  onPortraitFitApply: ({ previousBounds, previousLayout, bounds }) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return;
+    if (previousLayout === 'landscape' && previousBounds) landscapeBounds = { ...previousBounds };
+    else if (previousLayout === 'portrait' && previousBounds) portraitBounds = { ...previousBounds };
+    suppressLayoutMemory();
+    win.setMinimumSize(Math.min(420, bounds.width), Math.min(560, bounds.height));
+    win.setBounds(bounds);
+    windowLayout = 'portrait';
+    syncMainWindowScale();
+    sendToRenderer('window-layout-changed', windowLayout);
+  },
+  onPortraitFitRestore: ({ layout: targetLayout, bounds }) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return;
+    const mode = targetLayout === 'portrait' ? 'portrait' : 'landscape';
+    if (mode === 'landscape') episodePanel.close();
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    const targetBounds = bounds && bounds.width > 0 && bounds.height > 0
+      ? bounds
+      : fitWindowBounds(mode, win.getBounds(), area, mode === 'portrait' ? portraitBounds : landscapeBounds);
+    suppressLayoutMemory();
+    win.setMinimumSize(Math.min(mode === 'portrait' ? 420 : 900, targetBounds.width), Math.min(mode === 'portrait' ? 560 : 620, targetBounds.height));
+    win.setBounds(targetBounds);
+    windowLayout = mode;
+    syncMainWindowScale();
+    sendToRenderer('window-layout-changed', windowLayout);
+  },
+  iconPath: path.join(__dirname, 'build', 'icon.png'),
+  appTitle: APP_TITLE,
+});
+ipcMain.handle('get-window-opacity', () => desktopUx.getOpacity());
+ipcMain.handle('set-window-opacity', (_event, value) => desktopUx.setOpacity(value));
+ipcMain.handle('get-mouse-passthrough', () => desktopUx.getMousePassthrough());
+ipcMain.handle('set-mouse-passthrough', (_event, enabled) => desktopUx.setMousePassthrough(enabled));
+ipcMain.handle('toggle-mouse-passthrough', () => desktopUx.toggleMousePassthrough());
+ipcMain.handle('set-mouse-passthrough-key', (_event, key) => {
+  const result = settingsSaveQueue.then(() => desktopUx.setMousePassthroughKey(key))
+    .catch(error => ({ success: false, error: safeErrorText(error?.message || '快捷键设置失败') }));
+  settingsSaveQueue = result.then(() => {});
+  return result;
+});
+ipcMain.handle('set-keep-awake', (_event, enabled) => desktopUx.setKeepAwake(enabled));
+ipcMain.handle('get-portrait-fit', () => desktopUx.getPortraitFit());
+ipcMain.handle('fit-portrait-window', (_event, payload) => {
+  try { return desktopUx.fitPortraitWindow(payload); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '窗口贴合失败') }; }
+});
+ipcMain.handle('save-video-screenshot', async (_event, payload) => {
+  try { return await desktopUx.saveVideoScreenshot(payload); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '截图保存失败') }; }
+});
+ipcMain.handle('hide-to-tray', () => desktopUx.hideToTray());
+ipcMain.handle('search-suggest', async (_event, keyword) => {
+  try { return await fetchSearchSuggest(keyword); }
+  catch { return { success: true, items: [] }; }
+});
+ipcMain.handle('resolve-share-link', async (_event, text) => {
+  try { return await resolveShareLink(text); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '解析分享链接失败') }; }
+});
+ipcMain.handle('generate-share-link', async (_event, payload) => {
+  try { return await generateShareLink(payload && typeof payload === 'object' ? payload : {}); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '生成分享链接失败') }; }
+});
+ipcMain.handle('dislike-series', (_event, seriesId, disliked = true) => {
+  const result = settingsSaveQueue.then(() => {
+    const sid = String(seriesId || '').trim();
+    if (!/^\d{4,30}$/.test(sid)) return { success: false, error: '剧集编号无效' };
+    const current = getCurrentSettings();
+    const list = Array.isArray(current.disliked_series_ids) ? [...current.disliked_series_ids] : [];
+    const next = disliked
+      ? [...new Set([sid, ...list])].slice(0, 300)
+      : list.filter(item => String(item) !== sid);
+    store.saveSettings({ ...current, disliked_series_ids: next });
+    return { success: true, disliked_series_ids: next };
+  }).catch(error => ({ success: false, error: safeErrorText(error?.message || '更新偏好失败') }));
+  settingsSaveQueue = result.then(() => {});
+  return result;
+});
+ipcMain.handle('save-taste-preferences', (_event, payload) => {
+  const result = settingsSaveQueue.then(() => {
+    const { preferTags, blockTags } = payload && typeof payload === 'object' ? payload : {};
+    const current = getCurrentSettings();
+    const nextPrefer = normalizeTagList(preferTags);
+    const nextBlock = normalizeTagList(blockTags);
+    store.saveSettings({ ...current, taste_prefer_tags: nextPrefer, taste_block_tags: nextBlock });
+    return { success: true, taste_prefer_tags: nextPrefer, taste_block_tags: nextBlock };
+  }).catch(error => ({ success: false, error: safeErrorText(error?.message || '保存口味偏好失败') }));
+  settingsSaveQueue = result.then(() => {});
+  return result;
+});
 const bossKey = createBossKeyController({ globalShortcut, getWindows: () => BaseWindow.getAllWindows(), getMainWindow: () => mainWindow, store,
   dock: process.platform === 'darwin' ? app.dock : undefined });
 ipcMain.handle('get-boss-key-state', () => bossKey.getState());
 ipcMain.handle('set-boss-key', (_event, value) => {
-  const result = settingsSaveQueue.then(() => ({ success: true, ...bossKey.set(value) }))
-    .catch(error => ({ success: false, error: error.message }));
+  const result = settingsSaveQueue.then(() => {
+    const normalizedBoss = require('./src/native/boss-key').normalizeBossKey(value);
+    const passthroughState = desktopUx.getMousePassthrough();
+    if (normalizedBoss.enabled && passthroughState?.key) {
+      let ptKey = '';
+      try { ptKey = require('./src/native/boss-key').normalizeBossKey({ enabled: true, accelerator: passthroughState.key }).accelerator; } catch {}
+      if (ptKey && ptKey === normalizedBoss.accelerator) {
+        throw new Error('该快捷键与鼠标穿透快捷键冲突，请换一组按键');
+      }
+    }
+    return { success: true, ...bossKey.set(value) };
+  })
+    .catch(error => ({ success: false, error: safeErrorText(error?.message || '老板键设置失败') }));
   settingsSaveQueue = result.then(() => {});
   return result;
 });
-app.on('will-quit', () => bossKey.dispose());
+app.on('will-quit', () => {
+  bossKey.dispose();
+  desktopUx.dispose();
+});
 function syncMainWindowScale() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const scale = getWindowScale(getCurrentSettings().ui_zoom);
@@ -6244,8 +6418,10 @@ ipcMain.handle('set-stealth-mode', async (event, enabled) => {
   if (enabled && (mainWindow.isFullScreen() || layoutChanging)) return { success: false, error: '请先退出全屏，再开启隐身小窗' };
   try {
     episodePanel.close();
+    if (enabled) desktopUx.clearPortraitFit();
     stealth.setEnabled(enabled);
     syncMainWindowScale();
+    desktopUx.updateTrayMenu();
     return { success: true };
   } catch (error) { return { success: false, error: error.message }; }
 });
@@ -6262,9 +6438,14 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
   layoutChanging = true;
   try {
     const win = mainWindow;
+    const wasPortraitFitted = desktopUx.getPortraitFit().fitted;
     const currentNormal = win.getNormalBounds();
-    if (windowLayout === 'portrait') portraitBounds = currentNormal;
-    else landscapeBounds = currentNormal;
+    if (!wasPortraitFitted) {
+      if (windowLayout === 'portrait') portraitBounds = currentNormal;
+      else landscapeBounds = currentNormal;
+    } else {
+      desktopUx.clearPortraitFit();
+    }
     if (mode === 'immersive' && win.isFullScreen()) {
       episodePanel.close();
       windowLayout = targetMode;
@@ -6344,6 +6525,8 @@ function createWindow() {
   const contents = mainWindow.webContents;
 
   mainWindow.setMenuBarVisibility(false);
+  mainWindow.on('close', event => { desktopUx.handleWindowClose(event); });
+  mainWindow.on('closed', () => { desktopUx.onWindowClosed(); });
   mainWindow.on('resize', syncMainWindowScale);
   mainWindow.on('enter-full-screen', syncMainWindowScale);
   mainWindow.on('leave-full-screen', syncMainWindowScale);
@@ -6378,6 +6561,7 @@ function createWindow() {
   }
 
   mainWindow.on('close', event => {
+    if (event.defaultPrevented) return;
     if (process.platform !== 'darwin' && !quitReady) {
       event.preventDefault();
       app.quit();
@@ -6439,6 +6623,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     playbackSourceOrder.setSourceOrder(settings.playback_source_order);
 
     bossKey.start();
+    desktopUx.start();
 
     // 代理必须在创建窗口、发起任何请求之前生效
     startupStage = '初始化网络';
@@ -6471,12 +6656,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     app.on('activate', () => {
       if (bossKey.hidden && bossKey.restore()) return;
       stealth.setEnabled(false);
+      desktopUx.updateTrayMenu();
       syncMainWindowScale();
       // 搜索窗口可能仍在后台，不能用所有窗口数量判断主窗口是否存在。
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
+      desktopUx.showMainWindow();
     });
 
     if (process.platform === 'darwin') {
@@ -6528,7 +6712,7 @@ app.on('before-quit', event => {
   if (compatClearing) pending.push(compatClearing);
   if (mergeTempCleanup) pending.push(mergeTempCleanup);
   const downloading = downloadRuns.size || downloadQueue.length || sourceRetryTimers.size;
-  if (!pending.length && !downloading) { bossKey.dispose(); quitReady = true; return; }
+  if (!pending.length && !downloading) { bossKey.dispose(); desktopUx.dispose(); quitReady = true; return; }
   event.preventDefault();
   if (downloading) {
     try { pauseAllTasks(); }

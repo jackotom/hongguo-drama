@@ -779,3 +779,6 @@
 .player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; }
 .player-header-right .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .player-header-right .series-count { font-size: inherit; min-width: 0; padding: 0 .35em; }
+.player-next-season-banner { position: absolute; left: 16px; right: 16px; bottom: 72px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 12px; background: rgba(20, 22, 26, .92); color: #fff; backdrop-filter: blur(8px); font-size: 13px; }
+.player-next-season-actions { display: flex; gap: 8px; }
+.player-toast-action { margin-left: 10px; padding: 2px 8px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; background: rgba(255, 255, 255, .16); color: inherit; font-size: 12px; cursor: pointer; }

@@ -72,6 +72,9 @@ export default function App({ platformPages = {} }) {
 
   useEffect(() => {
     window.electronAPI.getWindowLayout?.().then(setLayout);
+    const offLayout = window.electronAPI.onWindowLayoutChanged?.(mode => {
+      if (mode === 'portrait' || mode === 'landscape') setLayout(mode);
+    });
     window.electronAPI.getAlwaysOnTop?.().then(setAlwaysOnTop);
     window.electronAPI.getSettings?.().then((settings) => {
       if (settings) setLightsOffEnabled(!mobile && settings.lights_off_mode === true);
@@ -79,6 +82,7 @@ export default function App({ platformPages = {} }) {
     window.electronAPI.getAppInfo().then((info) => {
       setAppInfo(info);
     });
+    return () => { offLayout?.(); };
   }, [mobile]);
 
   useEffect(() => {

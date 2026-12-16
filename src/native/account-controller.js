@@ -32,6 +32,7 @@ function createAccountController({
   let webSessionReady = Promise.resolve();
   let cookieCleanup = null;
   let loginWindow = null;
+  let openingLoginWindow = null;
   const resumePositions = new Map();
 
   function getWebSession() {
@@ -63,7 +64,7 @@ function createAccountController({
         webRequest: webRequest,
         onProgress: progress => send('account-progress', progress),
         onAccountExpired: () => {
-          clearCookies().catch(error => console.warn('[Account] 清除登录 Cookie 失败:', error.message));
+          clearCookies().catch(error => console.warn('[Account] 清除登录 Cookie 失败:', safeMessage(error)));
           send('account-updated', { signedIn: false });
         },
       });
@@ -99,65 +100,105 @@ function createAccountController({
 
   ipcMain.handle('open-account-web-login', async () => {
     if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: true }; }
-    getService();
-    await cookieCleanup;
-    if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: true }; }
-    getService().cancelLogin();
-    const accountSession = getWebSession();
-    await webSessionReady;
-    const win = new BrowserWindow({ width: 1000, height: 760, title: '红果官网登录', webPreferences: {
-      session: accountSession, contextIsolation: true, nodeIntegration: false, sandbox: true,
-    } });
-    loginWindow = win;
-    for (const name of ['will-navigate', 'will-redirect']) win.webContents.on(name, (event, url) => { if (!isAllowedLoginUrl(url)) event.preventDefault(); });
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (isAllowedLoginUrl(url)) void win.loadURL(url).catch(() => {});
-      return { action: 'deny' };
-    });
-    const observer = require('./account-web-login').createWebLoginObserver({
-      readCookies: () => getWebSession().cookies.get({ url: 'https://hongguoduanju.com/' }),
-      complete: cookie => action(current => current.completeWebLogin(cookie)),
-      cancel: () => getService().cancelLogin(),
-      onSignedIn: () => {
-        send('account-updated', { signedIn: true });
-        if (!win.isDestroyed()) win.close();
-      },
-      onError: error => {
-        const message = safeMessage(error);
+    if (openingLoginWindow) return openingLoginWindow;
+    openingLoginWindow = (async () => {
+      try {
+        getService();
+        await cookieCleanup;
+        if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: true }; }
+        getService().cancelLogin();
+        const accountSession = getWebSession();
+        await webSessionReady;
+        if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: true }; }
+        const win = new BrowserWindow({ width: 1000, height: 760, title: '红果官网登录', webPreferences: {
+          session: accountSession, contextIsolation: true, nodeIntegration: false, sandbox: true,
+        } });
+        loginWindow = win;
+        for (const name of ['will-navigate', 'will-redirect']) win.webContents.on(name, (event, url) => { if (!isAllowedLoginUrl(url)) event.preventDefault(); });
+        win.webContents.setWindowOpenHandler(({ url }) => {
+          if (isAllowedLoginUrl(url)) void win.loadURL(url).catch(() => {});
+          return { action: 'deny' };
+        });
+        const observer = require('./account-web-login').createWebLoginObserver({
+          readCookies: () => getWebSession().cookies.get({ url: 'https://hongguoduanju.com/' }),
+          complete: cookie => action(current => current.completeWebLogin(cookie)),
+          cancel: () => getService().cancelLogin(),
+          onSignedIn: () => {
+            send('account-updated', { signedIn: true });
+            if (!win.isDestroyed()) win.close();
+          },
+          onError: error => {
+            const message = safeMessage(error);
+            console.warn('[Account]', message);
+            send('account-updated', { error: message });
+          },
+        });
+        const changed = () => { void observer.inspect(); };
+        getWebSession().cookies.on('changed', changed);
+        win.on('closed', () => {
+          observer.close();
+          getWebSession().cookies.removeListener('changed', changed);
+          if (loginWindow === win) loginWindow = null;
+        });
+        win.webContents.on('did-finish-load', changed);
+        await win.loadURL('https://hongguoduanju.com/');
+        return { success: true };
+      } catch (error) {
+        if (loginWindow && !loginWindow.isDestroyed()) {
+          try { loginWindow.close(); } catch {}
+        }
+        const message = safeMessage(error, '打开红果官网登录窗口失败');
         console.warn('[Account]', message);
-        send('account-updated', { error: message });
-      },
-    });
-    const changed = () => { void observer.inspect(); };
-    getWebSession().cookies.on('changed', changed);
-    win.on('closed', () => {
-      observer.close();
-      getWebSession().cookies.removeListener('changed', changed);
-      if (loginWindow === win) loginWindow = null;
-    });
-    win.webContents.on('did-finish-load', changed);
-    await win.loadURL('https://hongguoduanju.com/');
-    return { success: true };
+        return { success: false, error: message };
+      } finally {
+        openingLoginWindow = null;
+      }
+    })();
+    return openingLoginWindow;
   });
 
   ipcMain.handle('get-account-status', async () => action(current => current.status()));
   ipcMain.handle('start-account-login', async () => {
     if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
     getService().cancelLogin();
-    await clearCookies();
+    try { await clearCookies(); } catch (error) { console.warn('[Account] 清除旧登录 Cookie 失败:', safeMessage(error)); }
     return action(current => current.startLogin());
   });
   ipcMain.handle('poll-account-login', async (_event, loginId) => {
     const result = await action(current => current.pollLogin(String(loginId || '')));
-    if (!result.success) await clearCookies();
+    if (!result.success) {
+      try { await clearCookies(); } catch (error) { console.warn('[Account] 清除登录 Cookie 失败:', safeMessage(error)); }
+    }
     if (result.status === 'signed-in') send('account-updated', { signedIn: true });
     return result;
   });
   ipcMain.handle('cancel-account-login', async (_event, loginId) => {
     const result = await action(current => current.cancelLogin(String(loginId || '')));
-    await clearCookies();
+    try { await clearCookies(); } catch (error) { console.warn('[Account] 清除登录 Cookie 失败:', safeMessage(error)); }
     return result;
   });
+  ipcMain.handle('get-account-login-regions', async () => action(current => current.getLoginRegions()));
+  ipcMain.handle('send-account-sms-code', async (_event, payload) => {
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+    const regionCode = String(payload?.regionCode || '86');
+    const phone = String(payload?.phone || '');
+    return action(current => current.sendSmsCode({ regionCode, phone }));
+  });
+  ipcMain.handle('login-account-sms', async (_event, payload) => {
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+    const regionCode = String(payload?.regionCode || '86');
+    const phone = String(payload?.phone || '');
+    const code = String(payload?.code || '');
+    const result = await action(current => current.loginWithSms({ regionCode, phone, code }));
+    if (result.status === 'signed-in') send('account-updated', { signedIn: true });
+    return result;
+  });
+  ipcMain.handle('verify-account-sms-mfa', async () => {
+    const result = await action(current => current.verifySmsMfa());
+    if (result.status === 'signed-in') send('account-updated', { signedIn: true });
+    return result;
+  });
+  ipcMain.handle('cancel-account-sms-login', async () => action(current => current.cancelSmsLogin()));
   ipcMain.handle('logout-account', async () => {
     if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
     const result = await action(current => current.logout());
@@ -171,7 +212,10 @@ function createAccountController({
     return result;
   });
   ipcMain.handle('set-progress-sync', (_event, accountId, enabled) =>
-    action(current => current.setProgressSync(accountId, enabled)));
+    action(async current => {
+      await current.ensureRestored?.();
+      return current.setProgressSync(accountId, enabled);
+    }));
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
   // 官方「我的 → 收藏」：读的是账号云端书架，不是本机收藏列表。
   ipcMain.handle('get-account-favorites', async () => action(current => current.favorites()));
@@ -181,6 +225,22 @@ function createAccountController({
   ipcMain.handle('move-account-favorite', async (_event, options) => action(current => (
     current.moveFavorite(options && typeof options === 'object' ? options : {})
   )));
+  ipcMain.handle('create-account-folder', async (_event, name) => action(current => current.createFolder(name)));
+  ipcMain.handle('rename-account-folder', async (_event, folderId, name) => action(current => current.renameFolder(folderId, name)));
+  ipcMain.handle('delete-account-folders', async (_event, folderIds) => action(current => current.deleteFolders(folderIds)));
+  ipcMain.handle('get-account-likes', async (_event, options) => action(current => current.getLikes(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('set-series-like', async (_event, options) => action(current => current.setSeriesLike(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('get-account-reservations', async (_event, options) => action(current => current.getReservations(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('set-series-reservation', async (_event, options) => action(current => current.setReservation(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('delete-account-reservations', async (_event, itemIds) => action(current => current.deleteReservations(itemIds)));
+  ipcMain.handle('publish-account-interaction', async (_event, options) => action(current => current.publishInteraction(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('like-account-interaction', async (_event, options) => action(current => current.likeInteraction(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('delete-account-interaction', async (_event, options) => action(current => current.deleteInteraction(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('get-account-message-unread', async () => action(current => current.getMessageUnread()));
+  ipcMain.handle('get-account-messages', async (_event, options) => action(current => current.getMessages(options && typeof options === 'object' ? options : {})));
+  ipcMain.handle('get-creator-profile', async (_event, userId) => action(current => current.getUserProfile(userId)));
+  ipcMain.handle('get-creator-works', async (_event, userId, cursor) => action(current => current.getUserWorks(userId, cursor)));
+  ipcMain.handle('set-follow-creator', async (_event, options) => action(current => current.setFollowUser(options && typeof options === 'object' ? options : {})));
   // 打开官方收藏里的剧：收藏接口只给剧号和封面，分集仍要走正常的取剧集流程。
   ipcMain.handle('play-account-favorite', async (_event, seriesId) => {
     try {

@@ -7,6 +7,7 @@ import { formatMessage } from '../../i18n/translator.mjs';
 const i18n = { t: formatMessage, useLanguage: () => 'zh-CN:zh-CN', getLanguage: () => 'zh-CN' };
 import { transformSync } from 'esbuild';
 import { rankSearchResults } from '../searchRanking.mjs';
+import { applyTasteFilter } from '../tasteFilter.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
@@ -65,6 +66,7 @@ function mount(file, props, api) {
     './episodeRange': {},
     '../searchHistory': { readSearchHistory: () => [], saveSearchTerm: () => [], rememberCatalogTitles() {}, getSearchSuggestions: () => [] },
     './qualityModel.mjs': qualityModel,
+    './tasteFilter.mjs': { applyTasteFilter },
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;

@@ -33,6 +33,9 @@ const PORT_PRESETS = [
   { label: 'Burp / 抓包', port: 8080 },
 ];
 
+const TASTE_TAG_PRESETS = ['甜宠', '逆袭', '古装', '悬疑', '复仇', '重生', '都市', '喜剧', '虐恋', '战神'];
+const PASSTHROUGH_KEY_PRESETS = ['CommandOrControl+Shift+T', 'CommandOrControl+Shift+P', 'Alt+Shift+T'];
+
 /** 已保存设置 -> 当前生效的代理描述 */
 function describeProxy(settings) {
   if (!settings || settings.proxy_enabled !== true) {
@@ -81,15 +84,32 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     background_compat_transcode: false,
+    tray_enabled: false,
+    mouse_passthrough_key: 'CommandOrControl+Shift+T',
+    auto_next_season: true,
+    taste_prefer_tags: [],
+    taste_block_tags: [],
+    disliked_series_ids: [],
     ...value,
   });
+  const [tastePreferDraft, setTastePreferDraft] = useState('');
+  const [tasteBlockDraft, setTasteBlockDraft] = useState('');
+  const [tasteSaving, setTasteSaving] = useState(false);
+  const [tasteNotice, setTasteNotice] = useState('');
+  const [passthroughKeyDraft, setPassthroughKeyDraft] = useState('CommandOrControl+Shift+T');
+  const [passthroughKeyNotice, setPassthroughKeyNotice] = useState('');
 
   const loadSettings = async () => {
     const version = ++refreshVersion.current;
     setLoadError('');
     try {
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
-      if (version === refreshVersion.current) setSettings(fresh);
+      if (version === refreshVersion.current) {
+        setSettings(fresh);
+        setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
+        setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
+        setPassthroughKeyDraft(fresh.mouse_passthrough_key || 'CommandOrControl+Shift+T');
+      }
     } catch (error) {
       if (version === refreshVersion.current) setLoadError(error.message || '设置加载失败，请重试');
     }
@@ -117,6 +137,11 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         }
         return merged;
       });
+      if (!editedKeys.current.has('taste_prefer_tags')) setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
+      if (!editedKeys.current.has('taste_block_tags')) setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
+      if (!editedKeys.current.has('mouse_passthrough_key')) {
+        setPassthroughKeyDraft(fresh.mouse_passthrough_key === undefined ? 'CommandOrControl+Shift+T' : String(fresh.mouse_passthrough_key || ''));
+      }
       setLoadError('');
     } catch (error) {
       if (version === refreshVersion.current) setLoadError(error.message || '设置加载失败，请重试');
@@ -195,6 +220,93 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     } finally {
       instantSwitchPending.current.delete(key);
       setInstantSwitchSaving(prev => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const mergeFreshSettings = fresh => {
+    setSettings(prev => {
+      if (!prev) return fresh;
+      const merged = { ...fresh };
+      for (const editedKey of editedKeys.current) {
+        if (Object.hasOwn(prev, editedKey)) merged[editedKey] = prev[editedKey];
+      }
+      return merged;
+    });
+  };
+
+  const saveTaste = async (preferInput = tastePreferDraft, blockInput = tasteBlockDraft) => {
+    if (!window.electronAPI?.saveTastePreferences || tasteSaving) return;
+    setTasteSaving(true);
+    setTasteNotice('');
+    try {
+      const res = await window.electronAPI.saveTastePreferences({ preferTags: preferInput, blockTags: blockInput });
+      if (!res?.success) throw new Error(res?.error || '口味偏好保存失败');
+      editedKeys.current.delete('taste_prefer_tags');
+      editedKeys.current.delete('taste_block_tags');
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
+      mergeFreshSettings(fresh);
+      setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
+      setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: fresh }));
+      setTasteNotice('已保存刷剧口味偏好');
+    } catch (error) {
+      setTasteNotice(error.message || '口味偏好保存失败');
+    } finally {
+      setTasteSaving(false);
+    }
+  };
+
+  const splitTagTokens = raw => String(raw || '').split(/[,，、\n\r]+/).map(item => item.trim()).filter(Boolean);
+
+  const togglePresetTag = (kind, tag) => {
+    const raw = kind === 'prefer' ? tastePreferDraft : tasteBlockDraft;
+    const list = splitTagTokens(raw);
+    const exists = list.includes(tag);
+    const next = exists ? list.filter(item => item !== tag) : [...list, tag];
+    const nextText = next.join('，');
+    if (kind === 'prefer') {
+      editedKeys.current.add('taste_prefer_tags');
+      setTastePreferDraft(nextText);
+    } else {
+      editedKeys.current.add('taste_block_tags');
+      setTasteBlockDraft(nextText);
+    }
+  };
+
+  const clearDislikedSeries = async () => {
+    if (!window.electronAPI?.saveSettings) return;
+    setTasteSaving(true);
+    setTasteNotice('');
+    try {
+      const res = await window.electronAPI.saveSettings({ disliked_series_ids: [] });
+      if (!res?.success) throw new Error(res?.error || '清空失败');
+      try { window.localStorage?.removeItem?.('hongguo:immersive-hidden:v1'); } catch {}
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
+      mergeFreshSettings(fresh);
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { ...fresh, __clearedDisliked: true } }));
+      setTasteNotice('已清空不感兴趣列表');
+    } catch (error) {
+      setTasteNotice(error.message || '清空失败');
+    } finally {
+      setTasteSaving(false);
+    }
+  };
+
+  const applyPassthroughKey = async (nextKey = passthroughKeyDraft) => {
+    if (!window.electronAPI?.setMousePassthroughKey) return;
+    setPassthroughKeyNotice('');
+    try {
+      const res = await window.electronAPI.setMousePassthroughKey(nextKey);
+      if (!res?.success) throw new Error(res?.error || '快捷键设置失败');
+      const appliedKey = String(res.key ?? '');
+      editedKeys.current.delete('mouse_passthrough_key');
+      setPassthroughKeyDraft(appliedKey);
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
+      mergeFreshSettings(fresh);
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: fresh }));
+      setPassthroughKeyNotice(appliedKey ? t('已更新鼠标穿透快捷键：{0}', [appliedKey]) : t('已禁用鼠标穿透快捷键'));
+    } catch (error) {
+      setPassthroughKeyNotice(error.message || '快捷键设置失败');
     }
   };
 
@@ -372,11 +484,70 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             <>
               <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} disabled={instantSwitchSaving.lights_off_mode} onChange={event => toggleInstantSwitch('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>
               <label className="proxy-switch-row"><input type="checkbox" aria-label={t("缓存时后台预转码")} checked={settings.background_compat_transcode === true} disabled={instantSwitchSaving.background_compat_transcode} onChange={event => toggleInstantSwitch('background_compat_transcode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存时后台预转码")}<em>{t("默认关闭。勾选立即生效：配合“缓存后续 2 集”，播放当前集时在后台把后续分集提前转为 H.264 兼容格式，切集直接播放（单任务低占用，不抢当前集）。")}</em></span></label>
+              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("关闭窗口最小化到系统托盘")} checked={settings.tray_enabled === true} disabled={instantSwitchSaving.tray_enabled} onChange={event => toggleInstantSwitch('tray_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("关闭窗口最小化到系统托盘")}<em>{t("勾选后，点击关闭按钮隐藏到系统托盘常驻，可通过托盘菜单随时恢复窗口或关闭鼠标穿透。")}</em></span></label>
             </>
           )}
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播完本季自动检索下一季")} checked={settings.auto_next_season !== false} disabled={instantSwitchSaving.auto_next_season} onChange={event => toggleInstantSwitch('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("播完本季自动检索下一季")}<em>{t("开启连播并看完最后一集时，自动检索同名续作并在播放区提示一键连看。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.auto_delete_watched === true} onChange={event => update('auto_delete_watched', event.target.checked)} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后删除该集已下载的视频、在线播放缓存和转码缓存。下载文件会永久删除；需要时可重新下载。保存后生效。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled === true} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
         </div>
+        {window.electronAPI.platform !== 'android' && window.electronAPI?.setMousePassthroughKey && (
+          <div className="settings-group">
+            <label className="settings-label" htmlFor="mouse-passthrough-key">{t("鼠标穿透全局快捷键")}</label>
+            <div className="preset-row">
+              {PASSTHROUGH_KEY_PRESETS.map(preset => (
+                <button key={preset} type="button" className={`btn-chip ${passthroughKeyDraft === preset ? 'btn-chip-primary' : ''}`}
+                  onClick={() => { setPassthroughKeyDraft(preset); void applyPassthroughKey(preset); }}>{preset}</button>
+              ))}
+            </div>
+            <div className="folder-row mt8">
+              <input id="mouse-passthrough-key" type="text" className="input-field" value={passthroughKeyDraft}
+                onChange={event => { editedKeys.current.add('mouse_passthrough_key'); setPassthroughKeyDraft(event.target.value); }} placeholder="CommandOrControl+Shift+T" />
+              <button type="button" className="btn btn-outline" onClick={() => applyPassthroughKey()}>{t("应用快捷键")}</button>
+            </div>
+            <p className="settings-hint">{t("开启鼠标穿透后，窗口会忽略鼠标点击，可用此全局快捷键或系统托盘菜单随时恢复。")}</p>
+            {passthroughKeyNotice && <p className="settings-hint" role="status">{t(passthroughKeyNotice)}</p>}
+          </div>
+        )}
+
+        {window.electronAPI?.saveTastePreferences && (
+          <div className="settings-group">
+            <span className="settings-label">{t("刷剧口味偏好与屏蔽标签")}</span>
+            <p className="settings-hint">{t("用于「沉浸刷剧」与「发现短剧」自动过滤不想看的题材并优先推荐偏好题材。")}</p>
+            <label className="settings-hint" htmlFor="taste-prefer-input">{t("偏好标签（逗号分隔，优先排序）")}</label>
+            <div className="preset-row">
+              {TASTE_TAG_PRESETS.map(tag => (
+                <button key={`prefer:${tag}`} type="button"
+                  className={`btn-chip ${splitTagTokens(tastePreferDraft).includes(tag) ? 'btn-chip-primary' : ''}`}
+                  onClick={() => togglePresetTag('prefer', tag)}>{t(tag)}</button>
+              ))}
+            </div>
+            <input id="taste-prefer-input" type="text" className="input-field mt8" value={tastePreferDraft}
+              placeholder={t("例如：甜宠，悬疑，古装")} onChange={event => { editedKeys.current.add('taste_prefer_tags'); setTastePreferDraft(event.target.value); }} />
+            <label className="settings-hint mt8" htmlFor="taste-block-input">{t("屏蔽标签（逗号分隔，自动隐藏）")}</label>
+            <div className="preset-row">
+              {TASTE_TAG_PRESETS.map(tag => (
+                <button key={`block:${tag}`} type="button"
+                  className={`btn-chip ${splitTagTokens(tasteBlockDraft).includes(tag) ? 'btn-chip-primary' : ''}`}
+                  onClick={() => togglePresetTag('block', tag)}>{t(tag)}</button>
+              ))}
+            </div>
+            <input id="taste-block-input" type="text" className="input-field mt8" value={tasteBlockDraft}
+              placeholder={t("例如：虐恋，战神")} onChange={event => { editedKeys.current.add('taste_block_tags'); setTasteBlockDraft(event.target.value); }} />
+            <div className="preset-row mt8">
+              <button type="button" className="btn btn-primary btn-sm" disabled={tasteSaving} onClick={() => saveTaste()}>
+                {t(tasteSaving ? '保存中…' : '保存口味偏好')}
+              </button>
+              {(settings.disliked_series_ids?.length || 0) > 0 && (
+                <button type="button" className="btn btn-outline btn-sm" disabled={tasteSaving} onClick={clearDislikedSeries}>
+                  {t("清空不感兴趣列表（{0} 部）", [settings.disliked_series_ids.length])}
+                </button>
+              )}
+            </div>
+            {tasteNotice && <p className="settings-hint" role="status">{t(tasteNotice)}</p>}
+          </div>
+        )}
+
         <div className="settings-group">
           <span className="settings-label">{t("弹幕按钮设置")}</span>
           <div className="settings-inline-save">

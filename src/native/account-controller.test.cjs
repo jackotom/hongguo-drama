@@ -34,6 +34,11 @@ test('account controller scopes resume positions and registers the existing IPC 
     async startLogin() { signedIn = true; return { success: true, loginId: 'login' }; },
     async pollLogin() { return { success: true, status: 'signed-in' }; },
     async logout() { signedIn = false; return { success: true }; },
+    async getLoginRegions() { return { success: true, regions: [{ code: '86', name: '中国大陆', min: 11, max: 11 }] }; },
+    async sendSmsCode({ regionCode, phone }) { return { success: true, retryAfter: 60, regionCode, len: phone.length }; },
+    async loginWithSms({ regionCode }) { signedIn = true; return { success: true, status: 'signed-in', account: { id: '1', nickname: regionCode } }; },
+    async verifySmsMfa() { signedIn = true; return { success: true, status: 'signed-in', account: { id: '1', nickname: 'mfa' } }; },
+    cancelSmsLogin() { return { success: true }; },
     row(id) { return id === '1000001' ? { episode_id: 'v1', vid_index: 1, currentTime: 12, updatedAt: 1 } : null; },
     async refreshHistory() { return { success: true }; },
     async history() { return { success: true, rows: [] }; },
@@ -73,6 +78,20 @@ test('account controller scopes resume positions and registers the existing IPC 
   assert.ok(partitionCleared >= 1, 'starting a new login must clear the dedicated partition cookies');
   await handlers.get('poll-account-login')({}, 'login');
   assert.ok(sent.some(([name, payload]) => name === 'account-updated' && payload.signedIn === true));
+  const regions = await handlers.get('get-account-login-regions')({});
+  assert.equal(regions.success, true);
+  const sentSms = await handlers.get('send-account-sms-code')({}, { regionCode: '886', phone: '0912345678' });
+  assert.equal(sentSms.success, true);
+  assert.equal(sentSms.regionCode, '886');
+  sent.length = 0;
+  const smsLogin = await handlers.get('login-account-sms')({}, { regionCode: '886', phone: '0912345678', code: '123456' });
+  assert.equal(smsLogin.status, 'signed-in');
+  assert.ok(sent.some(([name, payload]) => name === 'account-updated' && payload.signedIn === true));
+  sent.length = 0;
+  const mfaRes = await handlers.get('verify-account-sms-mfa')({});
+  assert.equal(mfaRes.status, 'signed-in');
+  assert.ok(sent.some(([name, payload]) => name === 'account-updated' && payload.signedIn === true));
+  assert.equal((await handlers.get('cancel-account-sms-login')({})).success, true);
   failClear = true;
   const logout = await handlers.get('logout-account')({});
   assert.equal(logout.success, true);

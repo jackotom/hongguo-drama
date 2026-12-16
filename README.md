@@ -55,30 +55,30 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current release: v9.5** (internal `9.5.0`, desktop build `9.5.1`).
+**Current release: v9.6** (internal `9.6.0`, desktop build `9.6.1`).
 
-Highlights in v9.5:
+Highlights in v9.6:
 
-- **Immersive feed keeps fullscreen (#245):** switching to the Immersive Feed menu while the app is fullscreen now keeps fullscreen active instead of exiting fullscreen to resize bounds.
-- **Official favorites gateway resilience (#246):** reading official folders now uses lightweight list requests, shrinks detail page batches on HTTP 504/timeout, retries read-only requests across `fqnovel.com` edge hosts, preserves 19-digit `folder_id` values, keeps folder rows even when the cloud shelf errors, and clarifies load errors in the UI (write operations never retry).
-- **Linux / UOS AppImage playback reliability (#247):** Linux now defaults to the bundled WASM software decoder (still overridable in Decoder settings), detects zero-frame black-screen playback, falls back to software decoding if transcoding tools fail, and falls back to runnable system `ffmpeg`/`ffprobe` (with AppImage `LD_LIBRARY_PATH` sanitization and `libopenh264` fallback) when bundled Linux binaries cannot execute on older glibc systems such as UOS.
+- **SMS phone login & expanded account interactions:** added phone + SMS login with mainland China and 14 international dial codes, mobile-app SMS code entry, upsms MFA verification, and 19-digit `user_id` precision preservation; added "My Likes", "My Reservations" (upcoming & online alerts), and "My Messages" (unread badges & categories) tabs; enabled authenticated comments, replies, timeline danmaku, likes, creator profiles/follow, and official folder create/rename/delete/19-digit move.
+- **Desktop UX & viewing preferences:** added window opacity slider, mouse passthrough (modifier-key validated shortcut with Boss Key conflict guard and tray recovery), minimize-to-tray on close, prevent display sleep during playback, portrait video window fit, HD PNG frame screenshot, taste preference & blocked-tag filtering across Discover and Immersive Feed, auto next-season lookup, live search suggestions, and Hongguo share short-link generation/resolution.
+- **Cross-platform reliability & i18n:** added `account-session.bin` and `source-packs.json` to Windows portable migration, and completed English & Traditional Chinese translations.
 - Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
 
-| Platform | v9.5 Assets | Notes |
+| Platform | v9.6 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/Hongguo-9.5-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/Hongguo-9.5-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/hongguo-downloader-9.5-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/Hongguo-9.6-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/Hongguo-9.6-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.5 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.5) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.5/SHA256SUMS.txt).
+[v9.6 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.6) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/SHA256SUMS.txt).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.5 is unsigned / unnotarized)**
+> **macOS (v9.6 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -91,7 +91,7 @@ Highlights in v9.5:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.5-linux-x64.AppImage && ./hongguo-downloader-9.5-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.6-linux-x64.AppImage && ./hongguo-downloader-9.6-linux-x64.AppImage` |
 
 ## Quick Start
 

@@ -46,8 +46,29 @@
 .player-controls-menu .player-series-skip strong { font-size: 12px; color: var(--text-primary); }
 .player-controls-menu .player-series-skip input { width: 72px; min-height: 34px; padding: 4px 7px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg-input); color: var(--text-primary); font: inherit; text-align: right; }
 .player-controls-menu .player-series-skip > span { margin: 0; color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+.player-controls-menu .player-desktop-tools,
+.player-controls-menu .player-danmaku-compose { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.player-controls-menu .player-desktop-tools strong,
+.player-controls-menu .player-danmaku-compose strong { font-size: 12px; color: var(--text-primary); }
+.player-controls-menu .player-opacity-row { display: grid; gap: 4px; font-size: 12px; }
+.player-controls-menu .player-opacity-row input[type="range"] { width: 100%; }
+.player-controls-menu .player-desktop-tool-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.player-controls-menu .player-desktop-tool-buttons button { flex: 1 1 auto; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-subtle); color: var(--text-primary); font-size: 12px; }
+.player-controls-menu .player-desktop-tool-buttons button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.player-controls-menu .player-danmaku-compose-row { display: flex; gap: 6px; }
+.player-controls-menu .player-danmaku-compose-row input { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text-primary); font-size: 12px; }
+.player-controls-menu .player-danmaku-compose-row button { min-height: 32px; padding: 4px 10px; border: 1px solid var(--accent-border); border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; white-space: nowrap; }
 
-.player-controls-menu { max-height: min(70vh, 480px); overflow-y: auto; overscroll-behavior: contain; }
+.player-controls-menu { max-height: min(70vh, 480px); max-width: calc(100vw - 24px); overflow-y: auto; overscroll-behavior: contain; z-index: 25; }
+@media (max-width: 720px) {
+  .player-stage:not(:fullscreen) .player-controls-menu {
+    position: fixed;
+    bottom: 24px;
+    right: 12px;
+    width: min(260px, calc(100vw - 24px));
+    z-index: 35;
+  }
+}
 
 .player-controls-immersive .player-controls-menu {
   width: 280px;
@@ -86,6 +107,62 @@
 .player-now-meta { color: rgba(255, 255, 255, .82); font-size: 13px; font-variant-numeric: tabular-nums; }
 .player-clock { grid-column: 2; grid-row: 1 / span 2; align-self: start; font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 .player-controls-selection { display: flex; gap: 6px; margin-left: auto; }
+.player-bar-danmaku {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 220px;
+  min-width: 112px;
+  max-width: 260px;
+  height: 30px;
+  margin-left: 4px;
+  padding: 2px 3px 2px 11px;
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  backdrop-filter: blur(8px);
+  transition: background .16s ease, border-color .16s ease;
+}
+.player-bar-danmaku:focus-within {
+  background: rgba(255, 255, 255, .2);
+  border-color: rgba(255, 255, 255, .58);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .18);
+}
+.player-bar-danmaku input,
+.player-controls .player-bar-danmaku input:focus,
+.player-controls .player-bar-danmaku input:focus-visible {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  outline: none;
+  box-shadow: none;
+  text-shadow: none;
+}
+.player-bar-danmaku input::placeholder {
+  color: rgba(255, 255, 255, .64);
+}
+.player-bar-danmaku button {
+  flex-shrink: 0;
+  min-width: auto;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .22);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.player-bar-danmaku button:hover:not(:disabled) {
+  background: var(--accent, #e53935);
+}
+@media (max-width: 820px) {
+  .player-bar-danmaku { display: none; }
+}
 .player-controls-selection > .player-series-lock { gap: 4px; }
 .player-controls-selection > .player-series-lock span { font-size: 12px; white-space: nowrap; }
 .player-controls-selection > .player-series-lock.active { background: rgba(255, 255, 255, .18); color: #fff; }

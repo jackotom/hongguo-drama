@@ -8,6 +8,26 @@
   isolation: isolate;
 }
 
+/* 关灯模式：把沉浸刷剧舞台抬升到全屏暗幕（z-index: 40）之上，压暗左侧栏与四周浮层，但保留视频和控制栏原亮度 */
+.immersive-feed:has(.player-lights-stage) {
+  z-index: 45;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-backdrop {
+  opacity: 0.08;
+  transition: opacity .2s ease;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-overlay {
+  opacity: 0.14;
+  transition: opacity .2s ease;
+}
+
+.immersive-feed:has(.player-lights-stage) .immersive-overlay:hover,
+.immersive-feed:has(.player-lights-stage) .immersive-overlay:focus-within {
+  opacity: 1;
+}
+
 .immersive-backdrop,
 .immersive-shade,
 .immersive-player,
