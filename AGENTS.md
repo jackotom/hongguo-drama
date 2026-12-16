@@ -11,6 +11,13 @@
 
 - 自下一版起，用户要求四平台云端构建成功后直接上传 Draft 附件，不再执行下载、播放、安装、重装、旧版升级等平台验收。Test、构建身份、产物完整性和校验材料仍保留。
 
+## 9.9.2 正式发行（2026-12-16）
+
+- 9.9.2 已于 2026-12-16 19:44:58（Asia/Shanghai）正式公开并设 Latest；内部 `9.9.2`、桌面构建 `9.9.3`，运行代码冻结 `db3c1d1b94312e04f812cdfe00380e5c0498a5a3`，标签 `v9.9.2`，Release ID `484693844`。
+- 本版修复 #252 多集下载触发 `DataCloneError` 导致「保存失败，请检查磁盘空间或目录权限」（`runTask` 改用参数传递 `releaseNetworkSlot` 不再挂载到 `task` 上、`saveDownloadTasks()` 与 `store.saveTasks()` 双层剥离函数字段、`safeErrorText` 脱敏 `could not be cloned` 错误），以及 #249/#251 画质选流掉档与静默跌穿到 360P（`parseAppPlayModel` 同分辨率按档位标签与码率优先、`allowLowerQuality` 下候选 `variants` 按最高可用分辨率截断、`fallback_api` 渐进升级并支持同分辨率 ByteVC2 换原生 H.264/HEVC、`app_race` 失效路由 60 秒冷却、官网 `web` 360P 兜底不长期缓存并弹出界面提示）。
+- Test `49786260087`、macOS arm64/x64 `49786325003`、Windows x64 构建归档 `49786333126`、Linux x64 AppImage 构建归档 `49786341472`、Draft 直传 `49788543910` 全部成功。Windows 与 Linux 按规则使用 `build_only=true` 未执行下载、播放、安装、重装或旧版升级验收。
+- Release 主动上传 12 份附件，共 `1,405,648,142` 字节；只含四平台二进制、更新清单和总 `SHA256SUMS.txt`，不主动上传源码包。
+
 ## 9.9.1 正式发行（2026-12-16）
 
 - 9.9.1 已于 2026-12-16 18:37:22（Asia/Shanghai）正式公开并设 Latest；内部 `9.9.1`、桌面构建 `9.9.2`，运行代码冻结 `d5a515e7c697ab820bf0b23e3214bbc285447d96`，标签 `v9.9.1`，Release ID `484614797`。
