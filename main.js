@@ -59,7 +59,7 @@ const { localMediaEnv } = require('./src/native/child-env');
 const { safeErrorText, sanitizeLogValue, sanitizeIpcValue } = require('./src/native/error-text');
 const { createIpcBoundary } = require('./src/native/ipc-boundary');
 const { createMediaStreamCache, parseByteRange } = require('./src/native/media-stream-cache');
-const { saveOfflineExtras, loadOfflineExtras, relinkDownloadTasks } = require('./src/native/offline-extras');
+const { hasOfflineExtras, loadOfflineExtras, relinkDownloadTasks } = require('./src/native/offline-extras');
 const { createSqliteStore } = require('./src/native/sqlite-store');
 const { diagnoseLocalPlay, fixLoopbackProxy, openFirewallSettings } = require('./src/native/diagnostics');
 const mediaStreamCache = createMediaStreamCache();
@@ -1242,25 +1242,10 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
     delete task.sourceRetries; delete task.sourceRetryLimit;
     if (task.qualityNotice) task.qualityNotice = task.qualityNotice.replace('正在下载', '已下载');
+    const extras = hasOfflineExtras(finalPath);
+    task.hasDanmaku = extras.hasDanmaku;
+    task.hasComments = extras.hasComments;
     saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
-    if (getCurrentSettings().download_save_extras !== false && hongguoInfo?.series_id && vid) {
-      Promise.allSettled([
-        fetchDanmaku({ seriesId: hongguoInfo.series_id, vid, limit: 200 }),
-        fetchEpisodeComments({ seriesId: hongguoInfo.series_id, vid, limit: 100 }),
-      ]).then(async ([dmRes, cmRes]) => {
-        const danmaku = dmRes.status === 'fulfilled' && dmRes.value?.success ? dmRes.value.items : null;
-        const comments = cmRes.status === 'fulfilled' && cmRes.value?.success ? cmRes.value.items : null;
-        if (!danmaku?.length && !comments?.length) return;
-        const saved = await saveOfflineExtras(finalPath, {
-          danmaku,
-          comments,
-          meta: { vid: String(vid), seriesId: String(hongguoInfo.series_id), vidIndex: hongguoInfo.vid_index },
-        });
-        task.hasDanmaku = saved.hasDanmaku;
-        task.hasComments = saved.hasComments;
-        saveDownloadTasks();
-      }).catch(() => {});
-    }
   } catch (error) {
     if (writer && !writer.destroyed) writer.destroy();
     task.qualityNotice = '';
@@ -5405,7 +5390,22 @@ ipcMain.handle('hongguo-download-batch', async (event, payload) => {
         const title = sanitizeFolderName(seriesTitle) || '红果短剧';
         return exportSeriesText({ seriesId: String(seriesId), seriesTitle, episodes: destinations, kinds,
           reviewsPath: path.join(path.dirname(destinations[0].savePath), `${title}.reviews.json`), check });
-      }).then(result => sendToRenderer('text-export-done', { ...result, requestId, seriesId, kinds }))
+      }).then(result => {
+        let updated = false;
+        for (const ep of episodes) {
+          const task = downloadTasks.find(item => String(item.hongguoInfo?.series_id) === String(seriesId)
+            && String(item.hongguoInfo?.vid) === String(ep.vid));
+          if (!task?.savePath) continue;
+          const extras = hasOfflineExtras(task.savePath);
+          if (task.hasDanmaku !== extras.hasDanmaku || task.hasComments !== extras.hasComments) {
+            task.hasDanmaku = extras.hasDanmaku;
+            task.hasComments = extras.hasComments;
+            updated = true;
+          }
+        }
+        if (updated) saveDownloadTasks();
+        sendToRenderer('text-export-done', { ...result, requestId, seriesId, kinds });
+      })
         .catch(error => sendToRenderer('text-export-done', {
           requestId, seriesId, kinds, failed: true, error: String(error?.message || error),
         }));
