@@ -219,6 +219,9 @@ function createAccountController({
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
   // 官方「我的 → 收藏」：读的是账号云端书架，不是本机收藏列表。
   ipcMain.handle('get-account-favorites', async () => action(current => current.favorites()));
+  ipcMain.handle('get-account-folder-favorites', async (_event, folderId, folderName) => action(current => (
+    current.favoriteFolder(String(folderId || ''), String(folderName || ''))
+  )));
   ipcMain.handle('set-account-favorite', async (_event, seriesId, favorite) => action(current => (
     current.setFavorite(String(seriesId || ''), favorite !== false)
   )));

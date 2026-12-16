@@ -726,6 +726,94 @@ function createAccountService({
     throw lastError;
   }
 
+  async function readFolderDetail(current, token, folder, { deadline, maxPages = 500 } = {}) {
+    const items = [];
+    let itemOffset = 0;
+    let pageLimit = 20;
+    let okStreak = 0;
+    let itemsComplete = false;
+    let itemError = '';
+    let itemStatus = 0;
+    let timedOut = false;
+    let resolvedName = String(folder?.folder_name || '');
+    for (let page = 0; page < maxPages; page += 1) {
+      if (token !== generation) {
+        return { items, complete: false, error: '', status: 0, timedOut: false, folderName: resolvedName };
+      }
+      if (now() >= deadline) {
+        timedOut = true;
+        itemError = `收藏夹 ${resolvedName || folder.folder_id} 读取超时`;
+        break;
+      }
+      let raw;
+      let pageLoaded = false;
+      while (!pageLoaded) {
+        if (token !== generation) {
+          return { items, complete: false, error: '', status: 0, timedOut: false, folderName: resolvedName };
+        }
+        try {
+          raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
+            payload: folderDetailPayload(folder.folder_id, itemOffset, pageLimit),
+            retryable: true,
+            deadline,
+          });
+          pageLoaded = true;
+        } catch (error) {
+          if (token !== generation) {
+            return { items, complete: false, error: '', status: 0, timedOut: false, folderName: resolvedName };
+          }
+          // 网关 504/超时常见于单页聚合剧集过多，自动减半批大小再试。
+          if (isRetryableAccountError(error) && pageLimit > 5 && now() < deadline) {
+            pageLimit = Math.max(5, Math.floor(pageLimit / 2));
+            okStreak = 0;
+            continue;
+          }
+          itemError = safeMessage(error);
+          itemStatus = Number(error?.status) || 0;
+          if (now() >= deadline || error?.code === 'ETIMEDOUT') timedOut = true;
+          break;
+        }
+      }
+      if (!pageLoaded) break;
+      okStreak += 1;
+      if (okStreak >= 2 && pageLimit < 20) {
+        pageLimit = Math.min(20, pageLimit * 2);
+        okStreak = 0;
+      }
+      const data = responseDataAllowingEmpty(raw) || {};
+      if (!resolvedName && typeof data.folder_name === 'string' && data.folder_name.trim()) {
+        resolvedName = data.folder_name.trim();
+      }
+      const folderMeta = resolvedName !== folder.folder_name ? { ...folder, folder_name: resolvedName } : folder;
+      const list = Array.isArray(data.items) ? data.items : [];
+      for (const item of list) {
+        const parsed = parseBookshelfFolderItem(item, folderMeta);
+        if (parsed) items.push(parsed);
+      }
+      if (data.has_more !== true) {
+        itemsComplete = true;
+        break;
+      }
+      const next = Number(data.next_offset);
+      if (!Number.isFinite(next) || next <= itemOffset) {
+        itemError = `收藏夹 ${resolvedName || folder.folder_id} 分页数据无效，无法确认完整收藏`;
+        break;
+      }
+      itemOffset = next;
+    }
+    if (!itemsComplete && !itemError) {
+      itemError = `收藏夹 ${resolvedName || folder.folder_id} 分页数据无效，无法确认完整收藏`;
+    }
+    return {
+      items,
+      complete: itemsComplete,
+      error: itemsComplete ? '' : itemError,
+      status: itemStatus,
+      timedOut,
+      folderName: resolvedName,
+    };
+  }
+
   async function verifyAppSession(targetCredentials) {
     const identity = await accountIdentity(targetCredentials);
     const jar = new CookieJar(targetCredentials.cookie);
@@ -1336,13 +1424,14 @@ function createAccountService({
       };
 
       const readFolders = async () => {
-        const deadline = now() + 20000;
+        const listStart = now();
+        const listDeadline = listStart + 20000;
         const folders = [];
         let offset = 0;
         let foldersComplete = false;
         let folderListError = '';
         for (let page = 0; page < 50; page += 1) {
-          if (now() >= deadline) {
+          if (now() >= listDeadline) {
             folderListError = '收藏夹列表读取超时';
             break;
           }
@@ -1351,7 +1440,7 @@ function createAccountService({
             raw = await accountJson(current, '/reading/distribution/bookshelf_folder/list/v1/', {}, {
               payload: { offset, count: 20, preview_items_limit: 0, has_detail: false },
               retryable: true,
-              deadline,
+              deadline: listDeadline,
             });
           } catch (error) {
             if (token !== generation) throw error;
@@ -1373,97 +1462,112 @@ function createAccountService({
         if (!foldersComplete) {
           return { items: [], folders, complete: false, error: folderListError || '收藏夹列表分页数据无效，无法确认完整收藏' };
         }
-        const items = [];
-        let complete = true;
-        let partialError = '';
-        let partialStatus = 0;
-        for (const folder of folders) {
-          if (now() >= deadline) {
-            complete = false;
-            partialError = '收藏夹读取超时，已显示已读取部分';
-            break;
-          }
-          let itemOffset = 0;
-          let pageLimit = 20;
-          let itemsComplete = false;
-          let itemError = '';
-          for (let page = 0; page < 50; page += 1) {
+        // 大收藏量账号可能有十余个收藏夹、上千条内容：按声明条目数/收藏夹数动态放宽总预算，并启用适度并发。
+        const totalExpectedItems = folders.reduce((sum, f) => sum + Math.max(0, Number(f.item_count) || 0), 0);
+        const detailBudgetMs = Math.min(
+          120000,
+          Math.max(
+            20000,
+            totalExpectedItems > 0
+              ? totalExpectedItems * 60
+              : (folders.length > 5 ? folders.length * 4000 : 20000),
+          ),
+        );
+        const deadline = listStart + detailBudgetMs;
+        const concurrency = folders.length > 2 ? 3 : 1;
+        const folderResults = new Array(folders.length);
+        let cursor = 0;
+        let timedOutAny = false;
+        const worker = async () => {
+          while (true) {
+            if (token !== generation) return;
+            const index = cursor;
+            cursor += 1;
+            if (index >= folders.length) return;
+            const folder = folders[index];
             if (now() >= deadline) {
-              itemError = `收藏夹 ${folder.folder_name || folder.folder_id} 读取超时`;
-              break;
+              timedOutAny = true;
+              folderResults[index] = {
+                items: [],
+                complete: false,
+                error: '收藏夹读取超时，已显示已读取部分',
+                status: 0,
+                timedOut: true,
+                folderName: folder.folder_name,
+              };
+              continue;
             }
-            let raw;
-            let pageLoaded = false;
-            while (!pageLoaded) {
-              try {
-                raw = await accountJson(current, '/reading/distribution/bookshelf_folder/detail/v1/', {}, {
-                  payload: folderDetailPayload(folder.folder_id, itemOffset, pageLimit),
-                  retryable: true,
-                  deadline,
-                });
-                pageLoaded = true;
-              } catch (error) {
-                if (token !== generation) throw error;
-                // 网关 504/超时常见于单页聚合剧集过多，自动减半批大小再试。
-                if (isRetryableAccountError(error) && pageLimit > 5 && now() < deadline) {
-                  pageLimit = Math.max(5, Math.floor(pageLimit / 2));
-                  continue;
-                }
-                complete = false;
-                partialError ||= safeMessage(error);
-                partialStatus ||= Number(error?.status) || 0;
-                break;
-              }
-            }
-            if (!pageLoaded) break;
-            const data = responseDataAllowingEmpty(raw) || {};
-            const list = Array.isArray(data.items) ? data.items : [];
-            for (const item of list) {
-              const parsed = parseBookshelfFolderItem(item, folder);
-              if (parsed) items.push(parsed);
-            }
-            if (data.has_more !== true) {
-              itemsComplete = true;
-              break;
-            }
-            const next = Number(data.next_offset);
-            if (!Number.isFinite(next) || next <= itemOffset) {
-              itemError = `收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`;
-              break;
-            }
-            itemOffset = next;
+            const res = await readFolderDetail(current, token, folder, { deadline });
+            if (token !== generation) return;
+            if (res.timedOut) timedOutAny = true;
+            folderResults[index] = res;
           }
-          if (!itemsComplete) {
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, folders.length)) }, worker));
+        if (token !== generation) return { items: [], folders: [], complete: false, error: '', status: 0 };
+        const items = [];
+        const annotatedFolders = [];
+        let complete = true;
+        const nonTimeoutErrors = [];
+        let partialStatus = 0;
+        for (let index = 0; index < folders.length; index += 1) {
+          const folder = folders[index];
+          const res = folderResults[index] || { items: [], complete: false, error: '收藏夹读取未完成', status: 0 };
+          items.push(...res.items);
+          annotatedFolders.push({
+            ...folder,
+            loaded: Boolean(res.complete),
+            loaded_count: res.items.length,
+            error: res.complete ? '' : (res.error || '收藏夹读取未完成'),
+          });
+          if (!res.complete) {
             complete = false;
-            partialError ||= itemError || `收藏夹 ${folder.folder_name || folder.folder_id} 分页数据无效，无法确认完整收藏`;
+            if (!res.timedOut) {
+              nonTimeoutErrors.push(res.error || `收藏夹 ${folder.folder_name || folder.folder_id} 读取未完成`);
+            }
+            partialStatus ||= Number(res.status) || 0;
           }
         }
-        return { items, folders, complete, error: partialError, status: partialStatus };
+        const errorParts = [...new Set(nonTimeoutErrors.filter(Boolean))];
+        if (timedOutAny && !complete) {
+          errorParts.push('收藏夹读取超时，已显示已读取部分');
+        }
+        const partialError = errorParts.join('；');
+        return { items, folders: annotatedFolders, complete, error: partialError, status: partialStatus };
       };
 
-      let shelfRows = [];
-      let shelfError = null;
-      try {
-        shelfRows = await readShelf();
-      } catch (error) {
-        if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
-        shelfError = error;
-        console.warn('[Account] 读取云端书架失败:', safeMessage(error));
-      }
+      const [shelfOutcome, folderOutcome] = await Promise.all([
+        readShelf()
+          .then(rows => ({ rows, error: null }))
+          .catch(error => {
+            if (token === generation) console.warn('[Account] 读取云端书架失败:', safeMessage(error));
+            return { rows: [], error };
+          }),
+        readFolders()
+          .then(result => ({ result, error: null }))
+          .catch(error => {
+            if (token === generation) console.warn('[Account] 读取官方收藏夹失败:', safeMessage(error));
+            return { result: null, error };
+          }),
+      ]);
       if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
+      const shelfRows = shelfOutcome.rows;
+      const shelfError = shelfOutcome.error;
       let folderRows = [];
       let folders = [];
-      let folderError = null;
-      let folderComplete = true;
-      try {
-        const folderResult = await readFolders();
-        folderRows = folderResult.items;
-        folders = folderResult.folders;
-        folderComplete = folderResult.complete !== false;
-        if (!folderComplete) folderError = Object.assign(new Error(folderResult.error || '收藏夹读取未完成'), folderResult.status ? { status: folderResult.status } : {});
+      let folderError = folderOutcome.error;
+      let folderComplete = !folderError;
+      if (folderOutcome.result) {
+        folderRows = folderOutcome.result.items;
+        folders = folderOutcome.result.folders;
+        folderComplete = folderOutcome.result.complete !== false;
+        if (!folderComplete) {
+          folderError = Object.assign(
+            new Error(folderOutcome.result.error || '收藏夹读取未完成'),
+            folderOutcome.result.status ? { status: folderOutcome.result.status } : {},
+          );
+        }
       }
-      catch (error) { folderError = error; console.warn('[Account] 读取官方收藏夹失败:', safeMessage(error)); }
-      if (token !== generation) return { success: true, signedIn: false, account: null, results: [] };
       const merged = mergeFavorites(shelfRows, folderRows);
       // 书架与收藏夹都未读到且发生错误：如实报错，避免把「读取失败」显示成「收藏为空」。
       // 但 404/405 表示该服务器没有收藏夹接口，属正常降级，不应把空书架报成错误。
@@ -1479,6 +1583,49 @@ function createAccountService({
         folders,
         complete: !shelfError && !folderDegraded && folderComplete,
         warning: [...new Set(warnings)].join('；'),
+      });
+    },
+
+    async favoriteFolder(folderId, folderName = '') {
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return { success: false, signedIn: false, account: null, results: [], error: '请先登录红果账号' };
+      const id = String(folderId || '');
+      if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) {
+        return { success: false, signedIn: true, error: '收藏夹编号无效' };
+      }
+      const token = generation;
+      const deadline = now() + 60000;
+      let res;
+      try {
+        res = await readFolderDetail(current, token, {
+          folder_id: id,
+          folder_name: String(folderName || ''),
+        }, { deadline });
+      } catch (error) {
+        if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
+        return { success: false, signedIn: true, error: safeMessage(error, '收藏夹读取失败，请稍后重试') };
+      }
+      if (token !== generation) return { success: true, signedIn: false, account: null, results: [], complete: false };
+      const folderMeta = {
+        folder_id: id,
+        folder_name: res.folderName || String(folderName || ''),
+        loaded: Boolean(res.complete),
+        loaded_count: res.items.length,
+        error: res.complete ? '' : (res.error || '收藏夹读取未完成'),
+      };
+      if (!res.items.length && !res.complete) {
+        return {
+          ...publicAccount({ results: [], folder: folderMeta, complete: false }),
+          success: false,
+          error: res.error || '收藏夹读取失败，请稍后重试',
+        };
+      }
+      return publicAccount({
+        results: res.items.map(row => ({ ...row })),
+        folder: folderMeta,
+        complete: Boolean(res.complete),
+        warning: res.complete ? '' : (res.error || '收藏夹读取未完成'),
       });
     },
 

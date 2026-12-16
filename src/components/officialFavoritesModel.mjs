@@ -75,3 +75,75 @@ export function groupFavoriteSeasons(rows) {
     items: group.items.sort((a, b) => b.season - a.season || (Number(b.collectedAt) || 0) - (Number(a.collectedAt) || 0)),
   }));
 }
+
+/**
+ * 将单个收藏夹按需补拉回来的条目合并进当前官方收藏列表。
+ * 若该收藏夹已完整拉取（complete=true），先移除该收藏夹的旧成员归属，再按 series_id 合并去重。
+ */
+export function mergeFolderFavorites(existingRows, incomingRows, folder, { complete = true } = {}) {
+  const targetFolderId = String(folder?.folder_id || '');
+  const targetFolderName = String(folder?.folder_name || '');
+  const merged = [];
+  const byId = new Map();
+
+  const cloneRow = row => ({
+    ...row,
+    folderMemberships: Array.isArray(row.folderMemberships) ? row.folderMemberships.map(item => ({ ...item })) : [],
+    folderIds: Array.isArray(row.folderIds) ? [...row.folderIds] : (row.folderId ? [String(row.folderId)] : []),
+    folderNames: Array.isArray(row.folderNames) ? [...row.folderNames] : (row.folderName ? [String(row.folderName)] : []),
+  });
+
+  for (const rawRow of existingRows || []) {
+    const row = cloneRow(rawRow);
+    if (complete && targetFolderId) {
+      row.folderMemberships = row.folderMemberships.filter(item => String(item.folderId) !== targetFolderId);
+      const removedIdx = row.folderIds.map(String).indexOf(targetFolderId);
+      if (removedIdx >= 0) {
+        row.folderIds = row.folderIds.filter(id => String(id) !== targetFolderId);
+        if (row.folderMemberships.length) {
+          row.folderNames = [...new Set(row.folderMemberships.map(item => item.folderName).filter(Boolean))];
+        } else if (targetFolderName) {
+          row.folderNames = row.folderNames.filter(name => name !== targetFolderName);
+        } else {
+          row.folderNames = row.folderNames.filter((_, index) => index !== removedIdx);
+        }
+      }
+      row.folderId = row.folderIds[0] || '';
+      row.folderName = row.folderNames[0] || '';
+      if (!row.onShelf && row.folderIds.length === 0) continue;
+    }
+    byId.set(String(row.series_id), row);
+    merged.push(row);
+  }
+
+  for (const rawRow of incomingRows || []) {
+    const row = cloneRow(rawRow);
+    const key = String(row.series_id || '');
+    if (!key) continue;
+    const existing = byId.get(key);
+    if (!existing) {
+      byId.set(key, row);
+      merged.push(row);
+      continue;
+    }
+    if (!existing.folderName && row.folderName) {
+      existing.folderName = row.folderName;
+      existing.folderId = row.folderId;
+    }
+    for (const id of row.folderIds) if (id && !existing.folderIds.includes(id)) existing.folderIds.push(id);
+    for (const name of row.folderNames) if (name && !existing.folderNames.includes(name)) existing.folderNames.push(name);
+    for (const membership of row.folderMemberships) {
+      if (!existing.folderMemberships.some(item => (
+        String(item.folderId) === String(membership.folderId) && String(item.itemId) === String(membership.itemId)
+      ))) existing.folderMemberships.push({ ...membership });
+    }
+    if (!existing.itemId && row.itemId) existing.itemId = row.itemId;
+    if (!existing.cover && row.cover) existing.cover = row.cover;
+    if (!existing.intro && row.intro) existing.intro = row.intro;
+    if (!existing.total && row.total) existing.total = row.total;
+    if (!existing.collectedAt && row.collectedAt) existing.collectedAt = row.collectedAt;
+    if (row.onShelf) existing.onShelf = true;
+  }
+
+  return merged;
+}

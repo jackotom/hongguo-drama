@@ -957,3 +957,126 @@ test('favorites still returns folder rows when the shelf endpoint fails with HTT
     assert.equal(writeAttempts, 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('favorites handles large multi-folder libraries with dynamic budget, concurrency, and on-demand single-folder loading', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorites-large-'));
+  let clock = 1000;
+  let activeDetails = 0;
+  let maxConcurrentDetails = 0;
+  const folderCount = 6;
+  const itemsPerFolder = 60;
+  try {
+    const accountRequest = async (url, options) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/reading/bookapi/bookshelf/video/list/v1/') {
+        return { code: 0, data: { video_shelf_info: [] } };
+      }
+      if (parsed.pathname === '/reading/distribution/bookshelf_folder/list/v1/') {
+        return {
+          code: 0,
+          data: {
+            folders: Array.from({ length: folderCount }, (_, idx) => ({
+              folder_id: 100 + idx,
+              folder_name: `大收藏夹${idx + 1}`,
+              item_count: itemsPerFolder,
+            })),
+            has_more: false,
+          },
+        };
+      }
+      if (parsed.pathname === '/reading/distribution/bookshelf_folder/detail/v1/') {
+        activeDetails += 1;
+        maxConcurrentDetails = Math.max(maxConcurrentDetails, activeDetails);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        activeDetails -= 1;
+        const reqBody = JSON.parse(Buffer.from(options.data).toString('utf8'));
+        const folderId = Number(reqBody.folder_id);
+        const offset = Number(reqBody.offset) || 0;
+        const limit = Number(reqBody.limit) || 20;
+        // 模拟单页 1200ms：6 夹 * 3 页 = 18 页，若按旧 20s 固定预算且串行必超时
+        clock += 1200;
+        const end = Math.min(itemsPerFolder, offset + limit);
+        const items = [];
+        for (let i = offset; i < end; i += 1) {
+          const id = String(folderId * 1000 + i);
+          items.push({
+            item_id: id,
+            book_type: 2,
+            video_detail: { video_data: { series_id: id, title: `剧${id}`, episode_cnt: 12 } },
+          });
+        }
+        return {
+          code: 0,
+          data: {
+            folder_id: folderId,
+            folder_name: `大收藏夹${folderId - 99}`,
+            items,
+            has_more: end < itemsPerFolder,
+            next_offset: end,
+          },
+        };
+      }
+      throw new Error(`Unexpected account request: ${url}`);
+    };
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => clock,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest,
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.favorites();
+    assert.equal(result.success, true);
+    assert.equal(result.complete, true);
+    assert.equal(result.results.length, folderCount * itemsPerFolder);
+    assert.ok(maxConcurrentDetails > 1 && maxConcurrentDetails <= 3);
+    assert.ok(result.folders.every(folder => folder.loaded === true && folder.loaded_count === itemsPerFolder));
+
+    const single = await service.favoriteFolder('103', '大收藏夹4');
+    assert.equal(single.success, true);
+    assert.equal(single.complete, true);
+    assert.equal(single.results.length, itemsPerFolder);
+    assert.equal(single.folder.loaded, true);
+    assert.equal(single.folder.loaded_count, itemsPerFolder);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('favorites annotates incomplete folders on timeout so favoriteFolder can recover them on demand', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-favorites-recover-'));
+  let clock = 1000;
+  try {
+    const accountRequest = async (url, options) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/reading/bookapi/bookshelf/video/list/v1/') return { code: 0, data: { video_shelf_info: [] } };
+      if (parsed.pathname === '/reading/distribution/bookshelf_folder/list/v1/') {
+        return { code: 0, data: { folders: [{ folder_id: 7, folder_name: '已读夹' }, { folder_id: 8, folder_name: '待补夹' }], has_more: false } };
+      }
+      if (parsed.pathname === '/reading/distribution/bookshelf_folder/detail/v1/') {
+        const reqBody = JSON.parse(Buffer.from(options.data).toString('utf8'));
+        if (Number(reqBody.folder_id) === 7) {
+          clock += 21000;
+          return { code: 0, data: { items: [{ item_id: '701', book_type: 2, video_detail: { video_data: { series_id: '701', title: '剧701', episode_cnt: 5 } } }], has_more: false } };
+        }
+        return { code: 0, data: { folder_name: '待补夹', items: [{ item_id: '801', book_type: 2, video_detail: { video_data: { series_id: '801', title: '剧801', episode_cnt: 6 } } }], has_more: false } };
+      }
+      throw new Error(`Unexpected account request: ${url}`);
+    };
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => clock,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest,
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const initial = await service.favorites();
+    assert.equal(initial.complete, false);
+    assert.equal(initial.folders.find(f => f.folder_id === '7').loaded, true);
+    assert.equal(initial.folders.find(f => f.folder_id === '8').loaded, false);
+
+    const recovered = await service.favoriteFolder('8', '待补夹');
+    assert.equal(recovered.success, true);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.folder.loaded, true);
+    assert.deepEqual(recovered.results.map(r => r.series_id), ['801']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
