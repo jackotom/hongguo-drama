@@ -55,30 +55,29 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current release: v9.6** (internal `9.6.0`, desktop build `9.6.1`).
+**Current release: v9.7** (internal `9.7.0`, desktop build `9.7.1`).
 
-Highlights in v9.6:
+Highlights in v9.7:
 
-- **SMS phone login & expanded account interactions:** added phone + SMS login with mainland China and 14 international dial codes, mobile-app SMS code entry, upsms MFA verification, and 19-digit `user_id` precision preservation; added "My Likes", "My Reservations" (upcoming & online alerts), and "My Messages" (unread badges & categories) tabs; enabled authenticated comments, replies, timeline danmaku, likes, creator profiles/follow, and official folder create/rename/delete/19-digit move.
-- **Desktop UX & viewing preferences:** added window opacity slider, mouse passthrough (modifier-key validated shortcut with Boss Key conflict guard and tray recovery), minimize-to-tray on close, prevent display sleep during playback, portrait video window fit, HD PNG frame screenshot, taste preference & blocked-tag filtering across Discover and Immersive Feed, auto next-season lookup, live search suggestions, and Hongguo share short-link generation/resolution.
-- **Cross-platform reliability & i18n:** added `account-session.bin` and `source-packs.json` to Windows portable migration, and completed English & Traditional Chinese translations.
+- **Fixed unexpected mid-series 1080P → 720P resolution drops (#249):** prioritized highest resolution over codec rank in `auto` stream selection (so `1080P HEVC` is no longer overridden by `720P H.264`, while preserving H.264 priority in explicit "Old PC / Compat" mode).
+- **Cross-source 1080P resolution & fallback upgrade:** when an early provider (e.g., `openhongguo`) or inline App model only returns 720P, the resolver now checks remaining providers (`sdk` / `app`) and App `fallback_api` for 1080P before falling back to the best available lower tier.
 - Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
 
-| Platform | v9.6 Assets | Notes |
+| Platform | v9.7 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/Hongguo-9.6-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/Hongguo-9.6-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/hongguo-downloader-9.6-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/Hongguo-9.7-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/Hongguo-9.7-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.6 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.6) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.6/SHA256SUMS.txt).
+[v9.7 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.7) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/SHA256SUMS.txt).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.6 is unsigned / unnotarized)**
+> **macOS (v9.7 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -91,7 +90,7 @@ Highlights in v9.6:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.6-linux-x64.AppImage && ./hongguo-downloader-9.6-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.7-linux-x64.AppImage && ./hongguo-downloader-9.7-linux-x64.AppImage` |
 
 ## Quick Start
 

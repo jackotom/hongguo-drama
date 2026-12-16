@@ -3565,8 +3565,9 @@ function playbackQuality(value = 'auto', vid = '') {
   return value;
 }
 
-function onlineCacheKey(vid, quality = 'auto') {
-  return quality === 'auto' ? String(vid) : `${vid}:${quality}`;
+function onlineCacheKey(vid, quality = 'auto', preferH264 = false) {
+  if (quality === 'auto') return preferH264 ? `${vid}:h264` : String(vid);
+  return `${vid}:${quality}`;
 }
 
 
@@ -3703,6 +3704,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
           lookup = boundedSignal(controller.signal, 30000);
           info = await awaitMediaOperation(hongguo.fetchPlayUrlSingle(vid, seriesId,
             { quality: options.quality, allowLowerQuality: options.allowLowerQuality,
+              preferH264: options.preferH264 === true,
               sdkPriority: options.sdkPriority === true,
               content_type: options.content_type,
               sdkBatchVids: !round ? options.sdkBatchVids : undefined, sdkFresh: round > 0,
@@ -4201,11 +4203,11 @@ async function prepareHlsEntry(playInfo,entry,signal,onProgress) {
 }
 
 ipcMain.handle('prepare-online-play', async (event, payload) => {
-  const { vid, seriesId, vidIndex, requestId, prefetch = false, force = false, allowLowerQuality = false, contentType = '' } = payload || {};
+  const { vid, seriesId, vidIndex, requestId, prefetch = false, force = false, allowLowerQuality = false, preferH264 = false, contentType = '' } = payload || {};
   if (!vid) return { success: false, error: '缺少 vid' };
   let quality;
   try { quality = playbackQuality(payload.quality, vid); } catch (error) { return { success: false, error: error.message }; }
-  const sourceVid = String(vid), key = onlineCacheKey(sourceVid, quality), streamId = randomUUID();
+  const sourceVid = String(vid), key = onlineCacheKey(sourceVid, quality, preferH264 === true), streamId = randomUUID();
   const session = { vid: sourceVid, seriesId: String(seriesId || ''), vidIndex: Number(vidIndex), cacheKey: key, requestId, prefetch, requests: new Set(), entry: null };
   onlineSessions.set(streamId, session);
   try {
@@ -4249,6 +4251,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
             }
           };
           const prepared = await withMediaRecovery(sourceVid,seriesId,{playInfo:checkedPlayInfo,quality,allowLowerQuality,
+            preferH264:preferH264 === true,
             content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
             const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
             if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));

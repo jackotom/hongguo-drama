@@ -1402,7 +1402,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             res = await window.electronAPI.prepareOnlinePlay({
               requestId: request.requestId, vid: ep.vid, seriesId: activeSeriesId, vidIndex,
               contentType: request.contentType || ep.content_type || '',
-              quality: qualities[index], allowLowerQuality: stateRef.current.onlineQuality === 'auto', force,
+              quality: qualities[index], allowLowerQuality: stateRef.current.onlineQuality === 'auto',
+              preferH264: stateRef.current.onlineQuality === 'compat', force,
             });
           } catch (error) { res = { success: false, error: error?.message || String(error), code: error?.code }; }
           if (onlineRequestRef.current !== request) break;
@@ -1707,6 +1708,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               requestId: request.requestId, vid: request.vid, seriesId: request.seriesId,
               vidIndex: request.vidIndex, contentType: request.contentType || '',
               quality: qualities[index], allowLowerQuality: onlineQuality === 'auto',
+              preferH264: onlineQuality === 'compat',
               prefetch: onlineRequestRef.current !== request,
             });
           } catch (error) { result = { success: false, error: error?.message || String(error), code: error?.code }; }

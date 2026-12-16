@@ -160,7 +160,7 @@ function nativeFixture() {
   };
 }
 const mediaUrl = name => `https://v3-reading.qznovelvod.com/${name}.mp4`;
-const appRows = videoList => fixture({ videoList, encrypted: false }).fetch('11');
+const appRows = (videoList, options) => fixture({ videoList, encrypted: false }).fetch('11', options);
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
 const checks = [
@@ -189,10 +189,13 @@ const checks = [
     assert.deepEqual(emptyV5.calls.map(call => call.method || 'GET'),
       ['POST', 'POST', 'POST', 'GET', 'GET', 'POST', 'POST', 'POST', 'POST', 'POST']);
   }],
-  ['App H264 takes priority over higher-resolution HEVC', async () => {
+  ['App prefers higher-resolution HEVC by default and keeps H264 priority under preferH264', async () => {
     const result = await appRows({ hd: { main_url: mediaUrl('hevc'), codec_type: 'hevc', quality_desc: '1080P' },
       sd: { main_url: mediaUrl('avc'), codec_type: 'h264', quality_desc: '720P' } });
-    assert.equal(result.url, mediaUrl('avc'));
+    assert.equal(result.url, mediaUrl('hevc'));
+    const compat = await appRows({ hd: { main_url: mediaUrl('hevc'), codec_type: 'hevc', quality_desc: '1080P' },
+      sd: { main_url: mediaUrl('avc'), codec_type: 'h264', quality_desc: '720P' } }, { preferH264: true });
+    assert.equal(compat.url, mediaUrl('avc'));
   }],
   ['App invalid or missing main URL keeps validated same-stream backup', async () => {
     for (const main_url of ['', 'https://127.0.0.1/private', 'https://v3-reading.qznovelvod.com.attacker.test/video', 'http://v3-reading.qznovelvod.com/video']) {
@@ -210,11 +213,13 @@ const checks = [
     /片源地址或密钥无法解析/);
     await assert.rejects(appRows({ one: { main_url: 'https://127.0.0.1/private', backup_url: 'file:///private', codec_type: 'h264' } }));
   }],
-  ['legacy parser prefers H264 and keeps a usable backup', async () => {
+  ['legacy parser prefers higher resolution by default, H264 under preferH264, and keeps a usable backup', async () => {
     const { parseModelVideo } = nativeFixture();
-    const choose = rows => parseModelVideo(JSON.stringify({ video_list: rows }));
+    const choose = (rows, options) => parseModelVideo(JSON.stringify({ video_list: rows }), options);
     assert.equal(choose([{ main_url: mediaUrl('hevc'), video_meta: { codec_type: 'h265', definition: '1080p' } },
-      { main_url: mediaUrl('avc'), video_meta: { codec_type: 'H264', definition: '720p' } }])[0], mediaUrl('avc'));
+      { main_url: mediaUrl('avc'), video_meta: { codec_type: 'H264', definition: '720p' } }])[0], mediaUrl('hevc'));
+    assert.equal(choose([{ main_url: mediaUrl('hevc'), video_meta: { codec_type: 'h265', definition: '1080p' } },
+      { main_url: mediaUrl('avc'), video_meta: { codec_type: 'H264', definition: '720p' } }], { preferH264: true })[0], mediaUrl('avc'));
     assert.equal(choose([{ main_url: 'not a URL', backup_url: mediaUrl('backup'), video_meta: { codec_type: 'h264' } }])[0], mediaUrl('backup'));
     assert.equal(choose([{ main_url: 'file:///private', backup_url: 'https://user:pass@example.com/video' }])[0], null);
   }],
