@@ -1139,25 +1139,57 @@ function detailContentType(value, fallback = '1004') {
     return ['1001', '1004'].includes(normalized) ? normalized : fallback;
 }
 
+function detailBusinessCode(response) {
+    const raw = response?.code ?? response?.Code ?? response?.BaseResp?.StatusCode ?? response?.base_resp?.StatusCode;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+}
+
+const MAX_APP_DETAIL_ATTEMPTS = 4;
+
 async function fetchAppEpisodeList(seriesId, options = {}) {
     throwIfAborted(options.signal);
     const sid = String(seriesId || '');
     if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error('红果剧集编号无效'), { code: 'INVALID_OPTIONS' });
     const deadline = Number(options.deadline) || (Date.now() + 9000);
     if (deadline <= Date.now()) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
-    const identity = await playbackDevice.registerPlaybackDevice(requestJson, { signal: options.signal });
-    throwIfAborted(options.signal);
-    const req = videoDetailRequest(identity, sid);
-    const response = await requestJson(req.url, {
-        method: 'POST',
-        headers: req.headers,
-        data: req.body,
-        maxContentLength: 8 * 1024 * 1024,
-        preserveLargeIntegerFields: ['series_id', 'vid'],
-    }, deadline, options.signal);
-    throwIfAborted(options.signal);
-    if (!response || Number(response.code) !== 0) {
-        throw Object.assign(new Error('App 详情接口拒绝请求'), { code: 'BUSINESS_REJECTED' });
+    const getIdentity = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
+    const canRotateIdentity = typeof playbackDevice.resetPlaybackDevice === 'function';
+    const maxAttempts = canRotateIdentity ? MAX_APP_DETAIL_ATTEMPTS : 1;
+    let response;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        throwIfAborted(options.signal);
+        if (Date.now() >= deadline) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
+        const identity = await getIdentity(requestJson, { signal: options.signal });
+        throwIfAborted(options.signal);
+        const req = videoDetailRequest(identity, sid);
+        try {
+            response = await requestJson(req.url, {
+                method: 'POST',
+                headers: req.headers,
+                data: req.body,
+                maxContentLength: 8 * 1024 * 1024,
+                preserveLargeIntegerFields: ['series_id', 'vid'],
+            }, deadline, options.signal);
+        } catch (error) {
+            throwIfAborted(options.signal);
+            if (error?.code === 'EMPTY_RESPONSE' && canRotateIdentity && attempt + 1 < maxAttempts && Date.now() < deadline) {
+                playbackDevice.resetPlaybackDevice();
+                continue;
+            }
+            throw error;
+        }
+        throwIfAborted(options.signal);
+        const businessCode = detailBusinessCode(response);
+        if (response && Number(response.code) === 0) break;
+        if (businessCode === 110001 && canRotateIdentity && attempt + 1 < maxAttempts && Date.now() < deadline) {
+            playbackDevice.resetPlaybackDevice();
+            continue;
+        }
+        throw Object.assign(new Error('App 详情接口拒绝请求'), {
+            code: 'BUSINESS_REJECTED',
+            ...(businessCode != null ? { businessCode } : {}),
+        });
     }
     const vd = response.data?.video_data;
     if (!vd || String(vd.series_id || '') !== sid) {

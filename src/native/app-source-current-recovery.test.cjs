@@ -151,3 +151,90 @@ test('a timeout is surfaced without immediately rotating the anonymous identity'
   assert.equal(f.resets(), 0);
   assert.equal(f.calls.length, 1);
 });
+
+test('App episode list rotates anonymous identity on 110001 and reuses the healthy identity', async () => {
+  const sid = '7700000000000000102';
+  let seq = 0;
+  let cached = null;
+  let registrations = 0;
+  let resets = 0;
+  let detailCalls = 0;
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(require.resolve('./app-source'), 'utf8'), {
+    module, Buffer, URL, AbortSignal, setTimeout, clearTimeout,
+    require(name) {
+      if (name === './playback-device') return {
+        async getPlaybackDevice() {
+          if (!cached) {
+            registrations++;
+            cached = { device_id: `100000000000000${++seq}`, iid: `200000000000000${seq}`, cdid: `cdid-${seq}` };
+          }
+          return cached;
+        },
+        resetPlaybackDevice() { resets++; cached = null; },
+      };
+      if (name === 'axios') return async config => {
+        if (new URL(config.url).pathname === '/novel/player/video_detail/v1/') {
+          detailCalls++;
+          if (detailCalls <= 2) {
+            return { status: 200, headers: {}, data: JSON.stringify({ Code: 110001, Message: '未知异常', BaseResp: { StatusCode: 110001 } }) };
+          }
+          return {
+            status: 200,
+            headers: {},
+            data: JSON.stringify({
+              code: 0,
+              data: {
+                video_data: {
+                  series_id: sid,
+                  series_title: '轮换恢复测试剧',
+                  episode_cnt: 1,
+                  video_list: [{ vid: '7701643128951802999', vid_index: 1, title: '第一集' }],
+                },
+              },
+            }),
+          };
+        }
+        throw new Error(`unexpected request ${new URL(config.url).pathname}`);
+      };
+      return require(name.startsWith('.') ? path.join(__dirname, name) : name);
+    },
+  }, { filename: require.resolve('./app-source') });
+
+  const first = await module.exports.fetchAppEpisodeList(sid);
+  assert.equal(first.episodes.length, 1);
+  assert.equal(registrations, 3);
+  assert.equal(resets, 2);
+  assert.equal(detailCalls, 3);
+
+  const second = await module.exports.fetchAppEpisodeList(sid);
+  assert.equal(second.episodes.length, 1);
+  assert.equal(registrations, 3);
+  assert.equal(resets, 2);
+  assert.equal(detailCalls, 4);
+});
+
+test('App episode list does not rotate identity on non-110001 business rejection', async () => {
+  const sid = '7700000000000000103';
+  let resets = 0;
+  let detailCalls = 0;
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(require.resolve('./app-source'), 'utf8'), {
+    module, Buffer, URL, AbortSignal, setTimeout, clearTimeout,
+    require(name) {
+      if (name === './playback-device') return {
+        async getPlaybackDevice() { return identity; },
+        resetPlaybackDevice() { resets++; },
+      };
+      if (name === 'axios') return async () => {
+        detailCalls++;
+        return { status: 200, headers: {}, data: JSON.stringify({ code: 40001, message: 'denied' }) };
+      };
+      return require(name.startsWith('.') ? path.join(__dirname, name) : name);
+    },
+  }, { filename: require.resolve('./app-source') });
+
+  await assert.rejects(module.exports.fetchAppEpisodeList(sid), { code: 'BUSINESS_REJECTED', businessCode: 40001 });
+  assert.equal(resets, 0);
+  assert.equal(detailCalls, 1);
+});
