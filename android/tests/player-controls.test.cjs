@@ -42,7 +42,20 @@ function mount(platform = 'android') {
       if (name === './useDialogKeyboard') return { __esModule: true, default() {} };
       if (name === '../i18n') return { t: (text, values = []) => typeof text === 'string' ? text.replace(/\{(\d+)\}/g, (_, i) => values[i]) : text, useLanguage() {} };
       if (name === '../shortcuts') return { DEFAULT_SHORTCUTS: {}, SHORTCUT_ACTIONS: [], formatShortcut: () => '', ignoresPlaybackShortcut: () => false, shortcutKey: () => '' };
-      if (name === '../playerDisplay.mjs') return { formatClock: () => '12:00', formatQualityMeta: () => '' };
+      if (name === '../playerDisplay.mjs') return {
+        formatClock: () => '12:00',
+        formatQualityMeta: () => '',
+        PICTURE_MODES: ['fit', 'cover', 'stretch', 'ambient', 'width'],
+        PICTURE_MODE_META: {
+          fit: { label: '适应窗口', hint: '' },
+          cover: { label: '铺满画面', hint: '' },
+          stretch: { label: '拉伸铺满', hint: '' },
+          ambient: { label: '氛围铺满', hint: '' },
+          width: { label: '保持宽度', hint: '' },
+        },
+        normalizePictureMode: v => (['fit', 'cover', 'stretch', 'ambient', 'width'].includes(v) ? v : 'fit'),
+        nextPictureMode: v => v === 'width' ? 'fit' : 'width',
+      };
       if (name === './qualityModel.mjs') return qualityModelModule.exports;
       return {};
     },
