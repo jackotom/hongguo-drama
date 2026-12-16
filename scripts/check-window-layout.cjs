@@ -15,11 +15,11 @@ assert(moved.x >= -1024 && moved.x + moved.width <= 0);
 assert(moved.height <= 700);
 const small = fitWindowBounds('portrait', current, { x: 0, y: 0, width: 800, height: 600 });
 assert(small.width < small.height && small.height <= 600);
-assert.deepEqual(fitImmersiveBounds(screen), { x: 0, y: 70, width: 1440, height: 760 }, '1440x850 display clamps 1480x760 initial/immersive layout inside work area');
+assert.deepEqual(fitImmersiveBounds(screen), { x: 8, y: 33, width: 1424, height: 834 }, '1440x850 display fills work area with clean 8px margin');
 assert.deepEqual(
   fitInitialWindowBounds({ x: 0, y: 25, width: 1920, height: 1055 }),
-  { x: 220, y: 173, width: DEFAULT_INITIAL_WIDTH, height: DEFAULT_INITIAL_HEIGHT },
-  'large displays open centered at 1480x760',
+  { x: 120, y: 33, width: DEFAULT_INITIAL_WIDTH, height: 1039 },
+  'large displays open centered filling up to 1680x1040',
 );
 assert.deepEqual(
   fitImmersiveBounds({ x: 0, y: 25, width: 1920, height: 1055 }),

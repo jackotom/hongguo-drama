@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rollbackSourcePack: () => ipcRenderer.invoke('rollback-source-pack'),
   getPlaybackSourceOrder: () => ipcRenderer.invoke('get-playback-source-order'),
   setPlaybackSourceOrder: order => ipcRenderer.invoke('set-playback-source-order', order),
+  testPlaybackSource: sourceId => ipcRenderer.invoke('test-playback-source', sourceId),
   onSourcePackStatus: cb => {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on('source-pack-status', listener);

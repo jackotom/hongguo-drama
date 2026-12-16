@@ -148,3 +148,31 @@ test('官网返回 HTTP 404 时开启 allowAppFallback 自动回退 App 评论�
   assert.equal(result.episode_reviews.items[0].likes, 19);
   assert.equal(result.episode_reviews.items[0].reply_count, 3);
 });
+
+test('App 回退模式下从 video_detail 分集数据补齐本集点赞数 episode_like_count', async t => {
+  const sid = '7503745441910017101';
+  const vid = '7503780574541122701';
+  t.mock.method(axios, 'get', async () => {
+    throw { response: { status: 404 } };
+  });
+  const result = await fetchPublicDetails(sid, vid, {
+    allowAppFallback: true,
+    appTransport: async () => ({
+      data: JSON.stringify({ code: 0, data: { common_list_info: { total: 261 }, data_list: [] } }),
+    }),
+    appDetailLoader: async () => ({
+      series_id: sid,
+      description: '简介',
+      cover: 'https://p3-novel.byteimg.com/cover.jpg',
+      episodes: [
+        { vid: '7503780574541122700', like_count: 5000 },
+        { vid, like_count: 177190 },
+      ],
+    }),
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.via, 'app');
+  assert.equal(result.episode_reviews.total, 261);
+  assert.equal(result.episode_like_count, 177190);
+  assert.equal(result.like_count, 177190);
+});

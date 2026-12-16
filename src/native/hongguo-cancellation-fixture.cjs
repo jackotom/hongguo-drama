@@ -8,7 +8,7 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function loadNative({ axios = {}, appFetch, timers, sourceOrder = ['app', 'sdk', 'web', 'openhongguo'] } = {}) {
+function loadNative({ axios = {}, appFetch, timers, sourceOrder = ['app', 'web', 'app_race'] } = {}) {
     require('./source-order').setSourceOrder(sourceOrder);
     const modules = new Map();
     let requestSignal;
@@ -23,6 +23,9 @@ function loadNative({ axios = {}, appFetch, timers, sourceOrder = ['app', 'sdk',
             fetchAppPlayUrl: (vid, options) => options?.allowV8 === false
                 ? Promise.reject(Object.assign(new Error('fixture SDK unavailable'), { code: 'ERR_NETWORK' }))
                 : appFetch(vid, options),
+        };
+        if (name === './app-race-source') return {
+            fetchAppRacePlayUrl: async () => { throw Object.assign(new Error('fixture app_race unavailable'), { code: 'ERR_NETWORK' }); },
         };
         if (name === './openhongguo-source') return {
             fetchPlayUrlSingle: async () => { throw new Error('fixture openhongguo unavailable'); },

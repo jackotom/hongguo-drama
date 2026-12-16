@@ -90,6 +90,7 @@ async function diagnoseLocalPlay({
         name: '本地回环代理',
         status: 'error',
         detail: `检测到本地代理端口 ${parsed.host}:${parsed.port} 未响应，可能导致视频或接口全部失败`,
+        suggestion: '点击右侧「立即修复」自动清理失效本地代理并切换直连，或检查代理软件是否已启动。',
         action: 'fix-loopback-proxy',
       });
     } else if (!bypassOk) {
@@ -98,6 +99,7 @@ async function diagnoseLocalPlay({
         name: '本地回环代理',
         status: 'warn',
         detail: `代理 ${parsed.host}:${parsed.port} 在线，但 NO_PROXY 缺少 127.0.0.1/localhost，可能拦截本地媒体流`,
+        suggestion: '点击右侧「立即修复」将本地地址加入直连白名单，避免代理误拦截本地播放流。',
         action: 'fix-loopback-proxy',
       });
     } else {
@@ -114,6 +116,7 @@ async function diagnoseLocalPlay({
       name: '本地回环代理',
       status: 'warn',
       detail: '已配置代理但 NO_PROXY 未排除 localhost/127.0.0.1',
+      suggestion: '点击右侧「立即修复」将本地地址加入直连白名单，避免影响本地媒体缓存与播放。',
       action: 'fix-loopback-proxy',
     });
   } else {
@@ -133,6 +136,7 @@ async function diagnoseLocalPlay({
       name: 'HEVC 硬解与软解缓存',
       status: 'warn',
       detail: `已标记本机 HEVC 存在兼容问题（${hevcCache.reason || '自动回退软解'}），可在重置后重新探测`,
+      suggestion: '当前会自动回退软解播放，可正常观看无需担忧；若升级过系统或显卡驱动，可点「重置缓存」重新探测。',
       action: 'reset-hevc-cache',
     });
   } else if (/unavailable|disabled/i.test(videoDecode)) {
@@ -141,6 +145,7 @@ async function diagnoseLocalPlay({
       name: 'HEVC 硬解与软解缓存',
       status: 'warn',
       detail: `GPU 视频解码状态为 ${videoDecode}，建议启用 WebCodecs/WASM 软解`,
+      suggestion: '不影响正常播放，软件会自动启用内置软解；如遇黑屏有声，可在上方将软解后端切为「仅 WASM 软解」。',
     });
   } else {
     checks.push({
@@ -165,6 +170,7 @@ async function diagnoseLocalPlay({
       name: '本地转码组件 (FFmpeg)',
       status: 'warn',
       detail: '未检测到可用 FFmpeg，兼容转码与部分下载封装可能受限',
+      suggestion: '不影响正常在线观看，无需担忧；仅兼容转码与部分特殊格式封装会用到，如需使用可重新安装完整包。',
     });
   }
 
@@ -191,14 +197,22 @@ async function diagnoseLocalPlay({
       detail: sqliteStatus.healthy
         ? `完整性校验通过${sqliteStatus.pendingCount ? `（待同步 ${sqliteStatus.pendingCount} 条）` : ''}`
         : `数据库曾触发自愈：${sqliteStatus.message || '已重建'}`,
+      ...(sqliteStatus.healthy ? {} : { suggestion: '数据库已自动修复完成，不影响当前正常使用，无需担忧。' }),
     });
   }
 
-  const hasError = checks.some(c => c.status === 'error');
-  const hasWarn = checks.some(c => c.status === 'warn');
+  const errorCount = checks.filter(c => c.status === 'error').length;
+  const warnCount = checks.filter(c => c.status === 'warn').length;
+  const overall = errorCount > 0 ? 'error' : warnCount > 0 ? 'warn' : 'ok';
+  const summary = overall === 'ok'
+    ? '当前环境一切正常，可以正常播放与下载，无需担忧。'
+    : overall === 'warn'
+      ? `可以正常在线播放，无需担忧；以下有 ${warnCount} 项次要提示，可按需查看建议。`
+      : `发现 ${errorCount} 项可能影响正常播放的问题，请按下方建议修复。`;
   return {
     success: true,
-    overall: hasError ? 'error' : hasWarn ? 'warn' : 'ok',
+    overall,
+    summary,
     checkedAt: Date.now(),
     checks,
   };

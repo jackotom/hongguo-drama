@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { t } from '../i18n';
+import { t, useLanguage } from '../i18n';
 import { SOFT_BACKENDS, normalizeSoftBackend, writeHevcWebCodecsCache } from '../softwareVideo.mjs';
-import { RefreshCw, Check, AlertCircle } from './icons';
+import { RefreshCw, Check, AlertCircle, Activity } from './icons';
+import SourcePackSettings from './SourcePackSettings';
+import './Settings.css';
 
 const BACKEND_LABELS = {
   auto: '自动（WebCodecs 优先，异常回退 WASM）',
@@ -9,7 +11,8 @@ const BACKEND_LABELS = {
   wasm: '仅 WASM 软解',
 };
 
-export default function DiagnosticsSettings() {
+export default function DiagnosticsSettings({ standalone = false } = {}) {
+  useLanguage();
   const api = window.electronAPI;
   const [softBackend, setSoftBackend] = useState(() => {
     try { return normalizeSoftBackend(localStorage.getItem('hongguo.softBackend')); }
@@ -26,10 +29,10 @@ export default function DiagnosticsSettings() {
     setNotice(`软解后端已切换为：${BACKEND_LABELS[next]}`);
   };
 
-  const runDiagnose = async () => {
+  const runDiagnose = async ({ preserveNotice = false } = {}) => {
     if (!api?.diagnoseLocalPlay) return;
     setBusy(true);
-    setNotice('');
+    if (!preserveNotice) setNotice('');
     try {
       const res = await api.diagnoseLocalPlay();
       if (res?.success) setReport(res);
@@ -47,7 +50,7 @@ export default function DiagnosticsSettings() {
     try {
       const res = await api.fixLoopbackProxy();
       setNotice(res?.success ? (res.actions || []).join('；') : (res?.error || '修复失败'));
-      await runDiagnose();
+      await runDiagnose({ preserveNotice: true });
     } finally {
       setBusy(false);
     }
@@ -63,7 +66,7 @@ export default function DiagnosticsSettings() {
     writeHevcWebCodecsCache(null);
     try { await api?.setHevcCache?.(null); } catch {}
     setNotice('已重置 HEVC/WebCodecs 探测缓存，下次软解播放将重新探测');
-    if (report) await runDiagnose();
+    if (report) await runDiagnose({ preserveNotice: true });
   };
 
   const runRelink = async () => {
@@ -81,8 +84,8 @@ export default function DiagnosticsSettings() {
     }
   };
 
-  return (
-    <div className="settings-group">
+  const content = (
+    <div className="settings-group" style={standalone ? { borderBottom: 'none', paddingBottom: 0, marginBottom: 0 } : undefined}>
       <span className="settings-label">{t('播放诊断、软解与下载维护')}</span>
       <div className="settings-inline-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
@@ -104,7 +107,7 @@ export default function DiagnosticsSettings() {
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        <button type="button" className="btn btn-outline" disabled={busy} onClick={runDiagnose}>
+        <button type="button" className="btn btn-outline" disabled={busy} onClick={() => runDiagnose()}>
           <RefreshCw size={14} />
           {t(busy ? '诊断中...' : '一键诊断')}
         </button>
@@ -119,19 +122,36 @@ export default function DiagnosticsSettings() {
         </button>
       </div>
 
-      {notice && <p className="settings-hint" role="status">{notice}</p>}
+      {notice && <p className="settings-hint" role="status">{t(notice)}</p>}
 
       {report?.checks?.length > 0 && (
-        <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+        <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+          {report.summary && (
+            <div
+              className={`proxy-test-result ${report.overall === 'ok' ? 'ok' : report.overall === 'warn' ? 'warn' : 'fail'}`}
+              role="status"
+              style={{ fontWeight: 600 }}
+            >
+              {report.overall === 'ok' ? <Check size={15} /> : <AlertCircle size={15} />}
+              <span>{t(report.summary)}</span>
+            </div>
+          )}
           {report.checks.map((item) => (
             <div
               key={item.id}
-              className={`proxy-test-result ${item.status === 'ok' ? 'ok' : 'fail'}`}
-              style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+              className={`proxy-test-result ${item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : 'fail'}`}
+              style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                {item.status === 'ok' ? <Check size={14} /> : <AlertCircle size={14} />}
-                <span><b>{item.name}</b>：{item.detail}</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {item.status === 'ok' ? <Check size={14} /> : <AlertCircle size={14} />}
+                  <span><b>{t(item.name)}</b>：{t(item.detail)}</span>
+                </div>
+                {item.suggestion && (
+                  <div style={{ paddingLeft: 20, fontSize: 12, opacity: 0.88 }}>
+                    {t('说明 / 建议：')}{t(item.suggestion)}
+                  </div>
+                )}
               </div>
               {item.action === 'fix-loopback-proxy' && (
                 <button type="button" className="btn btn-outline" disabled={busy} onClick={runFixProxy}>
@@ -147,6 +167,24 @@ export default function DiagnosticsSettings() {
           ))}
         </div>
       )}
+    </div>
+  );
+
+  if (!standalone) return content;
+
+  return (
+    <div className="settings-container">
+      <div className="settings-header">
+        <Activity size={22} />
+        <div>
+          <h2>{t('播放诊断')}</h2>
+          <p className="page-description">{t('检查本地回环代理、硬解/软解状态、FFmpeg 与本地数据库，快速排查播放与下载异常。')}</p>
+        </div>
+      </div>
+      <section className="settings-card" aria-label={t('播放诊断')}>
+        {content}
+      </section>
+      <SourcePackSettings />
     </div>
   );
 }

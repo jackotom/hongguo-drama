@@ -333,6 +333,18 @@
   color: var(--success);
 }
 
+.proxy-test-result.warn {
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  color: var(--warning-text, #b45309);
+}
+
+:root[data-theme="dark"] .proxy-test-result.warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.34);
+  color: #fbbf24;
+}
+
 .proxy-test-result.fail {
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);

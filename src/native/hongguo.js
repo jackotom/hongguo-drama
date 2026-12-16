@@ -948,13 +948,20 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : undefined;
     const sdkFresh = options.sdkFresh === true;
     const sourceOrder = options.sourceOrder
-      ? playbackSourceOrder.normalizeSourceOrder(options.sourceOrder)
-      : playbackSourceOrder.getSourceOrder();
+      ? (options.strictSourceOrder === true
+          ? (Array.isArray(options.sourceOrder) ? options.sourceOrder.map(String).filter(id => playbackSourceOrder.SOURCE_IDS.includes(id)) : [])
+          : playbackSourceOrder.normalizeSourceOrder(options.sourceOrder))
+      : playbackSourceOrder.getEnabledSourceOrder();
     const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}${preferH264 ? ':h264' : ''}:order-${sourceOrder.join('-')}`;
-    const result = await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
-      vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
-      options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
-    ), options);
+    const result = options.bypassCache === true
+      ? await fetchPlayUrlFresh(
+          vid, sid, skipWeb, options.signal, quality, allowLowerQuality, contentType,
+          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
+        )
+      : await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
+          vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
+          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
+        ), options);
     throwIfAborted(options.signal);
     // Last-resort web recovery must not replace App priority during the penalty window.
     if (skipWeb && result.source === 'web' && responseCache.get(cacheKey)?.value === result) responseCache.delete(cacheKey);
@@ -1020,7 +1027,7 @@ function classifySourceFailure(source, error) {
 }
 
 function unavailableSources(sources, quality = 'auto') {
-  const names = { web: '网页', app: 'App', sdk: 'SDK', openhongguo: 'openhongguo', api: '旧接口' };
+  const names = { web: '网页', app: 'App', app_race: 'App 多节点竞速', sdk: 'SDK', openhongguo: 'openhongguo', api: '旧接口' };
   const publicLimited = sources.some(item => item.code === 'PUBLIC_ACCESS_LIMITED');
   const sdkFailure = sources.find(item => item.sdkFailure);
   const message = sdkFailure
@@ -1058,8 +1065,8 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
   preferH264 = false) {
   throwIfAborted(signal);
   const sources = [];
-  const requestedOrder = sourceOrderOverride || playbackSourceOrder.getSourceOrder();
-  let order = skipWeb
+  const requestedOrder = sourceOrderOverride || playbackSourceOrder.getEnabledSourceOrder();
+  let order = skipWeb && requestedOrder.includes('web')
     ? [...requestedOrder.filter(item => item !== 'web'), 'web']
     : requestedOrder;
   if (quality !== 'auto' && allowLowerQuality && order.includes('web')) {
@@ -1100,7 +1107,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
 
   // Per-provider timeout budgets prevent stalled early providers from exhausting the 30s outer deadline.
   // SDK retains 20s to accommodate Windows PyInstaller/Unicorn cold-start on first episode.
-  const providerBudgets = { openhongguo: 9000, sdk: 20000, app: 12000, web: 8000 };
+  const providerBudgets = { openhongguo: 9000, sdk: 20000, app: 12000, app_race: 11000, web: 8000 };
   let bestLower = null;
   const deferLowerQuality = allowLowerQuality || (quality === 'auto' && !preferH264);
   const acceptOrDefer = result => {
@@ -1120,6 +1127,21 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
         const result = await fetchApp(attemptSignal);
         const accepted = acceptOrDefer(result);
         if (accepted) return accepted;
+      } else if (provider === 'app_race') {
+        try {
+          const result = await require('./app-race-source').fetchAppRacePlayUrl(String(vid), {
+            quality, allowLowerQuality, preferH264, contentType,
+            batchVids: sdkBatchVids, bypassCache: sdkFresh === true, signal: attemptSignal,
+          });
+          throwIfAborted(signal);
+          const accepted = acceptOrDefer(result);
+          if (accepted) return accepted;
+          if (!result?.url) sources.push(sourceFailure('app_race'));
+        } catch (error) {
+          throwIfAborted(signal);
+          if (error.code === 'ERR_CANCELED' && !attemptSignal.aborted) throw error;
+          sources.push(sourceFailure('app_race', attemptSignal.aborted ? abortError(attemptSignal) : error));
+        }
       } else if (provider === 'sdk') {
         try {
           const result = await require('./app-source').fetchAppPlayUrl(String(vid), {

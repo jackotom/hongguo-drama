@@ -31,15 +31,34 @@ export function getThemePreference() {
   }
 }
 
+let themeSwitchRaf = 0;
+
 function applyTheme(preference) {
+  const root = document.documentElement;
   const dark = preference === 'dark' || (preference === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const nextTheme = dark ? 'dark' : 'light';
+  const changed = root.dataset.theme && root.dataset.theme !== nextTheme;
+  if (changed) {
+    if (themeSwitchRaf) window.cancelAnimationFrame(themeSwitchRaf);
+    root.classList.add('theme-switching');
+  }
+  root.dataset.theme = nextTheme;
+  if (changed) {
+    void root.offsetHeight;
+    themeSwitchRaf = window.requestAnimationFrame(() => {
+      themeSwitchRaf = 0;
+      root.classList.remove('theme-switching');
+    });
+  }
 }
 
 export function setThemePreference(preference) {
   if (!PREFERENCES.includes(preference)) throw new Error('请选择浅色、深色或跟随系统');
   window.localStorage.setItem(STORAGE_KEY, preference);
   applyTheme(preference);
+  try {
+    window.dispatchEvent(new CustomEvent('hongguo-theme-preference-changed', { detail: preference }));
+  } catch {}
 }
 
 export function initializeTheme() {

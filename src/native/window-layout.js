@@ -1,10 +1,14 @@
-const DEFAULT_INITIAL_WIDTH = 1480;
-const DEFAULT_INITIAL_HEIGHT = 760;
+const DEFAULT_INITIAL_WIDTH = 1680;
+const DEFAULT_INITIAL_HEIGHT = 1040;
+const INITIAL_WINDOW_MARGIN = 8;
+const WINDOW_STATE_SCHEMA_VERSION = 2;
 
 // Keep the complete window inside the current display, including after unplugging a monitor.
 function fitInitialWindowBounds(workArea) {
-  const width = Math.max(1, Math.min(DEFAULT_INITIAL_WIDTH, workArea.width));
-  const height = Math.max(1, Math.min(DEFAULT_INITIAL_HEIGHT, workArea.height));
+  const marginX = workArea.width >= 960 ? INITIAL_WINDOW_MARGIN : 0;
+  const marginY = workArea.height >= 640 ? INITIAL_WINDOW_MARGIN : 0;
+  const width = Math.max(1, Math.min(DEFAULT_INITIAL_WIDTH, workArea.width - marginX * 2));
+  const height = Math.max(1, Math.min(DEFAULT_INITIAL_HEIGHT, workArea.height - marginY * 2));
   return {
     x: workArea.x + Math.round((workArea.width - width) / 2),
     y: workArea.y + Math.round((workArea.height - height) / 2),
@@ -47,7 +51,7 @@ const validBounds = bounds => bounds && ['x', 'y', 'width', 'height'].every(key 
 function restoreMainWindowBounds(store, screen) {
   try {
     const saved = store.getSettings()?.main_window_state;
-    if (!validBounds(saved?.bounds)) return {};
+    if (!validBounds(saved?.bounds) || saved?.schemaVersion !== WINDOW_STATE_SCHEMA_VERSION) return {};
     const display = screen.getAllDisplays().find(item => item.id === saved.displayId) || screen.getPrimaryDisplay();
     if (!display) return {};
     const layout = ['portrait', 'landscape'].includes(saved.layout) ? saved.layout : 'landscape';
@@ -75,6 +79,7 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
     const display = screen.getDisplayMatching(bounds);
     if (!Number.isSafeInteger(display.id)) return;
     lastNormal = {
+      schemaVersion: WINDOW_STATE_SCHEMA_VERSION,
       bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       displayId: display.id,
       layout: getLayout?.() || 'landscape',

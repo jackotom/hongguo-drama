@@ -2,7 +2,7 @@ const axios = require('axios');
 const crypto = require('node:crypto');
 const { readRouterData, publicMetadata } = require('./catalog');
 const { normalizeCoverUrl } = require('./cover-url');
-const { preserveLargeJsonIntegers } = require('./app-source');
+const { preserveLargeJsonIntegers, fetchAppEpisodeList } = require('./app-source');
 const danmakuSign = require('./danmaku-sign');
 const SITE = 'https://hongguoduanju.com';
 const APP_COMMENT_BASE = 'https://api5-normal-sinfonlineb.fqnovel.com';
@@ -26,7 +26,46 @@ const getAppCommentDevice = () => {
 };
 const cache = new Map();
 const pending = new Map();
+const appStatsCache = new Map();
+const appStatsPending = new Map();
 const count = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+
+async function fetchAppSocialStats(seriesId, vid = '', loader = fetchAppEpisodeList) {
+  if (typeof loader !== 'function') return null;
+  const useCache = loader === fetchAppEpisodeList;
+  const cached = useCache ? appStatsCache.get(seriesId) : null;
+  let detail = cached && cached.expires > Date.now() ? cached.data : null;
+  if (!detail) {
+    let req = useCache ? appStatsPending.get(seriesId) : null;
+    if (!req) {
+      req = Promise.resolve()
+        .then(() => loader(seriesId))
+        .then(res => {
+          if (useCache && res && Array.isArray(res.episodes)) {
+            appStatsCache.set(seriesId, { expires: Date.now() + 2 * 60 * 1000, data: res });
+            if (appStatsCache.size > 48) appStatsCache.delete(appStatsCache.keys().next().value);
+          }
+          return res;
+        })
+        .catch(() => null)
+        .finally(() => {
+          if (useCache) appStatsPending.delete(seriesId);
+        });
+      if (useCache) appStatsPending.set(seriesId, req);
+    }
+    detail = await req;
+  }
+  if (!detail || !Array.isArray(detail.episodes)) return null;
+  const ep = vid ? detail.episodes.find(item => String(item?.vid || '') === String(vid)) : detail.episodes[0];
+  const epLike = count(ep?.like_count ?? ep?.digged_count);
+  const seriesLike = count(detail.like_count);
+  return {
+    description: typeof detail.description === 'string' ? detail.description : '',
+    cover: typeof detail.cover === 'string' ? detail.cover : '',
+    like_count: seriesLike && seriesLike > 0 ? seriesLike : epLike,
+    episode_like_count: vid ? epLike : null,
+  };
+}
 
 // Export review limit adapted from jayeeliu's PR #61 (GPL-3.0).
 function reviews(value, max = 50) {
@@ -208,16 +247,48 @@ async function fetchPublicDetails(seriesId, vid = '', options = {}) {
       } else if (!data && lastParseError) {
         throw lastParseError;
       }
+      if (allowAppFallback && data && ((vid && data.episode_like_count == null) || data.like_count == null)) {
+        const detailLoader = options.appDetailLoader || (options.appTransport ? null : fetchAppEpisodeList);
+        const appStats = detailLoader ? await fetchAppSocialStats(seriesId, vid, detailLoader) : null;
+        if (appStats) {
+          data = {
+            ...data,
+            like_count: data.like_count ?? appStats.like_count ?? null,
+            episode_like_count: data.episode_like_count ?? appStats.episode_like_count ?? null,
+          };
+        }
+      }
       cache.set(cacheKey, { expires: Date.now() + 30000, data });
       if (cache.size > 64) cache.delete(cache.keys().next().value);
       return data;
     } catch (error) {
       if (allowAppFallback) {
         try {
-          const appData = await fetchAppComments(seriesId, vid, { limit: reviewsLimit, transport: options.appTransport });
-          cache.set(cacheKey, { expires: Date.now() + 30000, data: appData });
+          const detailLoader = options.appDetailLoader || (options.appTransport ? null : fetchAppEpisodeList);
+          const [appData, detailMeta, appStats] = await Promise.all([
+            fetchAppComments(seriesId, vid, { limit: reviewsLimit, transport: options.appTransport }),
+            vid
+              ? axios.get(`${SITE}/detail?series_id=${seriesId}`, {
+                  timeout: 6000, signal: AbortSignal.timeout(6000),
+                  maxRedirects: 0, responseType: 'text', maxContentLength: 8 * 1024 * 1024,
+                  headers: REQUEST_HEADERS,
+                }).then(resp => parsePublicDetails(resp.data, seriesId, '', { reviewsLimit: 1 })).catch(() => null)
+              : Promise.resolve(null),
+            detailLoader ? fetchAppSocialStats(seriesId, vid, detailLoader) : Promise.resolve(null),
+          ]);
+          const merged = {
+            ...appData,
+            description: appData.description || detailMeta?.description || appStats?.description || '',
+            cover: appData.cover || detailMeta?.cover || appStats?.cover || '',
+            rating: appData.rating ?? detailMeta?.rating ?? null,
+            rating_count: appData.rating_count ?? detailMeta?.rating_count ?? null,
+            like_count: appData.like_count ?? detailMeta?.like_count ?? appStats?.like_count ?? null,
+            favorite_count: appData.favorite_count ?? detailMeta?.favorite_count ?? null,
+            episode_like_count: appData.episode_like_count ?? appStats?.episode_like_count ?? null,
+          };
+          cache.set(cacheKey, { expires: Date.now() + 30000, data: merged });
           if (cache.size > 64) cache.delete(cache.keys().next().value);
-          return appData;
+          return merged;
         } catch (_) {
           // App 评论回退失败时保留原始官网错误提示
         }

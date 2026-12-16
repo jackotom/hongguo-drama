@@ -1201,6 +1201,11 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     const seriesType = detailContentType(vd.content_type, '');
     const seriesTitle = typeof vd.series_title === 'string' && vd.series_title ? vd.series_title : '未命名短剧';
     const seriesCover = safeDetailCover(vd.series_cover || vd.cover_url);
+    const nonNegativeInt = value => {
+        if (value === null || value === undefined || value === '') return null;
+        const num = Number(value);
+        return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+    };
     const episodes = rows.map((item, index) => {
         const vid = String(item?.vid || '');
         if (!/^\d{1,30}$/.test(vid) || (item?.series_id != null && String(item.series_id) !== sid)) {
@@ -1208,6 +1213,8 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         }
         const contentType = requestedType || detailContentType(item?.content_type, seriesType || '1004');
         const vidIndex = Number(item.vid_index);
+        const epLikeCount = nonNegativeInt(item.digged_count ?? item.digg_count ?? item.like_count);
+        const epCommentCount = nonNegativeInt(item.comment_count);
         return {
             vid,
             vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
@@ -1218,6 +1225,8 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
             content_type: contentType,
             web_available: null,
             locked: item.disable_play === true,
+            ...(epLikeCount !== null ? { like_count: epLikeCount } : {}),
+            ...(epCommentCount !== null ? { comment_count: epCommentCount } : {}),
         };
     }).sort((a, b) => a.vid_index - b.vid_index);
     if (new Set(episodes.map(item => item.vid)).size !== episodes.length
@@ -1225,6 +1234,7 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         || Number(vd.episode_cnt) > episodes.length) {
         throw Object.assign(new Error('App 详情分集列表不完整'), { code: 'INVALID_RESPONSE' });
     }
+    const seriesDigg = nonNegativeInt(vd.digg_cnt ?? vd.series_like_count ?? vd.like_count);
     return {
         series_id: sid,
         series_title: seriesTitle,
@@ -1234,8 +1244,145 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         total: episodes.length,
         web_accessible_episodes: null,
         episodes,
+        ...(seriesDigg !== null && seriesDigg > 0 ? { like_count: seriesDigg } : {}),
         source: 'app',
     };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', batchVids = null) {
+    const cleanHost = str(host).toLowerCase();
+    const withHost = (baseUrl) => {
+        if (!cleanHost) return baseUrl;
+        const parsed = new URL(baseUrl);
+        parsed.hostname = cleanHost;
+        return checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
+    };
+    const vidList = Array.isArray(batchVids) && batchVids.length > 0
+        ? [...new Set([String(vid), ...batchVids.map(v => String(v || '').trim()).filter(v => /^\d{1,30}$/.test(v))])].slice(0, 8)
+        : [String(vid)];
+    if (kind === 'preload') {
+        const base = withHost(PRELOAD_API);
+        const payload = JSON.stringify({
+            biz_param: { detail_page_version: 0, device_level: 2, disable_digg_stat: false,
+                disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false,
+                use_os_player: false, use_server_dns: false, video_platform: 1024 },
+            mixed_video_id_map: { [contentType]: vidList },
+            dr_scene: 'preload',
+        });
+        const body = gzipSync(Buffer.from(payload));
+        return signedRoute(base, {
+            aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
+            update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
+            channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
+            device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
+            host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+        }, body, { auth: 'v5' }, { field21: 312 });
+    }
+    if (kind === 'video_tab') {
+        const base = withHost(VIDEO_TAB_API);
+        const signed = signedRoute(base, {
+            aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+            channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
+            os_version: '12', update_version_code: '74332',
+            iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+            video_id: String(vid), video_id_type: '0', device_level: '1',
+            need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
+            video_platform: '1024', source: '0', from_video_id: '',
+        }, null, { auth: 'v5' }, { method: 'GET' });
+        return { ...signed, body: null, method: 'GET' };
+    }
+    if (kind === 'model') {
+        const base = withHost(MODEL_APIS[0]);
+        return playbackModelRequest(identity, vid, base, contentType, 'model_0');
+    }
+    const base = withHost(PLAYER_API);
+    const payload = JSON.stringify({
+        biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
+        mixed_video_id_map: { [contentType]: vidList },
+        dr_scene: 'player',
+    });
+    const body = gzipSync(Buffer.from(payload));
+    return signedRoute(base, {
+        aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+        channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
+        update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+    }, body, { auth: 'v5' });
+}
+
+async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now() + 10000, signal) {
+    const inline = model.video_list && typeof model.video_list === 'object' && Object.keys(model.video_list).length > 0;
+    const readFallback = async ({ codec = '', forceCodec = '' } = {}) => {
+        let fallback = parseFallback(model.fallback_api);
+        if (!fallback) throw Object.assign(new Error('App 接口未返回本集片源地址'), { code: 'MISSING_MODEL' });
+        if (codec) {
+            const target = new URL(fallback);
+            target.searchParams.set('codec_type', codec);
+            if (forceCodec) target.searchParams.set('force_codec', forceCodec);
+            fallback = target.href;
+        }
+        const outer = await requestJson(fallback, { headers: { 'User-Agent': VIDEO_UA } }, deadline, signal);
+        throwIfAborted(signal);
+        if ([outer, outer.video_info].some(value => Number(value?.Code || value?.code || 0) !== 0)) {
+            throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+        }
+        return outer?.video_info?.data;
+    };
+    if (!inline) {
+        const info = await readFallback();
+        throwIfAborted(signal);
+        return parseAppPlayModel(info, vid, options, false);
+    }
+    const duration = Number(model.video_duration);
+    const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
+        && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
+    const validateFallback = info => {
+        const fallbackDuration = Number(info?.video_duration);
+        if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
+            || Math.abs(fallbackDuration - duration) > 0.5) {
+            throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
+        }
+        return info;
+    };
+    try {
+        const parsed = parseAppPlayModel(model, vid, options, true);
+        const requestedQuality = normalizeDownloadQuality(options.quality);
+        const targetQuality = requestedQuality === 'auto'
+            ? (options.preferH264 === true ? '' : '1080p')
+            : (options.allowLowerQuality === true ? requestedQuality : '');
+        if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
+            const strictOptions = { ...options, quality: targetQuality, allowLowerQuality: false };
+            for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+                try {
+                    const info = validateFallback(await readFallback(attempt));
+                    throwIfAborted(signal);
+                    return parseAppPlayModel(info, vid, strictOptions, false);
+                } catch (fallbackError) {
+                    throwIfAborted(signal);
+                }
+            }
+        }
+        return parsed;
+    } catch (error) {
+        const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
+        if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback) || !canUseFallback) throw error;
+        if (error.incompleteEncryptionMetadata) {
+            const info = validateFallback(await readFallback());
+            throwIfAborted(signal);
+            return parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
+        }
+        let lastError = error;
+        for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+            try {
+                const info = validateFallback(await readFallback(attempt));
+                throwIfAborted(signal);
+                return parseAppPlayModel(info, vid, options, false);
+            } catch (fallbackError) {
+                throwIfAborted(signal);
+                lastError = fallbackError;
+            }
+        }
+        throw lastError;
+    }
+}
+
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, resolveAppPlayModel, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

@@ -8,10 +8,8 @@ import AppearanceSettings from './AppearanceSettings';
 import ShortcutSettings from './ShortcutSettings';
 import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
-import SourcePackSettings from './SourcePackSettings';
 import BuiltinSources from './BuiltinSources';
 import AnnouncementSettings from './AnnouncementSettings';
-import DiagnosticsSettings from './DiagnosticsSettings';
 import { Settings, Folder, Check, Globe, X, RefreshCw, AlertCircle } from './icons';
 
 
@@ -473,7 +471,6 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         <StealthWakeRegion active={active} focusRequest={wakeRegionFocus} />
       </section>}
       <BuiltinSources />
-      <SourcePackSettings />
       <CustomSources active={active} />
       <p className="settings-hint">{t("播放页顶部可开启小窗模式：窗口缩小、置顶并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续，Esc 或 Dock 可恢复主窗口。")}</p>
       <fieldset className="settings-card" disabled={saving}>
@@ -669,8 +666,6 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <p className="settings-hint">{t("可重新打开已关闭的更新提醒、查看下载进度或安装已下载的新版。关闭检测后需重新开启并保存。")}</p>
         </div>
         </>}
-
-        <DiagnosticsSettings />
 
         {!preview && <AnnouncementSettings />}
 

@@ -90,22 +90,21 @@ function appFixture(rows) {
   return { ...app, calls };
 }
 function routeFixture() {
-  const state = { web: true, app: false, openhongguo: false, calls: [], sdkPriority: null };
+  const state = { web: true, app: false, appRace: false, calls: [] };
   const native = load('hongguo.js', {
     axios: {
       get: async url => { state.calls.push('web'); return { data: state.web && url.endsWith('/11') ? webPage() : '' }; },
       post: async () => { state.calls.push('api'); return { status: 200, headers: {}, data: Buffer.alloc(0) }; },
     },
-    './app-source': { fetchAppPlayUrl: async (_vid, options) => {
-      state.calls.push(options?.allowV8 === false ? 'sdk' : 'app');
-      if (options?.allowV8 === false) state.sdkPriority = options.sdkPriority;
+    './app-source': { fetchAppPlayUrl: async () => {
+      state.calls.push('app');
       if (!state.app) throw new Error('secret https://signed.invalid/?token=private');
       return { url: media('app'), source: 'app' };
     } },
-    './openhongguo-source': { fetchPlayUrlSingle: async () => {
-      state.calls.push('openhongguo');
-      if (!state.openhongguo) throw new Error('unavailable');
-      return { url: media('openhongguo'), source: 'openhongguo' };
+    './app-race-source': { fetchAppRacePlayUrl: async () => {
+      state.calls.push('app_race');
+      if (!state.appRace) throw new Error('unavailable');
+      return { url: media('app_race'), source: 'app', sourceProvider: 'app_race' };
     } },
   });
   return { ...native, state };
@@ -632,48 +631,47 @@ const checks = [
     f.markWebMediaFailure(first); f.state.calls.length = 0;
     const recovered = await f.fetchPlayUrlSingle('11', '1', { force: true });
     assert.equal(recovered.source, 'web', 'five-minute penalty must not hide the only working source');
-    assert.deepEqual(f.state.calls, ['openhongguo', 'sdk', 'app', 'api', 'web']);
+    assert.deepEqual(f.state.calls, ['app_race', 'app', 'api', 'web']);
     f.state.app = true; f.state.calls.length = 0;
     assert.equal((await f.fetchPlayUrlSingle('11', '1', { force: true })).source, 'app');
-    assert.deepEqual(f.state.calls.slice(0, 2), ['openhongguo', 'sdk'], 'the new default is attempted before App');
+    assert.deepEqual(f.state.calls.slice(0, 1), ['app_race'], 'the new default is attempted before App');
     assert.ok(!f.state.calls.includes('web'), 'web penalty remains after last-resort recovery');
   }],
   ['Unavailable source reports safe per-route reasons without declaring web metadata a global block', async () => {
     const f = routeFixture(); f.state.web = false;
     const unavailable = await f.fetchPlayUrlSingle('11', '1');
     assert.equal(unavailable.code, 'SOURCE_UNAVAILABLE');
-    assert.deepEqual(Array.from(unavailable.sources, item => item.source), ['openhongguo', 'sdk', 'app', 'api', 'web']);
+    assert.deepEqual(Array.from(unavailable.sources, item => item.source), ['app_race', 'app', 'api', 'web']);
     assert.doesNotMatch(JSON.stringify(unavailable), /secret|signed\.invalid|private|前.*集|付费|会员/);
     assert.ok(unavailable.sources.every(item => item.code && item.message));
     f.state.app = true;
     assert.equal((await f.fetchPlayUrlSingle('11', '1')).source, 'app', 'failures must not be cached');
   }],
-  ['User source priority controls App, SDK and web dispatch order', async () => {
+  ['User source priority controls App Race, App and web dispatch order', async () => {
     const sourceOrder = require('../src/native/source-order');
     try {
-      sourceOrder.setSourceOrder(['sdk', 'web', 'app']);
+      sourceOrder.setSourceOrder(['app_race', 'web', 'app']);
       const f = routeFixture();
-      assert.equal((await f.fetchPlayUrlSingle('11', '1', { sdkPriority: true })).source, 'web');
-      assert.deepEqual(f.state.calls, ['sdk', 'web']);
-      assert.equal(f.state.sdkPriority, true);
+      assert.equal((await f.fetchPlayUrlSingle('11', '1')).source, 'web');
+      assert.deepEqual(f.state.calls, ['app_race', 'web']);
 
-      sourceOrder.setSourceOrder(['web', 'app', 'sdk']);
+      sourceOrder.setSourceOrder(['web', 'app', 'app_race']);
       const webFirst = routeFixture();
       assert.equal((await webFirst.fetchPlayUrlSingle('11', '1')).source, 'web');
       assert.deepEqual(webFirst.state.calls, ['web']);
     } finally {
-      sourceOrder.setSourceOrder(['app', 'sdk', 'web']);
+      sourceOrder.setSourceOrder(['app_race', 'app', 'web']);
     }
   }],
   ['Explicit quality moves the lower-quality web provider behind HD-capable providers', async () => {
     const sourceOrder = require('../src/native/source-order');
     try {
-      sourceOrder.setSourceOrder(['web', 'app', 'sdk', 'openhongguo']);
+      sourceOrder.setSourceOrder(['web', 'app', 'app_race']);
       const f = routeFixture();
       assert.equal((await f.fetchPlayUrlSingle('11', '1', { quality: '1080p', allowLowerQuality: true })).source, 'web');
-      assert.deepEqual(f.state.calls, ['app', 'api', 'sdk', 'openhongguo', 'web']);
+      assert.deepEqual(f.state.calls, ['app', 'api', 'app_race', 'web']);
     } finally {
-      sourceOrder.setSourceOrder(['openhongguo', 'sdk', 'app', 'web']);
+      sourceOrder.setSourceOrder(['app_race', 'app', 'web']);
     }
   }],
 ];

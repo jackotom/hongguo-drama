@@ -87,12 +87,12 @@ test('app-source upgrades inline 720p via fallback_api under allowLowerQuality a
   assert.equal(res3.width, 720);
 });
 
-function loadHongguoFixture({ openhongguo, appSource, webFallback }) {
+function loadHongguoFixture({ appRace, appSource, webFallback }) {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(require.resolve('./hongguo'), 'utf8'), {
     module, Buffer, URL, AbortSignal, AbortController, setTimeout, clearTimeout, console, process,
     require(name) {
-      if (name === './openhongguo-source') return openhongguo;
+      if (name === './app-race-source') return appRace;
       if (name === './app-source') return appSource;
       if (name === 'axios') return async config => {
         if (webFallback) return webFallback(config);
@@ -104,49 +104,46 @@ function loadHongguoFixture({ openhongguo, appSource, webFallback }) {
   return module.exports;
 }
 
-test('fetchPlayUrlSingle searches later providers for 1080p instead of settling for 720p from openhongguo', async () => {
+test('fetchPlayUrlSingle searches later providers for 1080p instead of settling for 720p from app_race', async () => {
   const calls = [];
   const hongguo = loadHongguoFixture({
-    openhongguo: {
-      async fetchPlayUrlSingle() {
-        calls.push('openhongguo');
-        return { url: 'https://cdn.example/ohg-720.mp4', source: 'openhongguo', sourceProvider: 'openhongguo', width: 720, height: 1280, quality: '720p' };
+    appRace: {
+      async fetchAppRacePlayUrl() {
+        calls.push('app_race');
+        return { url: 'https://cdn.example/race-720.mp4', source: 'app', sourceProvider: 'app_race', width: 720, height: 1280, quality: '720p' };
       },
     },
     appSource: {
-      async fetchAppPlayUrl(_vid, opts) {
-        calls.push(opts.allowSdk ? 'sdk' : 'app');
-        if (opts.allowSdk) {
-          return { url: 'https://cdn.example/sdk-1080.mp4', source: 'app', sourceProvider: 'sdk', width: 1080, height: 1920, quality: '1080p' };
-        }
-        throw new Error('should not reach app');
+      async fetchAppPlayUrl() {
+        calls.push('app');
+        return { url: 'https://cdn.example/app-1080.mp4', source: 'app', sourceProvider: 'official', width: 1080, height: 1920, quality: '1080p' };
       },
     },
   });
 
-  const explicit = await hongguo.fetchPlayUrlSingle('101', '200', { quality: '1080p', allowLowerQuality: true, sourceOrder: ['openhongguo', 'sdk', 'app', 'web'] });
-  assert.equal(explicit.url, 'https://cdn.example/sdk-1080.mp4');
-  assert.deepEqual(calls, ['openhongguo', 'sdk']);
+  const explicit = await hongguo.fetchPlayUrlSingle('101', '200', { quality: '1080p', allowLowerQuality: true, sourceOrder: ['app_race', 'app', 'web'] });
+  assert.equal(explicit.url, 'https://cdn.example/app-1080.mp4');
+  assert.deepEqual(calls, ['app_race', 'app']);
 
   calls.length = 0;
-  const auto = await hongguo.fetchPlayUrlSingle('102', '200', { quality: 'auto', sourceOrder: ['openhongguo', 'sdk', 'app', 'web'] });
-  assert.equal(auto.url, 'https://cdn.example/sdk-1080.mp4');
-  assert.deepEqual(calls, ['openhongguo', 'sdk']);
+  const auto = await hongguo.fetchPlayUrlSingle('102', '200', { quality: 'auto', sourceOrder: ['app_race', 'app', 'web'] });
+  assert.equal(auto.url, 'https://cdn.example/app-1080.mp4');
+  assert.deepEqual(calls, ['app_race', 'app']);
 });
 
 test('fetchPlayUrlSingle returns best lower quality without hitting web when no provider has 1080p', async () => {
   const calls = [];
   const hongguo = loadHongguoFixture({
-    openhongguo: {
-      async fetchPlayUrlSingle() {
-        calls.push('openhongguo');
-        return { url: 'https://cdn.example/ohg-720.mp4', source: 'openhongguo', sourceProvider: 'openhongguo', width: 720, height: 1280, quality: '720p' };
+    appRace: {
+      async fetchAppRacePlayUrl() {
+        calls.push('app_race');
+        return { url: 'https://cdn.example/race-720.mp4', source: 'app', sourceProvider: 'app_race', width: 720, height: 1280, quality: '720p' };
       },
     },
     appSource: {
-      async fetchAppPlayUrl(_vid, opts) {
-        calls.push(opts.allowSdk ? 'sdk' : 'app');
-        return { url: 'https://cdn.example/other-540.mp4', source: 'app', sourceProvider: opts.allowSdk ? 'sdk' : 'app', width: 540, height: 960, quality: '540p' };
+      async fetchAppPlayUrl() {
+        calls.push('app');
+        return { url: 'https://cdn.example/other-540.mp4', source: 'app', sourceProvider: 'official', width: 540, height: 960, quality: '540p' };
       },
     },
     webFallback: () => {
@@ -155,7 +152,7 @@ test('fetchPlayUrlSingle returns best lower quality without hitting web when no 
     },
   });
 
-  const result = await hongguo.fetchPlayUrlSingle('103', '200', { quality: '1080p', allowLowerQuality: true, sourceOrder: ['openhongguo', 'sdk', 'app', 'web'] });
-  assert.equal(result.url, 'https://cdn.example/ohg-720.mp4');
-  assert.deepEqual(calls, ['openhongguo', 'sdk', 'app']);
+  const result = await hongguo.fetchPlayUrlSingle('103', '200', { quality: '1080p', allowLowerQuality: true, sourceOrder: ['app_race', 'app', 'web'] });
+  assert.equal(result.url, 'https://cdn.example/race-720.mp4');
+  assert.deepEqual(calls, ['app_race', 'app']);
 });
