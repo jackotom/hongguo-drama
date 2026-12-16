@@ -55,29 +55,29 @@ This project is an unofficial desktop client independently maintained by an indi
 
 ## Download & Install
 
-**Current release: v9.7** (internal `9.7.0`, desktop build `9.7.1`).
+**Current release: v9.8** (internal `9.8.0`, desktop build `9.8.1`).
 
-Highlights in v9.7:
+Highlights in v9.8:
 
-- **Fixed unexpected mid-series 1080P → 720P resolution drops (#249):** prioritized highest resolution over codec rank in `auto` stream selection (so `1080P HEVC` is no longer overridden by `720P H.264`, while preserving H.264 priority in explicit "Old PC / Compat" mode).
-- **Cross-source 1080P resolution & fallback upgrade:** when an early provider (e.g., `openhongguo`) or inline App model only returns 720P, the resolver now checks remaining providers (`sdk` / `app`) and App `fallback_api` for 1080P before falling back to the best available lower tier.
+- **Official Hongguo danmaku emojis with Emoji fallback (PR #250 by [@whuib](https://github.com/whuib)):** timeline danmaku and episode comment danmaku now render the 53 official Hongguo CDN PNG emojis on demand (anonymous CORS, no referrer), falling back seamlessly to system Emoji before load or on failure with fixed width placeholders and accurate multi-emoji lane width calculation.
+- **Completed missing emoji fallback mappings & input hardening:** added missing tokens such as `[KISS]`, `[求爆更]`, `[求关注]`, and `[马上有福]` (`🐎` fallback as official web CDN has no PNG for it), and hardened `danmakuLine` against empty or non-string inputs.
 - Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
 
-| Platform | v9.7 Assets | Notes |
+| Platform | v9.8 Assets | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/Hongguo-9.7-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/Hongguo-9.7-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/hongguo-downloader-9.7-linux-x64.AppImage) | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-linux-x64.AppImage) | Cloud build; mark executable before running |
 
-[v9.7 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.7) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.7/SHA256SUMS.txt).
+[v9.8 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.8) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/SHA256SUMS.txt).
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.7 is unsigned / unnotarized)**
+> **macOS (v9.8 is unsigned / unnotarized)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -90,7 +90,7 @@ Highlights in v9.7:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.7-linux-x64.AppImage && ./hongguo-downloader-9.7-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.8-linux-x64.AppImage && ./hongguo-downloader-9.8-linux-x64.AppImage` |
 
 ## Quick Start
 

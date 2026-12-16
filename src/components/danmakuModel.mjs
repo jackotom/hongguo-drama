@@ -105,8 +105,9 @@ export function danmakuText(content, count = 1, options) {
 }
 
 export function danmakuLine(content, count, fontSize) {
-  const line = content.includes('[') ? { images: [] } : {};
-  line.text = danmakuText(content, count, line);
+  const raw = String(content ?? '');
+  const line = raw.includes('[') ? { images: [] } : {};
+  line.text = danmakuText(raw, count, line);
   // 截断可能落在多码位表情中间，只有完整的表情才替换为图片。
   if (line.images) line.images = line.images.filter(({ emoji, offset }) => line.text.startsWith(emoji, offset));
   line.width = danmakuWidth(line, fontSize);

@@ -36,6 +36,11 @@ test('截断后只按完整显示的表情预留宽度', () => {
   assert.equal(line.width, 79 * 28 + 32 + 2);
 });
 
+test('空值或非字符串输入不抛出异常', () => {
+  assert.equal(sharedModel.danmakuLine(null, 1, 22).text, '');
+  assert.equal(sharedModel.danmakuLine(123, 1, 22).text, '123');
+});
+
 test('时间轴相同内容只聚合首条起五秒内，重取不累计，远处重复仍按原时间出现', () => {
   const feed = makeFeed();
   const page = { success: true, series_id: SERIES, episode_id: VID, items: [at(1, '好看'), at(4, '好看'), at(5, '其他'), at(7, '好看')] };

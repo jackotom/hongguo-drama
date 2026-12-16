@@ -1,5 +1,9 @@
-<!-- 9.4 released; historical credits retained. -->
+<!-- 9.8 target; historical credits retained. -->
 # 贡献者与问题反馈致谢
+
+## 9.8 弹幕官方表情贡献（2026-12-16）
+
+- **[@whuib](https://github.com/whuib)**：提交 [PR #250](https://github.com/jackotom/hongguo-drama/pull/250)，让时间轴弹幕与本集评论弹幕优先显示红果官方 CDN 表情 PNG，并在加载前或不可用时无抖动回退为系统 Emoji，同时补齐 `[KISS]`、`[求爆更]`、`[求关注]` 等缺项与对应回归测试；合并记录保留其原始提交。
 
 ## 9.4 观看进度同步贡献（2026-12-14）
 
