@@ -24,6 +24,18 @@ test('弹幕表情代码显示为图片表情，未知代码保持原文', () =>
   assert.equal(danmakuText('[笑哭]', 2), '😂 × 2');
 });
 
+test('仅红果代码转图片，保留原生 Emoji、别名、未知标签和次数', () => {
+  const line = sharedModel.danmakuLine('👍[点赞][赞][KISS][kiss][求爆更][送花][马上有福][未知]', 2, 22);
+  assert.equal(line.text, '👍👍👍💋💋📣🌹🐎[未知] × 2');
+  assert.deepEqual(line.images.map(({ offset, id }) => [offset, id]), [[4, 32], [6, 35], [8, 35], [10, 48], [12, 53]]);
+});
+
+test('截断后只按完整显示的表情预留宽度', () => {
+  const line = sharedModel.danmakuLine('文'.repeat(77) + '[爱心][KISS][笑哭]', 1, 28);
+  assert.deepEqual(line.images, [{ offset: 77, id: 33, emoji: '❤️' }]);
+  assert.equal(line.width, 79 * 28 + 32 + 2);
+});
+
 test('时间轴相同内容只聚合首条起五秒内，重取不累计，远处重复仍按原时间出现', () => {
   const feed = makeFeed();
   const page = { success: true, series_id: SERIES, episode_id: VID, items: [at(1, '好看'), at(4, '好看'), at(5, '其他'), at(7, '好看')] };
