@@ -1,7 +1,7 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
-## 社区多语系翻译、本地缓存复用与问题反馈致谢（2026-12-18）
+## 9.9.4 社区多语系翻译、本地缓存复用与问题反馈致谢（2026-12-18）
 
 - **[@tenyi](https://github.com/tenyi)**：提交 [PR #258](https://github.com/jackotom/hongguo-drama/pull/258)，补齐繁体中文（`zh-TW`）与英文字典遗漏条目与动态模板，修复组件动态字符串翻译，并新增系统托盘右键菜单多语系实时切换；合并记录保留其原始提交。
 - **[@Tsing-duan](https://github.com/Tsing-duan)**：提交 [PR #259](https://github.com/jackotom/hongguo-drama/pull/259)，修复桌面端重启后起播与后续 2 集预取未复用磁盘已校验 H.264 转码缓存的问题，并补齐缓存校验、竞态与失效回退回归测试；合并记录保留其原始提交。
