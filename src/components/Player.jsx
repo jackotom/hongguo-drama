@@ -43,6 +43,19 @@ import {
   compatPrefetchKey,
 } from './playerHelpers.mjs';
 
+// Other providers must revalidate access online. Only reuse a receipt for the
+// requested Hongguo episode and quality, never a downloaded file's conversion.
+function probeCompatCache(state, mobile, seriesId, episode, quality) {
+  if (mobile || !state.bgCompatTranscode || state.softwareDecode || !seriesId
+    || episode.locked || !episode.vid || String(seriesId).includes(':') || String(episode.vid).includes(':')
+    || !window.electronAPI.checkCompatCache) return null;
+  return window.electronAPI.checkCompatCache({
+    seriesId: String(seriesId), vidIndex: episode.vid_index, vid: episode.vid, quality,
+  }).then(hit => hit?.success && hit.ready && hit.url
+    ? { success: true, cached: true, diskCompat: true, codec: 'h264', url: hit.url }
+    : null).catch(() => null);
+}
+
 function requestMediaSync(media) {
   if (!media?.online || media.syncId || !window.electronAPI?.setProgressSync
       || typeof window.electronAPI.getAccountStatus !== 'function') return Promise.resolve(media?.syncId || '');
@@ -271,6 +284,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const prefetchRef = useRef([]);
   const prefetchFailureRef = useRef(new Map());
   const compatPrefetchRef = useRef([]);
+  const compatCacheRevision = useRef(0);
   const compatPrefetchFailureRef = useRef(new Map());
   // Keep explicit rejection latched through automatic reconnects; navigation and manual retry may clear it.
   const prefetchRejectedRef = useRef(false);
@@ -1296,6 +1310,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   }, [needsCompat, playbackRequested, playbackError, onlineProgress, currentIndex, tryAutoCompat]);
 
   const clearCompatCache = async () => {
+    compatCacheRevision.current++;
     releaseCompatPrefetch();
     const affected = !!compatMap[currentIndex] || !!compatRequestRef.current;
     if (affected) stopPlayback('兼容播放已停止，可重试本集继续观看');
@@ -1418,9 +1433,26 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       setOnlineVid(ep.vid);
       setOnlineUrl('');
       try {
-        let res = prefetched ? await prefetched.promise : null;
+        const revision = prefetched ? request.cacheRevision : compatCacheRevision.current;
+        const lookup = !force && !prefetched && probeCompatCache(stateRef.current, mobile, activeSeriesId, ep, compatQuality);
+        let res = prefetched ? await prefetched.promise : lookup ? await lookup : null;
         if (onlineRequestRef.current !== request) return;
-        const firstQuality = prefetched && qualities.length > 1 ? request.qualityIndex + 1 : qualityIndex;
+        if (res?.diskCompat) {
+          if (revision === compatCacheRevision.current && (!prefetched || request.vidIndex === vidIndex)
+            && stateRef.current.bgCompatTranscode && !stateRef.current.softwareDecode) {
+            request.diskCompat = true;
+            onlineQualityRef.current = request;
+            onlineRecoveryPlayedRef.current = `${activeSeriesId}:${vidIndex}`;
+            setOnlineProgress(null);
+            setOnlineVid(null);
+            setCompatMap(prev => ({ ...prev, [vidIndex]: res.url }));
+            showToast('已使用本地转码缓存');
+            return;
+          }
+          res = null;
+          usedPrefetch = false;
+        }
+        const firstQuality = usedPrefetch && qualities.length > 1 ? request.qualityIndex + 1 : qualityIndex;
         for (let index = firstQuality; !res?.success && !stopsQualityFallback(res) && index < qualities.length; index++) {
           usedPrefetch = false;
           request.qualityIndex = index;
@@ -1727,6 +1759,16 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       prefetchRef.current = [...prefetchRef.current, request];
       request.promise = (async () => {
         const qualities = playbackQualities(onlineQuality, activeSeriesId);
+        request.cacheRevision = compatCacheRevision.current;
+        const lookup = probeCompatCache(stateRef.current, mobile, activeSeriesId, episode, qualities[0]);
+        if (lookup) {
+          const hit = await lookup;
+          if (hit) {
+            request.qualityIndex = 0;
+            request.playbackQuality = qualities[0];
+            return hit;
+          }
+        }
         let result;
         for (let index = 0; index < qualities.length; index++) {
           if (prefetchRejectedRef.current || !prefetchRef.current.includes(request) && onlineRequestRef.current !== request) return { success: false, cancelled: true };
@@ -1752,6 +1794,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           if (prefetchRef.current.includes(request)) {
             if (result?.success) {
               prefetchFailureRef.current.delete(key);
+              if (result.diskCompat) {
+                if (request.cacheRevision === compatCacheRevision.current
+                  && stateRef.current.bgCompatTranscode && !stateRef.current.softwareDecode) {
+                  setBgCompatReady(prev => ({ ...prev, [request.vidIndex]: true }));
+                }
+                return result;
+              }
               refreshOnlineCacheInfo();
               if (!mobile && stateRef.current.bgCompatTranscode && !stateRef.current.softwareDecode && !isH264(result.codec)) {
                 scheduleCompatPrefetch(episode, request.playbackQuality || sourceQuality(onlineQuality), null);
@@ -1909,7 +1958,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       played: false,
       outroTriggered: false,
       skip,
-      online: !!isOnlinePlaying,
+      online: !!isOnlinePlaying || !!onlineQualityRef.current?.diskCompat,
     };
     loadedMediaRef.current = media;
     if (media.online) requestMediaSync(media);
@@ -2698,6 +2747,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               if (event.currentTarget.currentSrc && event.currentTarget.currentSrc !== videoSrc) return;
               retryAutoplayRef.current = !event.currentTarget.paused;
               const errorCode = event.currentTarget.error?.code;
+              // A file can be evicted between the prefetch and the first media read.
+              if (onlineQualityRef.current?.diskCompat && compatUrl && [2, 3, 4].includes(errorCode)) {
+                startOnlinePlay(currentIndex, currentPosition(), true,
+                  loadedMediaRef.current ? !loadedMediaRef.current.element.paused : pendingAutoplayRef.current);
+                return;
+              }
               // Chromium also reports an unavailable HTTP stream as unsupported source (4).
               const unavailableOnline = errorCode === 4 && videoSrc === onlineUrl;
               if (unavailableOnline && reconnectOnce()) return;

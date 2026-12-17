@@ -79,6 +79,22 @@ async function check(name, fn) { try { await fn(); console.log('PASS ' + name); 
     h.context.changedPayload = { ...h.context.seedPayload, vid: 'xifan:v-next' };
     assert.equal(h.run("compatReceiptMatches(out, changedPayload)"), false);
   });
+  await check('online cache lookup requires the original episode, video and quality receipt', async () => {
+    const h = load(), probe = p => h.handlers['check-compat-cache']({}, p);
+    const episode = { seriesId: '10', vidIndex: 2, vid: '21', quality: '1080p' };
+    const out = h.context.compatPathFor('10', 2, '1080p');
+    fs.writeFileSync(out, Buffer.alloc(120000));
+    assert.equal((await probe(episode)).ready, false);
+    h.context.writeCompatReceipt(out, episode);
+    const hit = await probe(episode);
+    assert.equal(hit.ready, true);
+    assert.match(hit.url, /^hongguo-local:\/\/f\//);
+    for (const change of [{ seriesId: '11' }, { vidIndex: 3 }, { vid: '22' }, { quality: '720p' }]) {
+      assert.equal((await probe({ ...episode, ...change })).ready, false);
+    }
+    h.context.writeCompatReceipt(out, episode, out);
+    assert.equal((await probe(episode)).ready, false, 'do not substitute a local file conversion');
+  });
   await check('clear cache cancels permission-pending jobs before they can publish output', async () => {
     const gate = deferred(), h = load({ permission: () => gate.promise });
     const started = h.handlers['transcode-for-playback']({}, payload('clear')); await tick();

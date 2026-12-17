@@ -41,6 +41,80 @@ const flushWithoutBuffering = async ui => {
     catch (error) { failures++; console.error('FAIL ' + name + ': ' + (error.stack || error.message)); }
   };
 
+  await test('restart and next episode reuse matching H.264 files without requesting a source', async () => {
+    const probes = [];
+    const ui = await openEpisode({
+      settings: { background_compat_transcode: true },
+      apiOverrides: { checkCompatCache: async payload => {
+        probes.push({ ...payload });
+        return { success: true, ready: true, url: 'hongguo-local://cached-' + payload.vidIndex };
+      } },
+    });
+    try {
+      assert.deepEqual(probes, [1, 2].map(n => ({ seriesId: 'A', vidIndex: n, vid: 'v' + n, quality: '1080p' })));
+      assert.equal(ui.find(node => node.type === 'video').props.src, 'hongguo-local://cached-1');
+      ui.episode(2); await flushWithoutBuffering(ui);
+      assert.equal(ui.find(node => node.type === 'video').props.src, 'hongguo-local://cached-2');
+      assert.equal(ui.prepares.length, 0);
+      assert.equal(ui.transcodes.length, 0);
+      ui.error(4); await ui.flush();
+      assert.equal(ui.prepares.length, 1, 'evicted file must fall back once to a fresh source');
+      assert.equal(ui.prepares[0].force, true);
+      assert.equal(ui.prepares[0].quality, '1080p');
+      assert.equal(probes.length, 2, 'forced recovery must bypass the broken file');
+    } finally { ui.unmount(); }
+  });
+
+  await test('cache lookup failure falls through and stale responses cannot replace a later selection', async () => {
+    let finish;
+    const ui = mount({
+      settings: { background_compat_transcode: true, cache_next_episode: false },
+      props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } },
+      apiOverrides: { checkCompatCache: async p => {
+        if (p.vidIndex === 1) return new Promise(resolve => { finish = resolve; });
+        throw new Error('cache unavailable');
+      } },
+    });
+    try {
+      await ui.flush();
+      assert.equal(typeof finish, 'function');
+      ui.episode(2); await ui.flush();
+      finish({ success: true, ready: true, url: 'hongguo-local://stale' }); await ui.flush();
+      assert.deepEqual(ui.prepares.map(p => p.vidIndex), [2]);
+      assert.equal(ui.find(node => node.type === 'video').props.src, 'hongguo-stream://mock-1');
+    } finally { ui.unmount(); }
+  });
+
+  await test('turning off background conversion drops a disk hit and keeps the selected quality', async () => {
+    const ui = await openEpisode({
+      storage: new Map([['hongguo:online-quality', '720p']]),
+      settings: { background_compat_transcode: true },
+      apiOverrides: { checkCompatCache: async p => p.vidIndex === 2 && p.quality === '720p'
+        ? { success: true, ready: true, url: 'hongguo-local://cached-2' }
+        : { success: true, ready: false } },
+    });
+    try {
+      assert.equal(ui.prepares.length, 1);
+      assert.match(ui.find(node => node.props['aria-label'] === '第 2 集').props.title, /已后台预转/);
+      await ui.button('后台转码').props.onClick(); await ui.flush();
+      ui.episode(2); await ui.flush();
+      assert.deepEqual(ui.prepares.map(p => [p.vidIndex, p.quality]), [[1, '720p'], [2, '720p']]);
+    } finally { ui.unmount(); }
+  });
+
+  await test('foreign sources and disabled background conversion keep their original preparation path', async () => {
+    for (const seriesId of ['A', 'xifan:A', 'custom:A']) {
+      let probes = 0;
+      const ui = await openEpisode({ seriesId, props: { target: { seriesId, vidIndex: 1, ts: 1 } },
+        settings: { background_compat_transcode: seriesId !== 'A' },
+        apiOverrides: { checkCompatCache: async () => { probes++; return { ready: false }; } } });
+      try {
+        assert.equal(probes, 0);
+        assert.deepEqual(ui.prepares.map(p => p.vidIndex), [1, 2]);
+      } finally { ui.unmount(); }
+    }
+  });
+
   await test('foreground thrown cancellation and rejection stop the quality ladder', async () => {
     for (const code of ['ERR_CANCELED', 'DEVICE_REGISTRATION_FAILED', 'BUSINESS_REJECTED', 'SECURITY_BLOCKED']) {
       const ui = mount({ settings: { cache_next_episode: false },

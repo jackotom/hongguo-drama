@@ -1564,6 +1564,7 @@
   "恢复周围界面亮度（也可按 Esc）": "Restore surrounding UI brightness (or press Esc)",
   "压暗播放页周围界面、聚焦视频画面（按 Esc 退出）": "Dim surrounding UI on the player page (press Esc to exit)",
   "配合“缓存后续 2 集”在后台将后续分集预转为 H.264 兼容格式，切集直接播放；默认关闭": "Works with \"Cache next 2 episodes\" to pre-transcode upcoming episodes to H.264 in the background (off by default)",
+  "已使用本地转码缓存": "Playing from the local transcoding cache",
   "已使用后台预转码格式秒播": "Playing pre-transcoded compatible video",
   "已后台预转兼容格式 · 点击秒播": "Pre-transcoded for compatibility · click to play instantly",
   "关灯模式设置必须为开关值": "Lights-off mode setting must be a boolean",
