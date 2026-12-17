@@ -22,6 +22,7 @@ test('removing history survives a pending update without deleting series or file
 });
 test('permanent list removal stays out of restore but history can deliberately resume',async t=>{
  const h=fixture(t);assert.equal((await h.handlers['forget-series']({},'1')).success,true);
+ assert.equal(h.run("seriesRegistry.find(item => item.series_id === '1').episodes.length"),0);
  assert.equal(await h.handlers['dismissed-count']({}),0);assert.equal((await h.handlers['restore-dismissed-series']({})).count,0);
  assert.equal((await h.handlers['get-series-list']({})).length,0);assert.ok(h.store.getPlayback()['1']);
  assert.equal((await h.handlers['play-series']({},{seriesId:'1',resume:true})).success,true);

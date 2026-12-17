@@ -127,14 +127,56 @@ function serializableCache() {
   return copy;
 }
 
+function compactSeriesList(list, { includeDismissed = false } = {}) {
+  if (!Array.isArray(list)) return false;
+  let changed = false;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const removable = item.forgotten === true || (includeDismissed && item.dismissed === true);
+    if (removable && Array.isArray(item.episodes) && item.episodes.length > 0) {
+      item.episodes = [];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function writeStoreWithCompaction(payload) {
+  try {
+    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: false };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(payload.series, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(payload.series, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+}
+
 function loadCache() {
   if (!dataFile) throw new Error('store 未初始化');
   if (cache) return cache;
   let secretsChanged = false;
+  let oversizedRecovery = false;
   try {
-    if (fs.statSync(dataFile).size > maxBytes) {
+    const fileSize = fs.statSync(dataFile).size;
+    if (fileSize > maxBytes * 2) {
       throw Object.assign(new Error('STORE_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
     }
+    oversizedRecovery = fileSize > maxBytes;
     cache = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
     if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
       throw new TypeError('Invalid store document');
@@ -146,6 +188,13 @@ function loadCache() {
       if (key in cache && (!cache[key] || typeof cache[key] !== 'object' || Array.isArray(cache[key]))) {
         throw new TypeError(`Invalid store ${key}`);
       }
+    }
+    if (oversizedRecovery) {
+      const payload = serializableCache();
+      const { serialized, compacted } = writeStoreWithCompaction(payload);
+      if (compacted && Array.isArray(payload.series)) cache.series = payload.series;
+      durable = serialized;
+      oversizedRecovery = false;
     }
   } catch (e) {
     cache = {};
@@ -174,7 +223,9 @@ function flush() {
     throw readError;
   }
   try {
-    const serialized = writeJsonAtomic(dataFile, serializableCache(), { maxBytes });
+    const payload = serializableCache();
+    const { serialized, compacted } = writeStoreWithCompaction(payload);
+    if (compacted && Array.isArray(payload.series)) cache.series = payload.series;
     durable = serialized;
     if (writeError) {
       writeError = false;

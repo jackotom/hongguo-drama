@@ -2313,20 +2313,22 @@ ipcMain.handle('remove-series', async (event, seriesId) => {
   return { success: true };
 });
 
-/** 保留播放与文件索引，仅从可恢复的列表中永久移除。 */
+/** 保留播放与文件索引，仅从可恢复的列表中永久移除，并清空冗余分集载荷释放本地记录体积。 */
 ipcMain.handle('forget-series', async (_event, seriesId, options = {}) => {
   try {
     const sid = String(seriesId);
     if (!seriesRegistry.some(entry => String(entry.series_id) === sid)) return { success: false, error: '未找到该剧' };
     if (options.clearCache === true) await clearSeriesPlaybackCache(sid);
-    const next = seriesRegistry.map(entry => String(entry.series_id) === sid ? { ...entry, dismissed: true, forgotten: true } : entry);
+    const next = seriesRegistry.map(entry => String(entry.series_id) === sid
+      ? { ...entry, episodes: [], dismissed: true, forgotten: true }
+      : entry);
     store.saveSeries(next);
     seriesRegistry = next;
     return { success: true };
   } catch (error) { return { success: false, error: error.message }; }
 });
 
-/** 批量移除没有下载过任何一集的短剧（清理浏览时留下的空档案） */
+/** 批量移除没有下载过任何一集的短剧（清理浏览时留下的空档案并释放冗余分集载荷） */
 ipcMain.handle('purge-empty-series', async () => {
   let removed = 0;
   for (const s of seriesRegistry) {
@@ -2337,6 +2339,7 @@ ipcMain.handle('purge-empty-series', async () => {
     });
     if (!hasDiskFile && !files.scanFailed) {
       s.dismissed = true;
+      if (Array.isArray(s.episodes) && s.episodes.length > 0) s.episodes = [];
       removed++;
     }
   }
