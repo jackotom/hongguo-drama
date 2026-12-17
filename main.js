@@ -3557,7 +3557,23 @@ ipcMain.handle('warm-series-progress', async (_event, seriesId) => {
 
 ipcMain.handle('get-series-episodes', async (event, seriesId) => {
   try {
-    const data = await seriesEpisodesData(String(seriesId));
+    const sid = String(seriesId);
+    let data = await seriesEpisodesData(sid);
+    if ((!Array.isArray(data?.episodes) || data.episodes.length === 0)
+      && typeof hongguo?.fetchEpisodeList === 'function') {
+      const entry = seriesRegistry.find(item => String(item.series_id) === sid);
+      if (entry && (!Array.isArray(entry.episodes) || entry.episodes.length === 0)) {
+        try {
+          const refreshed = await hongguo.fetchEpisodeList(sid);
+          if (refreshed && Array.isArray(refreshed.episodes) && refreshed.episodes.length > 0) {
+            upsertSeriesRegistry({ ...refreshed, series_id: refreshed.series_id || sid });
+            data = await seriesEpisodesData(sid);
+          }
+        } catch (refreshError) {
+          console.warn('[Player] 补拉已清理分集失败:', refreshError.message);
+        }
+      }
+    }
     return { success: true, data };
   } catch (error) {
     console.error('[Player] 读取分集失败:', error.message);

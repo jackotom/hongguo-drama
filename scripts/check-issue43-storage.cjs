@@ -21,12 +21,16 @@ test('removing history survives a pending update without deleting series or file
  assert.equal(h.store.getPlayback()['1'],undefined);assert.equal(h.run('seriesRegistry.length'),1);
 });
 test('permanent list removal stays out of restore but history can deliberately resume',async t=>{
- const h=fixture(t);assert.equal((await h.handlers['forget-series']({},'1')).success,true);
+ const h=fixture(t);
+ h.native.fetchEpisodeList=async()=>({series_id:'1',series_title:'One',episodes:[{vid:'11',vid_index:1},{vid:'12',vid_index:2}]});
+ assert.equal((await h.handlers['forget-series']({},'1')).success,true);
  assert.equal(h.run("seriesRegistry.find(item => item.series_id === '1').episodes.length"),0);
  assert.equal(await h.handlers['dismissed-count']({}),0);assert.equal((await h.handlers['restore-dismissed-series']({})).count,0);
  assert.equal((await h.handlers['get-series-list']({})).length,0);assert.ok(h.store.getPlayback()['1']);
  assert.equal((await h.handlers['play-series']({},{seriesId:'1',resume:true})).success,true);
  assert.equal((await h.handlers['get-series-list']({})).length,1);
+ const resumed=await h.handlers['get-series-episodes']({},'1');
+ assert.equal(resumed.success,true);assert.equal(resumed.data.episodes.length,2);
  await h.handlers['remove-series']({},'1');assert.equal(await h.handlers['dismissed-count']({}),1);assert.equal((await h.handlers['restore-dismissed-series']({})).count,1);
 });
 test('watched cleanup removes only the exact episode across local, memory and compatible caches',async t=>{
