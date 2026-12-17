@@ -26,7 +26,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     const next = normalizeSoftBackend(value);
     setSoftBackend(next);
     try { localStorage.setItem('hongguo.softBackend', next); } catch {}
-    setNotice(`软解后端已切换为：${BACKEND_LABELS[next]}`);
+    setNotice(t('软解后端已切换为：{0}', [t(BACKEND_LABELS[next])]));
   };
 
   const runDiagnose = async ({ preserveNotice = false } = {}) => {
@@ -49,7 +49,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     setBusy(true);
     try {
       const res = await api.fixLoopbackProxy();
-      setNotice(res?.success ? (res.actions || []).join('；') : (res?.error || '修复失败'));
+      setNotice(res?.success ? (res.actions || []).map((action) => t(action)).join(t('；')) : (res?.error || '修复失败'));
       await runDiagnose({ preserveNotice: true });
     } finally {
       setBusy(false);
@@ -75,7 +75,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     try {
       const res = await api.relinkDownloads();
       if (res?.success) {
-        setNotice(`扫描 ${res.scannedFiles} 个本地视频：正常 ${res.intact}，重连 ${res.relinked}，缺失 ${res.missing}`);
+        setNotice(t('扫描 {0} 个本地视频：正常 {1}，重连 {2}，缺失 {3}', [res.scannedFiles, res.intact, res.relinked, res.missing]));
       } else {
         setNotice(res?.error || '扫描重连失败');
       }

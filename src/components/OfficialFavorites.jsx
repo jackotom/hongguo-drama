@@ -321,7 +321,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
           <Play size={18} />
         </span>
         <span className="account-history-copy">
-          <strong>{row.series_title}{parsed ? ` · ${parsed}` : ''}</strong>
+          <strong>{row.series_title}{parsed ? ` · ${t(parsed)}` : ''}</strong>
           <small>{folderNames.length ? `${folderNames.join(' / ')} · ` : `${t("书架")} · `}{row.total ? t(`共 ${row.total} 集`) : t('集数未知')}</small>
           {row.intro && <span className="official-favorite-intro">{row.intro}</span>}
           <small>{t(row.collectedAt ? new Date(row.collectedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '收藏时间未知')}</small>

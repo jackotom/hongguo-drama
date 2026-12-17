@@ -61,8 +61,9 @@ const readSeriesLock = () => {
 
 const formatCount = value => {
   if (!Number.isFinite(value) || value < 0) return '';
-  if (value >= 100000000) return `${(value / 100000000).toFixed(value >= 1000000000 ? 0 : 1).replace(/\.0$/, '')}亿`;
-  if (value >= 10000) return `${(value / 10000).toFixed(value >= 100000 ? 0 : 1).replace(/\.0$/, '')}万`;
+  if (getLanguage() === 'en') return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  if (value >= 100000000) return t('{0}亿', [(value / 100000000).toFixed(value >= 1000000000 ? 0 : 1).replace(/\.0$/, '')]);
+  if (value >= 10000) return t('{0}万', [(value / 10000).toFixed(value >= 100000 ? 0 : 1).replace(/\.0$/, '')]);
   return value.toLocaleString(getLanguage());
 };
 

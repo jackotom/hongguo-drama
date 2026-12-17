@@ -6561,6 +6561,7 @@ function applyInterfaceLanguage(language) {
   const label = (zhCN, en, zhTW = zhCN) => language === 'en' ? en : language === 'zh-TW' ? zhTW : zhCN;
   const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇');
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle?.(appName);
+  if (typeof desktopUx !== 'undefined') desktopUx?.setInterfaceLanguage?.(language);
   if (process.platform !== 'darwin') return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: appName, submenu: [
@@ -6683,6 +6684,7 @@ const desktopUx = createDesktopUxController({
     return state?.enabled ? state.accelerator : '';
   },
   getWindowLayout: () => windowLayout,
+  getAppTitle: (lang) => (lang === 'en' ? (IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama') : lang === 'zh-TW' ? (IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇') : APP_TITLE),
   onPortraitFitApply: ({ previousBounds, previousLayout, bounds }) => {
     const win = mainWindow;
     if (!win || win.isDestroyed()) return;

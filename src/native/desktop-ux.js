@@ -117,6 +117,7 @@ function createDesktopUxController({
   onPortraitFitRestore = null,
   iconPath = '',
   appTitle = '红果短剧',
+  getAppTitle = null,
 }) {
   let opacity = MAX_OPACITY;
   let passthrough = false;
@@ -131,6 +132,7 @@ function createDesktopUxController({
   let preFitBounds = null;
   let preFitLayout = 'landscape';
   let screenshotSeq = 0;
+  let interfaceLanguage = 'zh-CN';
 
   function mainWin() {
     const win = getMainWindow?.();
@@ -171,20 +173,44 @@ function createDesktopUxController({
     win.focus?.();
   }
 
+  function currentAppTitle() {
+    if (typeof getAppTitle === 'function') return getAppTitle(interfaceLanguage) || appTitle;
+    if (appTitle === '红果短剧') {
+      if (interfaceLanguage === 'en') return 'Hongguo Drama';
+      if (interfaceLanguage === 'zh-TW') return '紅果短劇';
+    }
+    return appTitle;
+  }
+
+  function trayLabel(zhCN, en, zhTW = zhCN) {
+    if (interfaceLanguage === 'en') return en;
+    if (interfaceLanguage === 'zh-TW') return zhTW;
+    return zhCN;
+  }
+
   function updateTrayMenu() {
     if (!tray || tray.isDestroyed?.() || !Menu?.buildFromTemplate) return;
+    const title = currentAppTitle();
     const items = [
-      { label: `显示 ${appTitle}`, click: () => showMainWindow() },
+      { label: trayLabel(`显示 ${title}`, `Show ${title}`, `顯示 ${title}`), click: () => showMainWindow() },
     ];
     if (passthrough) {
-      items.push({ label: '关闭鼠标穿透', click: () => setMousePassthrough(false) });
+      items.push({ label: trayLabel('关闭鼠标穿透', 'Disable Click-Through', '關閉滑鼠穿透'), click: () => setMousePassthrough(false) });
     }
     if (isStealthEnabled()) {
-      items.push({ label: '退出隐身小窗', click: () => onExitStealth() });
+      items.push({ label: trayLabel('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗'), click: () => onExitStealth() });
     }
     items.push({ type: 'separator' });
-    items.push({ label: `退出 ${appTitle}`, click: () => onQuit() });
+    items.push({ label: trayLabel(`退出 ${title}`, `Quit ${title}`, `結束 ${title}`), click: () => onQuit() });
     tray.setContextMenu(Menu.buildFromTemplate(items));
+  }
+
+  function setInterfaceLanguage(language) {
+    interfaceLanguage = ['zh-CN', 'zh-TW', 'en'].includes(language) ? language : 'zh-CN';
+    if (tray && !tray.isDestroyed?.()) {
+      tray.setToolTip?.(currentAppTitle());
+      updateTrayMenu();
+    }
   }
 
   function ensureTray() {
@@ -204,7 +230,7 @@ function createDesktopUxController({
       }
       tray = new Tray(image);
       trayHasVisibleIcon = hasIcon;
-      tray.setToolTip?.(appTitle);
+      tray.setToolTip?.(currentAppTitle());
       tray.on?.('double-click', () => showMainWindow());
       tray.on?.('click', () => {
         if (process.platform !== 'darwin') showMainWindow();
@@ -589,6 +615,7 @@ function createDesktopUxController({
     syncTraySetting,
     handleWindowClose,
     updateTrayMenu,
+    setInterfaceLanguage,
   };
 }
 
