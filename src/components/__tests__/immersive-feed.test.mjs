@@ -13,7 +13,7 @@ import {
 } from '../immersiveFeedModel.mjs';
 
 test('immersive tabs keep the product order', () => {
-  assert.deepEqual(IMMERSIVE_TABS.map(([, label]) => label), ['关注', '推荐', '漫剧', '真人剧', '猜你喜欢']);
+  assert.deepEqual(IMMERSIVE_TABS.map(([, label]) => label), ['关注', '排行榜', '推荐', '漫剧', '真人剧', '猜你喜欢']);
 });
 
 test('immersive feed keeps valid unique Hongguo dramas', () => {

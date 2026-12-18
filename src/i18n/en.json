@@ -1943,5 +1943,13 @@
   "永久移除全部剧库记录（不删除本地文件）": "Permanently remove all library records (keeps local files)",
   "清空全部剧库记录": "Clear all library records",
   "确认清空": "Clear all",
-  "清空全部剧库": "Clear library"
+  "清空全部剧库": "Clear library",
+  "排行榜": "Rankings",
+  "输入剧名搜索并直接播放…": "Search drama title to play…",
+  "输入剧名搜索": "Search drama title",
+  "未找到相关红果短剧": "No matching Hongguo dramas found",
+  "前往完整搜索页": "Open full search",
+  "搜索超时，请重试": "Search timed out. Please try again.",
+  "搜索中…": "Searching…",
+  "正在搜索…": "Searching…"
 }

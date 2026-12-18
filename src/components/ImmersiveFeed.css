@@ -70,6 +70,7 @@
 
 .immersive-overlay button,
 .immersive-categories,
+.immersive-search-panel,
 .immersive-actions,
 .immersive-error,
 .immersive-notice {
@@ -174,6 +175,235 @@
   color: #17181b;
   font-weight: 700;
   text-shadow: none;
+}
+
+.immersive-categories .immersive-search-trigger {
+  margin-left: 4px;
+  min-width: 32px;
+  padding: 6px 8px;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  color: rgba(255, 255, 255, .82);
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, .85));
+}
+
+.immersive-categories .immersive-search-trigger:hover {
+  background: transparent;
+  color: #fff;
+}
+
+.immersive-categories .immersive-search-trigger.active {
+  background: transparent;
+  color: #fff;
+}
+
+.immersive-search-panel {
+  align-self: center;
+  width: min(520px, calc(100% - 48px));
+  max-height: min(62vh, 460px);
+  display: flex;
+  flex-direction: column;
+  margin-top: -6px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 16px;
+  background: rgba(18, 20, 25, .86);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .52);
+  backdrop-filter: blur(20px);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+
+.immersive-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, .1);
+}
+
+.immersive-search-icon {
+  flex: none;
+  color: rgba(255, 255, 255, .6);
+}
+
+.immersive-search-form input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+  box-shadow: none;
+}
+
+.immersive-search-form input:focus,
+.immersive-search-form input:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.immersive-search-form input::-webkit-search-cancel-button,
+.immersive-search-form input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.immersive-search-form input::placeholder {
+  color: rgba(255, 255, 255, .48);
+}
+
+.immersive-search-clear,
+.immersive-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, .66);
+}
+
+.immersive-search-clear:hover,
+.immersive-search-close:hover {
+  background: rgba(255, 255, 255, .12);
+  color: #fff;
+}
+
+.immersive-search-submit {
+  flex: none;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #e53935;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.immersive-search-submit:hover:not(:disabled) {
+  background: #f04844;
+}
+
+.immersive-search-submit:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.immersive-search-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.immersive-search-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 20px 16px;
+  color: rgba(255, 255, 255, .72);
+  font-size: 13px;
+}
+
+.immersive-search-status.is-error {
+  color: #ff8a80;
+}
+
+.immersive-search-results {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 4px;
+}
+
+.immersive-search-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #fff;
+  text-align: left;
+}
+
+.immersive-search-item:hover {
+  background: rgba(255, 255, 255, .1);
+}
+
+.immersive-search-item img,
+.immersive-search-thumb-fallback {
+  flex: none;
+  width: 40px;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, .08);
+}
+
+.immersive-search-thumb-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .5);
+}
+
+.immersive-search-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.immersive-search-item-meta strong,
+.immersive-search-item-meta small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.immersive-search-item-meta strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.immersive-search-item-meta small {
+  color: rgba(255, 255, 255, .6);
+  font-size: 12px;
+}
+
+.immersive-search-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+.immersive-search-full-link {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .82);
+  font-size: 12px;
+}
+
+.immersive-search-full-link:hover {
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
 }
 
 .immersive-refresh {

@@ -1,5 +1,6 @@
 export const IMMERSIVE_TABS = [
   ['follow', '关注'],
+  ['ranking', '排行榜'],
   ['hot-drama', '推荐'],
   ['comic-drama', '漫剧'],
   ['real-drama', '真人剧'],
