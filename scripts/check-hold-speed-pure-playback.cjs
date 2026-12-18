@@ -202,8 +202,10 @@ function mountControls() {
 
   // 3. CSS visual contract check for upper-center translucent 2x badge.
   const css = fs.readFileSync(path.join(__dirname, '../src/components/Player.css'), 'utf8');
-  assert.match(css, /\.player-hold-speed-badge\s*\{[\s\S]*left:\s*50%;[\s\S]*transform:\s*translateX\(-50%\);[\s\S]*pointer-events:\s*none;/);
-  assert.match(css, /\.player-hold-speed-badge\s*\{[\s\S]*backdrop-filter:\s*blur\(/);
+  const badgeRule = css.match(/\.player-hold-speed-badge\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(badgeRule, /left:\s*50%;[\s\S]*transform:\s*translateX\(-50%\);[\s\S]*pointer-events:\s*none;/);
+  assert.match(badgeRule, /background:\s*linear-gradient\([\s\S]*rgba\(/);
+  assert.doesNotMatch(badgeRule, /backdrop-filter\s*:/, 'hold-speed badge must not use backdrop-filter so DirectComposition hardware video overlays / Auto HDR stay active');
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*\.player-hold-speed-badge/);
 
   console.log('PASS hold-Space pure 2x playback: hidden progress bar/menus, no keydown flash, upper-center translucent 2x badge, release/blur restore');
