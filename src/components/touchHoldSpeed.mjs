@@ -1,4 +1,4 @@
-export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
+export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChange) {
   const ownerDocument = video.ownerDocument;
   const ownerWindow = ownerDocument.defaultView;
   let press = null, ignoreClickUntil = 0;
@@ -9,7 +9,8 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
     clearTimeout(previous.timer);
     if (previous.active) {
       ignoreClickUntil = Date.now() + 500;
-      changeRate(preferredRate(), true, false);
+      onHoldChange?.(false);
+      changeRate(preferredRate(), !onHoldChange, false);
     }
   };
   const down = event => {
@@ -21,7 +22,8 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
     current.timer = setTimeout(() => {
       if (press !== current || video.paused || video.ended) return;
       current.active = true;
-      changeRate(2, true, false);
+      onHoldChange?.(true);
+      changeRate(2, !onHoldChange, false);
     }, 300);
   };
   const move = event => {
