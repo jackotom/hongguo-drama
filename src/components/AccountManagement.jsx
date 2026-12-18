@@ -1,6 +1,6 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, RefreshCw, User } from './icons';
+import { Play, RefreshCw, Upload, User } from './icons';
 import ReleaseCalendar from './ReleaseCalendar';
 import './AccountManagement.css';
 
@@ -541,6 +541,30 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     finally { setBusy(false); }
   };
 
+  const uploadLocalHistory = async () => {
+    if (!account?.id || busy || historyLoading) return;
+    setBusy(true); setError(''); setStatus('');
+    try {
+      const result = await window.electronAPI.uploadLocalHistory?.(account.id);
+      if (!result?.success) throw new Error(result?.error || '上传本机观看记录失败');
+      if (result.progress) setProgress(result.progress);
+      if (!result.total) {
+        setStatus('本机暂无可同步到红果账号的红果剧集观看记录。');
+      } else {
+        const parts = [];
+        if (result.uploaded > 0) parts.push(`已上传 ${result.uploaded} 部`);
+        if (result.skipped > 0) parts.push(`跳过 ${result.skipped} 部云端已是最新`);
+        if (result.failed > 0) parts.push(`${result.failed} 部上传失败`);
+        setStatus(`本机观看记录同步完成：${parts.join('，') || '无需要更新的记录'}。`);
+      }
+      if (result.uploaded > 0) await loadHistory(true);
+    } catch (failure) {
+      setError(failure.message || '上传本机观看记录失败，请重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const logout = async () => {
     setBusy(true); setError(''); setStatus('');
     try {
@@ -622,7 +646,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         {window.electronAPI.setProgressSync ? <div className="account-sync">
           <label><input type="checkbox" checked={!!progress?.syncId} disabled={busy}
             onChange={event => toggleProgress(event.target.checked)} />{t("同步此后观看进度")}</label>
-          <p role="status">{!progress?.syncId ? t("仅同步开启后新播放的红果在线剧集，不上传旧记录。")
+          <p role="status">{!progress?.syncId ? t("开启后自动同步新播放的红果在线剧集；旧记录可点右侧「上传本机记录」手动同步。")
             : progress.uploading ? t("正在上传观看进度…")
             : progress.pending ? t("还有 {0} 部待同步，点击「刷新记录」重试。", [progress.pending])
             : progress.lastUpload ? t("最近上报成功 · 《{0}》第 {1} 集 {2} 秒",
@@ -630,6 +654,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : t("已开启，在线播放时每 15 秒及暂停时上报。")}</p>
         </div> : <p>{t("最近 50 部；不会批量导入本机记录")}</p>}
         <div className="account-page-actions">
+          {window.electronAPI.uploadLocalHistory && <button className="btn btn-outline" type="button" disabled={busy || historyLoading}
+            onClick={uploadLocalHistory}><Upload size={15} />{t("上传本机记录")}</button>}
           <button className="btn btn-outline" type="button" disabled={busy || historyLoading} onClick={async () => {
             setBusy(true); setError(''); setStatus('');
             try { await loadHistory(true); } finally { setBusy(false); }

@@ -13,6 +13,7 @@ import { PICTURE_MODES, normalizePictureMode } from '../playerDisplay.mjs';
 import { SHORTCUT_ACTIONS, adjustPlaybackRate, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
 import CommunityPanel from './CommunityPanel';
 import SequelFinder from './SequelFinder';
+import SeasonSwitcher from './SeasonSwitcher';
 import NasDownload from './NasDownload';
 import CastPanel from './CastPanel';
 import VideoEnhancement, { usePlaybackGpuState, useVideoEnhancement } from './VideoEnhancement';
@@ -195,6 +196,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const [loading, setLoading] = useState(false);
   const [merging, setMerging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);   // 剧集选择面板
+  const [switchingSeasonId, setSwitchingSeasonId] = useState('');
   const [pickerQuery, setPickerQuery] = useState('');
 
   // 在线播放（按需流式或临时准备后缓存）
@@ -2210,6 +2212,47 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     }
   };
 
+  // 一键永久移除全部剧库记录（只取消登记并清理播放缓存，不删本地已下载文件）
+  const removeAllSeries = async () => {
+    const res = await window.electronAPI.forgetAllSeries?.({ clearCache: true }).catch(error => ({ success: false, error: error.message }));
+    if (!res || !res.success) {
+      showToast((res && res.error) || '清空剧库失败');
+      return;
+    }
+    showToast(res.count > 0 ? `已永久移除全部 ${res.count} 部剧库记录（本地文件保留）` : '当前剧库已为空');
+    await loadSeriesList();
+    refreshCacheInfo();
+    selectionVersion.current++;
+    selectedSeriesRef.current = '';
+    resetPlayback();
+    setActiveSeriesId('');
+    setDetail(null);
+    setPickerOpen(false);
+  };
+
+  // 在「我的剧库」内直接切换同系列的其他季
+  const switchToSeason = async (target) => {
+    const targetId = String(target?.series_id || '');
+    if (!targetId || targetId === String(activeSeriesId || '') || switchingSeasonId) return;
+    setSwitchingSeasonId(targetId);
+    try {
+      let result = await window.electronAPI.playSeries({ seriesId: targetId, vidIndex: 1 });
+      if (!result?.success && result?.code === 'SERIES_NOT_FOUND') {
+        const resolved = await window.electronAPI.searchResolve(targetId);
+        if (!resolved?.success) throw new Error(resolved?.error || '该季详情暂不可用');
+        const episode = resolved.data?.episodes?.find(item => !item.locked);
+        if (!episode) throw new Error('该季暂时没有可播放的分集');
+        result = await window.electronAPI.playSeries({ seriesId: targetId, vidIndex: episode.vid_index });
+      }
+      if (!result?.success) throw new Error(result?.error || '切换季数失败，请重试');
+      await loadSeriesList();
+    } catch (error) {
+      showToast(error.message || '切换季数失败，请重试');
+    } finally {
+      setSwitchingSeasonId('');
+    }
+  };
+
   const clearCache = async () => {
     releasePrefetch();
     if (onlineRequestRef.current && !compatMap[currentIndex]) {
@@ -2637,6 +2680,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           onStopPlayback={stopPlayback}
           onDeleteDownloadedFiles={deleteDownloadedFiles}
           onRemoveSeries={removeSeries}
+          onRemoveAllSeries={removeAllSeries}
           onClearCache={clearCache}
           onClearCompatCache={clearCompatCache}
         />
@@ -3033,6 +3077,17 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
 
       <div className="player-tips">{t("快捷键：")}{SHORTCUT_ACTIONS.map(action => `${formatShortcut(shortcuts[action.id], t)} ${t(action.label)}`).join(' · ')}{t("。可在设置中更改。")}<br />
         <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("（不保存到下载目录）；双击才加入下载队列。 连播时遇到未下载的集会自动转在线播放。")}</div>
+
+      {!actionsHidden && (
+        <SeasonSwitcher
+          seriesId={activeSeriesId}
+          active={active && !actionsHidden}
+          switchingId={switchingSeasonId}
+          hintText="共 {0} 季，点击直接切换播放"
+          variant="section"
+          onSelectSeason={switchToSeason}
+        />
+      )}
 
       <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
         <h3 id="player-download-heading">{t("下载清晰度")}</h3>

@@ -139,6 +139,7 @@ function mountPlayer(props, { api, softwareDecode = false, savedSoftwareDecode, 
     './playerHelpers.mjs': playerHelpers,
     '../playerDisplay.mjs': { seeksToVideoEnd: () => false },
     './Player.css': {},
+    './SeasonSwitcher': 'SeasonSwitcher',
     './icons': Object.fromEntries(['Play', 'Film', 'Download', 'Check', 'RefreshCw', 'Layers', 'X', 'Trash2', 'ChevronDown', 'Zap', 'Moon', 'Sun'].map(name => [name, name])),
   };
   const module = { exports: {} };

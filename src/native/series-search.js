@@ -1,4 +1,4 @@
-const { seasonTitle, sourceOf, findSequels, findPrequels } = require('./watch-history');
+const { seasonTitle, sourceOf, findSequels, findPrequels, findSeriesSeasons } = require('./watch-history');
 
 const normalizeTitle = title => String(title || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 const score = (title, keyword) => !keyword ? 2 : title === keyword ? 0 : title.includes(keyword) ? 1 : 2;
@@ -62,12 +62,13 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
 }
 
 async function findSeriesSequels(series, localCandidates, search, { localOnly = false, direction = 'next', deadline = 0 } = {}) {
+  const isAll = direction === 'all';
   const isPrev = direction === 'prev';
   const parsed = seasonTitle(series?.series_title), source = sourceOf(String(series?.series_id || ''));
-  if (!source) return { success: false, results: [], error: `此来源暂不支持${isPrev ? '查找上一季' : '查找下一季'}，请按完整剧名搜索。` };
+  if (!source) return { success: false, results: [], error: `此来源暂不支持${isAll ? '查找同系列多季' : isPrev ? '查找上一季' : '查找下一季'}，请按完整剧名搜索。` };
   if (!parsed.base || parsed.invalid || parsed.season > 99) return { success: false, results: [], error: '剧名或季数无法识别，请按完整剧名搜索。' };
   if (isPrev && parsed.season <= 1) return { success: true, results: [], candidates: [], atFirstSeason: true };
-  const match = candidates => (isPrev ? findPrequels(series, candidates) : findSequels(series, candidates));
+  const match = candidates => (isAll ? findSeriesSeasons(series, candidates) : isPrev ? findPrequels(series, candidates) : findSequels(series, candidates));
   const local = match(localCandidates);
   if (localOnly) return { success: true, results: local, candidates: local };
   const seasonUnit = /部[）)]?$/.test(String(series?.series_title || '').trim()) ? '部' : '季';

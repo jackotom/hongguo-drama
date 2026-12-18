@@ -2256,7 +2256,7 @@ ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => 
   const entry = seriesRegistry.find(item => String(item.series_id) === String(seriesId));
   if (!entry) return { success: false, results: [], error: '未找到该剧档案，请先打开剧集详情。' };
   const deadline = Date.now() + 22000;
-  const direction = options?.direction === 'prev' ? 'prev' : 'next';
+  const direction = options?.direction === 'prev' ? 'prev' : options?.direction === 'all' ? 'all' : 'next';
   return seriesSearch.findSeriesSequels(entry, seriesRegistry.filter(item => !item.forgotten),
     (kw, call) => searchAtSource(kw, { source: watchHistory.sourceOf(String(entry.series_id)), deadline, ...(call || {}) }),
     { localOnly: options?.localOnly === true, direction, deadline });
@@ -2325,6 +2325,25 @@ ipcMain.handle('forget-series', async (_event, seriesId, options = {}) => {
     store.saveSeries(next);
     seriesRegistry = next;
     return { success: true };
+  } catch (error) { return { success: false, error: error.message }; }
+});
+
+/** 批量永久移除全部当前剧库记录（不删除本地已下载视频文件）。 */
+ipcMain.handle('forget-all-series', async (_event, options = {}) => {
+  try {
+    const activeEntries = seriesRegistry.filter(entry => !entry.dismissed && !entry.forgotten);
+    if (!activeEntries.length) return { success: true, count: 0 };
+    if (options.clearCache === true) {
+      for (const entry of activeEntries) {
+        await clearSeriesPlaybackCache(String(entry.series_id)).catch(() => {});
+      }
+    }
+    const next = seriesRegistry.map(entry => (!entry.dismissed && !entry.forgotten)
+      ? { ...entry, episodes: [], dismissed: true, forgotten: true }
+      : entry);
+    store.saveSeries(next);
+    seriesRegistry = next;
+    return { success: true, count: activeEntries.length };
   } catch (error) { return { success: false, error: error.message }; }
 });
 
@@ -5500,6 +5519,7 @@ accountController = createAccountController({
   safeMessage: accountSafeMessage,
   hongguo,
   getSeriesRegistry: () => seriesRegistry,
+  getPlayback: () => store.getPlayback(),
   upsertSeriesRegistry,
   saveSeriesRegistry,
   navigateToPlayer,

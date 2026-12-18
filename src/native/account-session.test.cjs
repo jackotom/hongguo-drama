@@ -1080,3 +1080,57 @@ test('favorites annotates incomplete folders on timeout so favoriteFolder can re
     assert.deepEqual(recovered.results.map(r => r.series_id), ['801']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('uploadLocalHistory uploads newer Hongguo records, skips newer cloud records, and ignores non-Hongguo ids', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-upload-local-'));
+  const uploadedPayloads = [];
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => 1700000005000,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url, options) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) {
+          return {
+            code: 0,
+            data: {
+              video_data: [
+                {
+                  series_id: '7000000000000000010',
+                  vid: '7000000000000000101',
+                  vid_index: 5,
+                  current_play_time: 20000,
+                  current_total_time: 60000,
+                  last_watch_time: 1700000002,
+                },
+              ],
+            },
+          };
+        }
+        if (url.includes('/read_progress/upload/')) {
+          uploadedPayloads.push(JSON.parse(Buffer.from(options.data).toString('utf8')));
+          return { code: 0, data: null };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.uploadLocalHistory('42', [
+      { series_id: '7000000000000000010', series_title: '云端较新剧', item_id: '7000000000000000101', vid_index: 2, currentTime: 10, duration: 60, total: 20, updatedAt: 1700000001000 },
+      { series_id: '7000000000000000011', series_title: '本地较新剧', item_id: '7000000000000000112', vid_index: 8, currentTime: 25, duration: 90, total: 50, updatedAt: 1700000003000 },
+      { series_id: 'custom:src:1', series_title: '自定义源剧', item_id: '999', vid_index: 1, currentTime: 10, duration: 60, total: 10, updatedAt: 1700000004000 },
+    ]);
+    assert.equal(result.success, true);
+    assert.equal(result.total, 2);
+    assert.equal(result.uploaded, 1);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(uploadedPayloads.length, 1);
+    assert.equal(uploadedPayloads[0].books.length, 1);
+    assert.equal(uploadedPayloads[0].books[0].book_id, '7000000000000000011');
+    assert.equal(uploadedPayloads[0].books[0].vid_index, 8);
+    assert.equal(uploadedPayloads[0].books[0].current_play_time, 25000);
+    assert.equal(result.progress.lastUpload.title, '本地较新剧');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

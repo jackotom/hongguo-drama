@@ -1,4 +1,5 @@
 const path = require('node:path');
+const watchHistory = require('./watch-history');
 
 function isAllowedLoginUrl(value) {
   try {
@@ -21,6 +22,7 @@ function createAccountController({
   safeMessage,
   hongguo,
   getSeriesRegistry,
+  getPlayback = () => ({}),
   upsertSeriesRegistry,
   saveSeriesRegistry,
   navigateToPlayer,
@@ -215,6 +217,32 @@ function createAccountController({
     action(async current => {
       await current.ensureRestored?.();
       return current.setProgressSync(accountId, enabled);
+    }));
+  ipcMain.handle('upload-local-history', (_event, accountId) =>
+    action(async current => {
+      const registry = getSeriesRegistry();
+      const byId = new Map(registry.map(item => [String(item.series_id), item]));
+      const localRows = watchHistory.listHistory(registry, getPlayback(), false);
+      const items = [];
+      for (const row of localRows) {
+        const sid = String(row.series_id || '');
+        if (!/^\d{6,30}$/.test(sid)) continue;
+        const series = byId.get(sid);
+        const episode = series?.episodes?.find(ep => Number(ep.vid_index) === Number(row.vid_index));
+        const vid = String(episode?.vid || '');
+        if (!/^\d{1,30}$/.test(vid)) continue;
+        items.push({
+          series_id: sid,
+          series_title: row.series_title || series?.series_title || `剧集 ${sid}`,
+          item_id: vid,
+          vid_index: Number(row.vid_index),
+          currentTime: Number(row.currentTime) || 0,
+          duration: Number(episode?.duration) || 0,
+          total: Number(row.total) || series?.episodes?.length || Number(row.vid_index),
+          updatedAt: Number(row.updatedAt) || 0,
+        });
+      }
+      return current.uploadLocalHistory(String(accountId || ''), items);
     }));
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
   // 官方「我的 → 收藏」：读的是账号云端书架，不是本机收藏列表。

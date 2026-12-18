@@ -24,6 +24,7 @@ function SeriesPicker({
   onStopPlayback,
   onDeleteDownloadedFiles,
   onRemoveSeries,
+  onRemoveAllSeries,
   onClearCache,
   onClearCompatCache,
 }) {
@@ -154,6 +155,23 @@ function SeriesPicker({
         <button className="btn btn-outline btn-sm" onClick={onClearCache} title={t("释放在线播放占用的内存")}>
           <Zap size={14} />{t("清空播放缓存")}{cacheInfo.count > 0 ? ` (${cacheInfo.count})` : ''}
         </button>
+        {seriesList.length > 0 && onRemoveAllSeries && (
+          <button
+            className="btn btn-outline btn-sm btn-danger-text"
+            title={t("永久移除全部剧库记录（不删除本地文件）")}
+            onClick={() => {
+              onConfirmAsk({
+                title: '清空全部剧库记录',
+                message: `将永久移除剧库中的全部 ${seriesList.length} 部短剧记录，不能通过恢复列表找回，同时清理播放缓存。\n本地已下载的视频文件不会删除；以后可重新搜索添加。`,
+                okText: '确认清空',
+                danger: true,
+                onOk: onRemoveAllSeries,
+              });
+            }}
+          >
+            <Trash2 size={14} />{t("清空全部剧库")}
+          </button>
+        )}
         {compatCache.files > 0 && (
           <button className="btn btn-outline btn-sm" onClick={onClearCompatCache} title={t("删除转码产生的兼容格式文件")}>
             <Trash2 size={14} />{t("清空转码缓存 (")}{fmtSize(compatCache.bytes)})

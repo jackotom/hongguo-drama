@@ -1931,5 +1931,17 @@
   "侧边栏功能模块": "Sidebar Modules",
   "显示": "Shown",
   "隐藏": "Hidden",
-  "自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。": "Show or hide sidebar items at any time. Changes take effect immediately and are saved automatically; \"App Settings\" is always kept."
+  "自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。": "Show or hide sidebar items at any time. Changes take effect immediately and are saved automatically; \"App Settings\" is always kept.",
+  "上传本机记录": "Upload local history",
+  "开启后自动同步新播放的红果在线剧集；旧记录可点右侧「上传本机记录」手动同步。": "Automatically syncs newly played online Hongguo dramas when enabled. Click \"Upload local history\" to sync older local records manually.",
+  "同系列多季切换": "Switch seasons in series",
+  "多季切换": "Seasons",
+  "共 {0} 季，点击直接切换下载": "{0} seasons found — click to switch and download",
+  "共 {0} 季，点击直接切换播放": "{0} seasons found — click to switch and play",
+  "补充查找中…": "Checking more seasons…",
+  "第 {0} 季": "Season {0}",
+  "永久移除全部剧库记录（不删除本地文件）": "Permanently remove all library records (keeps local files)",
+  "清空全部剧库记录": "Clear all library records",
+  "确认清空": "Clear all",
+  "清空全部剧库": "Clear library"
 }

@@ -1348,6 +1348,151 @@ function createAccountService({
       return uploadProgress();
     },
 
+    async uploadLocalHistory(accountId, items = []) {
+      await ensureRestored();
+      const current = credentials;
+      const currentProfile = profile;
+      if (!current || !currentProfile || String(accountId || '') !== currentProfile.id) {
+        throw new Error('请重新确认红果账号');
+      }
+      const list = Array.isArray(items) ? items : [];
+      const token = generation;
+      let cloudRows = [];
+      try {
+        const refreshed = await this.refreshHistory(false);
+        if (token !== generation || credentials !== current) {
+          return { success: true, signedIn: false, account: null, uploaded: 0, skipped: 0, failed: 0, total: 0 };
+        }
+        cloudRows = Array.isArray(refreshed?.results) ? refreshed.results : [];
+      } catch {
+        throw new Error('暂时无法读取红果云端记录，为避免覆盖较新进度已取消本次上传，请稍后重试');
+      }
+
+      const cloudUpdatedMap = new Map(cloudRows.map(row => [String(row.series_id), Number(row.updatedAt) || 0]));
+      const deduped = new Map();
+      for (const raw of list) {
+        const id = String(raw?.series_id || '');
+        const itemId = String(raw?.item_id || raw?.vid || '');
+        const index = Number(raw?.vid_index);
+        const updatedAt = Number(raw?.updatedAt);
+        if (!/^\d{6,30}$/.test(id) || !/^\d{1,30}$/.test(itemId) || !Number.isInteger(index) || index < 1 || !Number.isFinite(updatedAt) || updatedAt <= 0) {
+          continue;
+        }
+        const prev = deduped.get(id);
+        if (!prev || updatedAt > prev.updatedAt) {
+          deduped.set(id, {
+            series_id: id,
+            series_title: String(raw?.series_title || `剧集 ${id}`),
+            item_id: itemId,
+            vid_index: index,
+            currentTime: Math.max(0, Number(raw?.currentTime) || 0),
+            duration: Number(raw?.duration) || 0,
+            total: Math.max(Number(raw?.total) || 0, index),
+            updatedAt: Math.round(updatedAt),
+          });
+        }
+      }
+
+      const candidates = [...deduped.values()]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 50);
+
+      let uploaded = 0;
+      let skipped = 0;
+      let failed = 0;
+      const toUpload = [];
+      for (const item of candidates) {
+        const cloudUpdatedAt = cloudUpdatedMap.get(item.series_id) || 0;
+        if (cloudUpdatedAt >= item.updatedAt) {
+          skipped++;
+          continue;
+        }
+        const playMs = Math.max(1000, Math.round(item.currentTime * 1000));
+        const totalMs = item.duration > 0 ? Math.max(playMs, Math.round(item.duration * 1000)) : Math.max(playMs, 60000);
+        toUpload.push({
+          meta: item,
+          book: {
+            book_id: item.series_id,
+            item_id: item.item_id,
+            vid_index: item.vid_index,
+            current_play_time: playMs,
+            current_total_time: totalMs,
+            episode_count: item.total,
+            read_timestamp_ms: item.updatedAt,
+            book_type: 2,
+            progress_rate: String(Math.min(1, playMs / totalMs)),
+            player_cumulative_total_duration: playMs,
+          },
+        });
+      }
+
+      let newestUploaded = null;
+      const recordSuccess = (entry) => {
+        uploaded++;
+        if (!newestUploaded || entry.meta.updatedAt >= newestUploaded.updatedAt) {
+          newestUploaded = entry.meta;
+        }
+      };
+
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < toUpload.length; i += CHUNK_SIZE) {
+        if (token !== generation || credentials !== current) {
+          return { success: true, signedIn: false, account: null, uploaded, skipped, failed, total: candidates.length };
+        }
+        const chunk = toUpload.slice(i, i + CHUNK_SIZE);
+        try {
+          const result = await accountJson(current, '/reading/bookapi/read_progress/upload/v1/', {}, {
+            payload: { books: chunk.map(entry => entry.book), write_mode: 1 },
+          });
+          if (token !== generation || credentials !== current) {
+            return { success: true, signedIn: false, account: null, uploaded, skipped, failed, total: candidates.length };
+          }
+          responseDataAllowingEmpty(result);
+          for (const entry of chunk) recordSuccess(entry);
+        } catch {
+          if (chunk.length === 1) {
+            failed++;
+            continue;
+          }
+          for (const entry of chunk) {
+            if (token !== generation || credentials !== current) {
+              return { success: true, signedIn: false, account: null, uploaded, skipped, failed, total: candidates.length };
+            }
+            try {
+              const single = await accountJson(current, '/reading/bookapi/read_progress/upload/v1/', {}, {
+                payload: { books: [entry.book], write_mode: 1 },
+              });
+              if (token !== generation || credentials !== current) {
+                return { success: true, signedIn: false, account: null, uploaded, skipped, failed, total: candidates.length };
+              }
+              responseDataAllowingEmpty(single);
+              recordSuccess(entry);
+            } catch {
+              failed++;
+            }
+          }
+        }
+      }
+
+      if (uploaded > 0 && newestUploaded) {
+        historyLoaded = false;
+        lastUpload = {
+          title: newestUploaded.series_title,
+          index: newestUploaded.vid_index,
+          seconds: Math.floor(newestUploaded.currentTime),
+        };
+        onProgress(progressStatus());
+      }
+
+      return publicAccount({
+        uploaded,
+        skipped,
+        failed,
+        total: candidates.length,
+        progress: progressStatus(),
+      });
+    },
+
     async refreshHistory(retry = false) {
       await ensureRestored();
       const current = credentials;

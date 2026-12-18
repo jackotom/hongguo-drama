@@ -57,7 +57,7 @@ function mount(file, props, api) {
   react.useLayoutEffect = react.useEffect;
   const modules = {
     '../i18n': i18n,
-    react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel',
+    react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel', './SeasonSwitcher': 'SeasonSwitcher',
     './Browse.css': {}, './useDialogKeyboard': () => {},
     './icons': Object.fromEntries(['Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
     './useMediaSources': () => sources,

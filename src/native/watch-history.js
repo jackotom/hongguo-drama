@@ -135,6 +135,32 @@ function findPrequels(series, candidates, beforeSeason = Infinity) {
     .slice(0, 10).map(candidate => ({ series_id: String(candidate.series_id), series_title: String(candidate.series_title) }));
 }
 
+function findSeriesSeasons(series, candidates) {
+  const currentId = String(series?.series_id || '');
+  const current = seasonTitle(series?.series_title);
+  const source = sourceOf(currentId);
+  if (!current.base || current.invalid || !source) return [];
+  const seen = new Set();
+  const list = [];
+  for (const candidate of [series, ...(candidates || [])]) {
+    const id = String(candidate?.series_id || '');
+    const title = String(candidate?.series_title || '').trim();
+    if (!id || !title || seen.has(id) || sourceOf(id) !== source) continue;
+    const parsed = seasonTitle(title);
+    if (parsed.invalid || parsed.base !== current.base) continue;
+    seen.add(id);
+    list.push({
+      series_id: id,
+      series_title: title,
+      season: parsed.season,
+      current: id === currentId,
+    });
+  }
+  return list
+    .sort((a, b) => (a.season - b.season) || (a.current === b.current ? 0 : a.current ? -1 : 1))
+    .slice(0, 20);
+}
+
 function sequelKeyword(series) { return seasonTitle(series.series_title).base; }
 
 function similarTitles(left, right) {
@@ -182,4 +208,4 @@ function acknowledge(record, snapshot) {
     seenSequelIds: [...new Set([...(record.seenSequelIds || []), ...visibleIds.filter(id => knownIds.has(id))])] };
 }
 
-module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, seasonTitle, sourceOf, familyKey, seasonOf, findSequels, findPrequels, findSimilarSeries, sequelKeyword, acknowledge };
+module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, seasonTitle, sourceOf, familyKey, seasonOf, findSequels, findPrequels, findSeriesSeasons, findSimilarSeries, sequelKeyword, acknowledge };
