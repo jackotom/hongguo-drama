@@ -207,7 +207,7 @@ test('shared Android consumer cancels the delivered G2 registration/model/fallba
     vm.runInNewContext(built.outputFiles[0].text,context);
     const controller=new AbortController();
     const pending=context.module.exports.prepareMedia('111111','auto',controller.signal);
-    pending.catch(()=>{}); await Promise.race([reached,pending]); assert.notEqual(held,undefined); assert.equal(gunzips,phase==='registration'?0:1); const before=sent.length; controller.abort();
+    pending.catch(()=>{}); await Promise.race([reached,pending]); assert.notEqual(held,undefined); assert.equal(gunzips,0); const before=sent.length; controller.abort();
     await assert.rejects(pending,e=>e.code==='ERR_CANCELED');
     assert.deepEqual(cancelled,[held]);
     context.__nativeResponse(held,JSON.stringify({status:200,headers:{},data:'{}'}));
