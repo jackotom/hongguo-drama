@@ -440,7 +440,7 @@ function parseStoredProfile(value) {
   return { id, nickname: cleanText(value?.nickname) || '红果用户' };
 }
 
-function parseHistory(payload) {
+function parseHistory(payload, maxRows = 50) {
   const data = responseData(payload);
   const rows = data.data_list;
   if (!Array.isArray(rows)) throw new Error('APP 观看记录格式已变化');
@@ -467,7 +467,7 @@ function parseHistory(payload) {
   }).filter(Boolean)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .filter((row, index, list) => list.findIndex(item => item.series_id === row.series_id) === index)
-    .slice(0, 50);
+    .slice(0, maxRows);
 }
 
 class CookieJar {
@@ -645,6 +645,17 @@ function createAccountService({
   const publicAccount = extra => ({
     success: true, signedIn: !!profile, account: profile ? { ...profile } : null, ...extra,
   });
+
+  function readCloudHistory(current, maxRows) {
+    const records = accountJson(current, '/reading/bookapi/read_history/list/v1/', {
+      book_type: '2', limit: '0', offset: '0', last_min_read_timestamp_ms: '0',
+      full_field: 'true', is_first_load: 'true', query_soft_deleted: 'false',
+    }).then(raw => parseHistory(raw, maxRows));
+    const progress = accountJson(current, '/reading/bookapi/read_progress/list/v1/', {
+      book_types: '2', limit: '50',
+    }).then(raw => parseHistory({ ...raw, data: { data_list: raw.data?.video_data ?? raw.video_data } }, maxRows));
+    return [records, progress];
+  }
 
   function accountIdentity(targetCredentials) {
     if (targetCredentials.deviceId && targetCredentials.installId && targetCredentials.cdid) {
@@ -1357,18 +1368,18 @@ function createAccountService({
       }
       const list = Array.isArray(items) ? items : [];
       const token = generation;
-      let cloudRows = [];
-      try {
-        const refreshed = await this.refreshHistory(false);
-        if (token !== generation || credentials !== current) {
-          return { success: true, signedIn: false, account: null, uploaded: 0, skipped: 0, failed: 0, total: 0 };
-        }
-        cloudRows = Array.isArray(refreshed?.results) ? refreshed.results : [];
-      } catch {
+      const results = await Promise.allSettled(readCloudHistory(current, Infinity));
+      if (token !== generation || credentials !== current) {
+        return { success: true, signedIn: false, account: null, uploaded: 0, skipped: 0, failed: 0, total: 0 };
+      }
+      if (results.some(result => result.status !== 'fulfilled')) {
         throw new Error('暂时无法读取红果云端记录，为避免覆盖较新进度已取消本次上传，请稍后重试');
       }
 
-      const cloudUpdatedMap = new Map(cloudRows.map(row => [String(row.series_id), Number(row.updatedAt) || 0]));
+      // A title missing from the bounded progress response is not proof that it has no cloud progress.
+      const [cloudHistory, cloudProgress] = results.map(result => result.value);
+      const progressById = new Map(cloudProgress.map(row => [row.series_id, row.updatedAt]));
+      const historyById = new Map(cloudHistory.map(row => [row.series_id, row.updatedAt]));
       const deduped = new Map();
       for (const raw of list) {
         const id = String(raw?.series_id || '');
@@ -1400,9 +1411,17 @@ function createAccountService({
       let uploaded = 0;
       let skipped = 0;
       let failed = 0;
+      let unverified = 0;
       const toUpload = [];
       for (const item of candidates) {
-        const cloudUpdatedAt = cloudUpdatedMap.get(item.series_id) || 0;
+        const progressUpdatedAt = progressById.get(item.series_id);
+        const historyUpdatedAt = historyById.get(item.series_id);
+        if (!Number.isFinite(progressUpdatedAt) || progressUpdatedAt <= 0
+            || (historyUpdatedAt !== undefined && (!Number.isFinite(historyUpdatedAt) || historyUpdatedAt <= 0))) {
+          unverified++;
+          continue;
+        }
+        const cloudUpdatedAt = Math.max(progressUpdatedAt, historyUpdatedAt ?? 0);
         if (cloudUpdatedAt >= item.updatedAt) {
           skipped++;
           continue;
@@ -1489,6 +1508,7 @@ function createAccountService({
         skipped,
         failed,
         total: candidates.length,
+        unverified,
         progress: progressStatus(),
       });
     },
@@ -1498,13 +1518,7 @@ function createAccountService({
       const current = credentials;
       if (!current || !profile) return { success: true, signedIn: false, account: null, results: [] };
       const token = generation;
-      const records = accountJson(current, '/reading/bookapi/read_history/list/v1/', {
-        book_type: '2', limit: '0', offset: '0', last_min_read_timestamp_ms: '0',
-        full_field: 'true', is_first_load: 'true', query_soft_deleted: 'false',
-      }).then(parseHistory);
-      const progress = accountJson(current, '/reading/bookapi/read_progress/list/v1/', {
-        book_types: '2', limit: '50',
-      }).then(raw => parseHistory({ ...raw, data: { data_list: raw.data?.video_data ?? raw.video_data } }));
+      const [records, progress] = readCloudHistory(current);
       const [historyResult, progressResult] = await Promise.allSettled([records, progress]);
       if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
       if (token !== generation || credentials !== current) return { success: true, signedIn: false, account: null, results: [] };
