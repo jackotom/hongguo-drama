@@ -777,17 +777,16 @@
   padding: 4px 11px 4px 9px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(18, 18, 20, 0.28);
-  backdrop-filter: blur(10px) saturate(130%);
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-  color: rgba(255, 255, 255, 0.86);
+  /* Avoid backdrop-filter over <video>: Chromium demotes DirectComposition overlays (DC_LAYER_FAILED_BACKDROP_FILTERS), disabling driver Auto HDR / RTX Video HDR. */
+  background: linear-gradient(180deg, rgba(22, 22, 26, 0.34), rgba(14, 14, 18, 0.26));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.25;
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.38);
   pointer-events: none;
   user-select: none;
   animation: player-hold-speed-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
