@@ -1,4 +1,4 @@
-export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChange) {
+export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChange, shouldKeepOnPause) {
   const ownerDocument = video.ownerDocument;
   const ownerWindow = ownerDocument.defaultView;
   let press = null, ignoreClickUntil = 0;
@@ -29,13 +29,17 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChang
   const move = event => {
     if (press?.id === event.pointerId && (Math.abs(event.clientX - press.x) > 12 || Math.abs(event.clientY - press.y) > 12)) finish(event);
   };
+  const onPause = () => {
+    if (video.ended || shouldKeepOnPause?.()) return;
+    finish();
+  };
   const hidden = () => { if (ownerDocument.hidden) finish(); };
   const contextMenu = event => event.preventDefault();
   const click = event => {
     if (Date.now() < ignoreClickUntil) { event.preventDefault(); event.stopPropagation(); }
   };
   video.addEventListener('pointerdown', down);
-  video.addEventListener('pause', finish);
+  video.addEventListener('pause', onPause);
   video.addEventListener('contextmenu', contextMenu);
   video.addEventListener('click', click, true);
   video.addEventListener('dblclick', click, true);
@@ -46,7 +50,7 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChang
   ownerDocument.addEventListener('visibilitychange', hidden);
   return () => {
     video.removeEventListener('pointerdown', down);
-    video.removeEventListener('pause', finish);
+    video.removeEventListener('pause', onPause);
     video.removeEventListener('contextmenu', contextMenu);
     video.removeEventListener('click', click, true);
     video.removeEventListener('dblclick', click, true);
