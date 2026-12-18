@@ -1100,6 +1100,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       throwIfAborted(signal);
       if (error.code === 'ERR_CANCELED') throw error;
       sources.push(sourceFailure('app', error));
+      if (error.code === 'EMPTY_RESPONSE') return null;
     }
     if (quality !== 'auto' && !allowLowerQuality) return null;
     const body = {

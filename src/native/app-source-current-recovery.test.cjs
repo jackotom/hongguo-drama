@@ -127,16 +127,16 @@ test('an empty route is reprobed with the same identity instead of registering a
   assert.equal((await f.fetch()).url, media);
   assert.equal(f.registrations(), 1);
   assert.equal(f.resets(), 0);
-  assert.equal(f.calls.length, 5);
+  assert.equal(f.calls.length, 2);
 });
 
 test('business code 110001 rotates the anonymous identity and retries', async () => {
-  let v5Attempts = 0;
-  const f = fixture('', () => {
-    v5Attempts++;
-    return v5Attempts === 1
+  let tabAttempts = 0;
+  const f = fixture(() => {
+    tabAttempts++;
+    return tabAttempts === 1
       ? answer({ code: 110001 })
-      : answer({ code: 0, data: { '1004': { [vid]: { video_model: model } } } });
+      : answer({ code: 0, data: { video_model_data: { [vid]: { video_model: model } } } });
   });
   assert.equal((await f.fetch()).url, media);
   assert.equal(f.registrations(), 2);
@@ -145,11 +145,33 @@ test('business code 110001 rotates the anonymous identity and retries', async ()
 });
 
 test('a timeout is surfaced without immediately rotating the anonymous identity', async () => {
-  const f = fixture('', () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); });
+  const f = fixture(() => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); });
   await assert.rejects(f.fetch(), { code: 'ETIMEDOUT' });
   assert.equal(f.registrations(), 1);
   assert.equal(f.resets(), 0);
   assert.equal(f.calls.length, 1);
+});
+
+test('legacy revision 1 source policy cannot downgrade video_tab back to offline v5', async () => {
+  const sourcePolicy = require('./source-policy');
+  sourcePolicy.setPolicy({
+    revision: 1,
+    routes: [
+      { id: 'preload_current', enabled: true, order: 10, auth: 'v5' },
+      { id: 'video_tab', enabled: true, order: 20, auth: 'v5' },
+    ],
+  });
+  try {
+    const f = fixture(answer({ code: 0, data: { video_model_data: { [vid]: { video_model: model } } } }));
+    assert.equal((await f.fetch()).url, media);
+    assert.equal(f.calls.length, 1);
+    const first = f.calls[0];
+    assert.equal(new URL(first.url).pathname, '/reading/bookapi/video_tab/multi_video_model/v1/');
+    assert.ok(first.headers['x-argus'], 'video_tab must keep player x-argus auth under revision 1 policy');
+    assert.equal(first.headers['x-medusa'], undefined, 'video_tab must not be overwritten with offline v5 x-medusa');
+  } finally {
+    sourcePolicy.setPolicy(null);
+  }
 });
 
 test('App episode list rotates anonymous identity on 110001 and reuses the healthy identity', async () => {

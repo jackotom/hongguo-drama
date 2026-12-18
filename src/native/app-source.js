@@ -299,10 +299,22 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
         }, body, route, { field21: 312 });
 }
 
-function videoTabRequest(identity, videoId, routeId = 'video_tab', defaultAuth = 'v5') {
-    // video_tab belongs to the player family; generic Argus/Ladon signing can be rejected with an empty body.
-    const route = { auth: defaultAuth, ...(sourcePolicy.route(routeId) || {}) };
-    const signed = signedRoute(VIDEO_TAB_API, {
+function videoTabRequest(identity, videoId, routeId = 'video_tab', defaultAuth = 'player', host = '') {
+    // video_tab belongs to the player family; offline V5/Medusa signing is rejected with an empty body.
+    const policy = sourcePolicy.getPolicy();
+    const policyRoute = sourcePolicy.route(routeId);
+    const sanitizedPolicyRoute = policyRoute && policy.revision <= 1 && policyRoute.auth === 'v5'
+        ? { ...policyRoute, auth: defaultAuth }
+        : policyRoute;
+    const route = { auth: defaultAuth, ...(sanitizedPolicyRoute || {}) };
+    let apiUrl = VIDEO_TAB_API;
+    const cleanHost = str(host).toLowerCase();
+    if (cleanHost && !route.url) {
+        const parsed = new URL(VIDEO_TAB_API);
+        parsed.hostname = cleanHost;
+        apiUrl = checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
+    }
+    const signed = signedRoute(apiUrl, {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
             os_version: '12', update_version_code: '74332',
@@ -758,7 +770,6 @@ async function fetchAppPlayUrl(vid, options = {}) {
                         settleV8Probe('skip');
                         throw error;
                     }
-                    if (empty && !allowSdk) throw error;
                     if (identityRotated || (!empty && !rejected)) throw error;
                     if (empty && Date.now() - playbackIdentityResetAt < 30000) throw error;
                     playbackDevice.resetPlaybackDevice?.();
@@ -836,9 +847,9 @@ async function fetchAppPlayUrlFresh(vid, options) {
             preferredPlaybackRoute = '';
             preferredPlaybackPolicyRevision = policyRevision;
         }
-        const candidates = sourcePolicy.applyRoutes([
+        let candidates = sourcePolicy.applyRoutes([
+            { id: 'video_tab', order: 5, auth: 'player', create: () => videoTabRequest(identity, vid, 'video_tab', 'player') },
             { id: 'preload_current', order: 10, auth: 'v5', create: () => preloadRequest(identity, vid, contentType, 'preload_current') },
-            { id: 'video_tab', order: 20, auth: 'player', create: () => videoTabRequest(identity, vid, 'video_tab', 'player') },
             { id: 'player_b', order: 30, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_b') },
             { id: 'player_a', order: 40, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_a') },
             ...MODEL_APIS.map((base, index) => ({
@@ -851,6 +862,14 @@ async function fetchAppPlayUrlFresh(vid, options) {
                 return legacy;
             } },
         ]);
+        // Legacy revision 1 policy packs ranked offline V5 preload_current ahead of video_tab;
+        // keep video_tab first until a newer policy revision explicitly supersedes it.
+        if (policyRevision === 1) {
+            const tabIndex = candidates.findIndex(route => route.id === 'video_tab');
+            if (tabIndex > 0) {
+                candidates = [candidates[tabIndex], ...candidates.slice(0, tabIndex), ...candidates.slice(tabIndex + 1)];
+            }
+        }
         const preferred = candidates.find(route => route.id === preferredPlaybackRoute);
         const routes = preferred ? [preferred, ...candidates.filter(route => route !== preferred)] : candidates;
         let response, lastError, successfulRoute = '', model = null;
@@ -859,8 +878,8 @@ async function fetchAppPlayUrlFresh(vid, options) {
         });
         for (const routeCandidate of routes) {
             throwIfAborted(signal);
-            const route = routeCandidate.create();
             for (let attempt = 0; attempt < 2; attempt++) {
+                const route = routeCandidate.create(attempt);
                 try {
                     response = await requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal);
                     lastError = undefined;
