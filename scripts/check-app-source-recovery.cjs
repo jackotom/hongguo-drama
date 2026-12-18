@@ -160,11 +160,11 @@ function row(definition, width, height, suffix) {
     return inlineResponse([plain]);
   }, { getPlaybackDevice: async () => identities[0] });
   assert.equal((await alternate.fetchAppPlayUrl(vid)).url, plain.main_url);
-  assert.deepEqual(routes, [['POST', '/novel/player/multi_video_model/preload/v1'],
-    ['POST', '/novel/player/multi_video_model/preload/v1'],
-    ['POST', '/novel/player/multi_video_model/preload/v1'],
+  assert.deepEqual(routes, [['GET', '/reading/bookapi/video_tab/multi_video_model/v1/'],
     ['GET', '/reading/bookapi/video_tab/multi_video_model/v1/'],
     ['GET', '/reading/bookapi/video_tab/multi_video_model/v1/'],
+    ['POST', '/novel/player/multi_video_model/preload/v1'],
+    ['POST', '/novel/player/multi_video_model/preload/v1'],
     ['POST', '/novel/player/multi_video_model/player/v1'],
     ['POST', '/novel/player/multi_video_model/player/v1'],
     ['POST', '/novel/player/multi_video_model/player/v1'],
@@ -174,9 +174,9 @@ function row(definition, width, height, suffix) {
   const direct = load(async config => {
     inlineCalls++;
     assert.equal(new URL(config.url).searchParams.get('device_id'), '1000000000000001');
-    assert.ok(Buffer.from(config.headers['x-medusa'], 'base64').length > 4);
-    assert.ok(Buffer.from(config.headers['x-helios'], 'base64').length > 4);
-    for (const name of ['x-argus', 'x-gorgon', 'x-ladon']) assert.equal(config.headers[name], undefined);
+    assert.ok(Buffer.from(config.headers['x-argus'], 'base64').length > 4);
+    assert.ok(Buffer.from(config.headers['x-ladon'], 'base64').length > 4);
+    for (const name of ['x-medusa', 'x-helios', 'x-gorgon']) assert.equal(config.headers[name], undefined);
     assert.equal(config.headers.Cookie, undefined);
     return inlineResponse([plain]);
   });

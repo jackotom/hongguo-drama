@@ -98,10 +98,10 @@ for (const target of ['registration', 'model', 'alternate', 'model-a', 'model-c'
             assert.equal(stages.at(-1), target, 'cancellation must not trigger another registration or route');
             const expectedStages = {
                 registration: ['registration'],
-                model: ['registration', 'video-tab', 'video-tab', 'model'],
-                alternate: ['registration', 'video-tab', 'video-tab', 'model', 'model', 'alternate'],
-                'model-a': ['registration', 'video-tab', 'video-tab', 'model', 'model', 'alternate', 'alternate', 'model-a'],
-                'model-c': ['registration', 'video-tab', 'video-tab', 'model', 'model', 'alternate', 'alternate',
+                model: ['registration', 'video-tab', 'video-tab', 'video-tab', 'model'],
+                alternate: ['registration', 'video-tab', 'video-tab', 'video-tab', 'model', 'model', 'alternate'],
+                'model-a': ['registration', 'video-tab', 'video-tab', 'video-tab', 'model', 'model', 'alternate', 'alternate', 'model-a'],
+                'model-c': ['registration', 'video-tab', 'video-tab', 'video-tab', 'model', 'model', 'alternate', 'alternate',
                     'model-a', 'model-a', 'model-c'],
                 'video-tab': ['registration', 'video-tab'],
                 fallback: ['registration', 'video-tab', target],

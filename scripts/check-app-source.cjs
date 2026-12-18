@@ -187,7 +187,7 @@ const checks = [
     await assert.rejects(emptyV5.fetch('11'));
     assert.equal(emptyV5.calls.length, 10, 'empty V5 responses stay bounded before failing closed');
     assert.deepEqual(emptyV5.calls.map(call => call.method || 'GET'),
-      ['POST', 'POST', 'POST', 'GET', 'GET', 'POST', 'POST', 'POST', 'POST', 'POST']);
+      ['GET', 'GET', 'GET', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST']);
   }],
   ['App prefers higher-resolution HEVC by default and keeps H264 priority under preferH264', async () => {
     const result = await appRows({ hd: { main_url: mediaUrl('hevc'), codec_type: 'hevc', quality_desc: '1080P' },
