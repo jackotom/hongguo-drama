@@ -1,24 +1,15 @@
 import { t, useLanguage } from '../i18n';
 import LanguageSettings from './LanguageSettings';
 import React, { useEffect, useRef, useState } from 'react';
-import { getThemePreference, setThemePreference, getPosterSize, setPosterSize } from '../theme';
+import { getPosterSize, setPosterSize } from '../theme';
 
 export default function AppearanceSettings({ active = true, showZoom = true }) {
   useLanguage();
-  const [preference, setPreference] = useState(getThemePreference);
   const [posterSize, setPosterPreference] = useState(getPosterSize);
   const [zoom, setZoom] = useState(null);
   const [zoomBusy, setZoomBusy] = useState(false);
   const zoomPending = useRef(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    const syncPreference = (event) => {
-      setPreference(event?.detail || getThemePreference());
-    };
-    window.addEventListener('hongguo-theme-preference-changed', syncPreference);
-    return () => window.removeEventListener('hongguo-theme-preference-changed', syncPreference);
-  }, []);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -63,28 +54,9 @@ export default function AppearanceSettings({ active = true, showZoom = true }) {
     }
   };
 
-  const changeTheme = (event) => {
-    try {
-      setThemePreference(event.target.value);
-      setPreference(event.target.value);
-      setError('');
-    } catch {
-      setError('外观保存失败，请重试。');
-    }
-  };
-
   return (
     <>
     <LanguageSettings />
-    <div className="settings-group">
-      <label className="settings-label" htmlFor="appearance-theme">{t("外观")}</label>
-      <select id="appearance-theme" className="input-field select-field" value={preference} onChange={changeTheme} aria-describedby="appearance-hint">
-        <option value="system">{t("跟随系统")}</option>
-        <option value="light">{t("浅色")}</option>
-        <option value="dark">{t("深色")}</option>
-      </select>
-      <p className="settings-hint" id="appearance-hint">{t("立即生效并自动保存。跟随系统时，外观会随系统切换。")}</p>
-    </div>
     {showZoom && <div className="settings-group">
       <span className="settings-label" id="appearance-zoom-label">{t("界面与字号")}</span>
       <div className="appearance-zoom" role="group" aria-labelledby="appearance-zoom-label" aria-describedby="appearance-zoom-hint">

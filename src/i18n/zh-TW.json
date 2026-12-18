@@ -1922,5 +1922,14 @@
   "缓存后续 2 集 ·": "快取後續 2 集 ·",
   "连播 ·": "連播 ·",
   "看完自动删 ·": "看完自動刪 ·",
-  "示例： 我的片库,https://example.com/api.php/provide/vod/ 备用片库|https://backup.example.com/api.php/provide/vod/": "範例：\n我的片庫,https://example.com/api.php/provide/vod/\n備用片庫|https://backup.example.com/api.php/provide/vod/"
+  "示例： 我的片库,https://example.com/api.php/provide/vod/ 备用片库|https://backup.example.com/api.php/provide/vod/": "範例：\n我的片庫,https://example.com/api.php/provide/vod/\n備用片庫|https://backup.example.com/api.php/provide/vod/",
+  "检查并下载更新": "檢查並下載更新",
+  "重启并安装更新": "重新啟動並安裝更新",
+  "重启安装": "重新啟動安裝",
+  "软件设置": "軟體設定",
+  "侧边栏模块设置": "側邊欄模組設定",
+  "侧边栏功能模块": "側邊欄功能模組",
+  "显示": "顯示",
+  "隐藏": "隱藏",
+  "自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。": "自由開啟或關閉側邊欄功能入口，立即生效並記住；「軟體設定」始終保留。"
 }

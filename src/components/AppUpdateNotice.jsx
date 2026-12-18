@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X } from './icons';
 import './AppUpdateNotice.css';
 
-export default function AppUpdateNotice() {
+export default function AppUpdateNotice({ onStatusChange } = {}) {
   useLanguage();
   const [release, setRelease] = useState(null);
   const [visible, setVisible] = useState(false);
@@ -133,7 +133,6 @@ export default function AppUpdateNotice() {
     } finally { if (request === actionGeneration.current) { actionPending.current = false; setPending(false); } }
   };
 
-  if (!visible) return null;
   const downloading = state.status === 'downloading';
   const downloaded = state.status === 'downloaded' || state.status === 'error' && state.downloaded === true;
   const installing = state.status === 'installing';
@@ -141,6 +140,20 @@ export default function AppUpdateNotice() {
   const version = (downloading || downloaded || installing || state.status === 'error') ? state.version || release?.version : release?.version;
   const updateError = error || state.error;
   const percent = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+
+  useEffect(() => {
+    onStatusChange?.({
+      hasUpdate: Boolean(version || downloaded),
+      version: version || '',
+      checking,
+      downloading,
+      downloaded,
+      installing,
+      percent,
+    });
+  }, [onStatusChange, version, checking, downloading, downloaded, installing, percent]);
+
+  if (!visible) return null;
   const title = checking ? '正在检查更新…' : installing ? '正在重启安装…' : downloaded ? `新版 v${version} 已下载` : downloading ? `正在下载 v${version}` : version ? `发现新版本 v${version}` : '检查更新';
   return <section className="app-update-notice" role="dialog" aria-label={t("软件更新")} aria-describedby="app-update-description" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
     <button type="button" className="icon-btn app-update-close" aria-label={t("关闭更新提醒")} title={t("关闭更新提醒")} onClick={close}><X size={18} /></button>

@@ -416,3 +416,75 @@
 .settings-inline-save > button { flex-shrink: 0; }
 
 .settings-path code { word-break: break-all; }
+
+/* ===== 侧边栏功能模块 DIY 卡片 ===== */
+.sidebar-modules-group {
+  padding: 16px 0;
+  gap: 12px;
+}
+
+.sidebar-modules-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sidebar-modules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.sidebar-module-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-color);
+  background: var(--bg-inset);
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s, border-color .15s, opacity .15s;
+}
+
+.sidebar-module-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.sidebar-module-item input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar-module-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-module-state {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.sidebar-module-on .sidebar-module-state {
+  color: var(--accent-text);
+}
+
+.sidebar-module-off {
+  opacity: 0.65;
+  background: transparent;
+}

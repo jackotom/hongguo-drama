@@ -19,6 +19,7 @@ const document = { pictureInPictureElement: null };
 const context = { window: { electronAPI: { platform: 'darwin' } }, document, module: { exports: {} }, navigator: { platform: 'Mac' }, require: name => {
   if (name === 'react') return react;
   if (name === './i18n') return i18nStub;
+  if (name === './sidebarModules.mjs') return { SIDEBAR_VISIBILITY_EVENT: 'hongguo-sidebar-visibility-changed', readHiddenSidebarItems: () => new Set(), resolveInitialPage: () => 'browse' };
   if (name.endsWith('useStealthWindow')) return () => ({ stealthMode: false, toggleStealth() {} });
   return name;
 } };

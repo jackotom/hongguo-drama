@@ -5,6 +5,7 @@ import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
 import useDialogKeyboard from './useDialogKeyboard';
 import './Settings.css';
 import AppearanceSettings from './AppearanceSettings';
+import SidebarModulesSettings from './SidebarModulesSettings';
 import ShortcutSettings from './ShortcutSettings';
 import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
@@ -435,6 +436,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       </div>
 
       <section className="settings-card" aria-label={t("外观设置")}><AppearanceSettings active={active} /></section>
+      <section className="settings-card" aria-label={t("侧边栏模块设置")}><SidebarModulesSettings /></section>
       <fieldset className="settings-card" disabled={saving} aria-label={t("网络代理")}>
         <div className="settings-group">
           <label className="settings-label">{t("网络代理")}</label>

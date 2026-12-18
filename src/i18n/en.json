@@ -1922,5 +1922,14 @@
   "缓存后续 2 集 ·": "Cache next 2 ·",
   "连播 ·": "Autoplay ·",
   "看完自动删 ·": "Auto-delete ·",
-  "示例： 我的片库,https://example.com/api.php/provide/vod/ 备用片库|https://backup.example.com/api.php/provide/vod/": "Example:\nMy Library,https://example.com/api.php/provide/vod/\nBackup Library|https://backup.example.com/api.php/provide/vod/"
+  "示例： 我的片库,https://example.com/api.php/provide/vod/ 备用片库|https://backup.example.com/api.php/provide/vod/": "Example:\nMy Library,https://example.com/api.php/provide/vod/\nBackup Library|https://backup.example.com/api.php/provide/vod/",
+  "检查并下载更新": "Check for and download updates",
+  "重启并安装更新": "Restart and install update",
+  "重启安装": "Restart to install",
+  "软件设置": "App Settings",
+  "侧边栏模块设置": "Sidebar module settings",
+  "侧边栏功能模块": "Sidebar Modules",
+  "显示": "Shown",
+  "隐藏": "Hidden",
+  "自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。": "Show or hide sidebar items at any time. Changes take effect immediately and are saved automatically; \"App Settings\" is always kept."
 }

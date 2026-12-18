@@ -50,6 +50,7 @@ function fixture({ exists = true, dismissed = false, saveError = '', resolveErro
   const module = { exports: {} };
   vm.runInNewContext(appSource, { module, exports: module.exports, window: { electronAPI: api }, navigator: {},
     require: name => name === './i18n' ? i18nStub : name === 'react' ? react : name === './theme' ? { initializeTheme() {} }
+      : name === './sidebarModules.mjs' ? { SIDEBAR_VISIBILITY_EVENT: 'hongguo-sidebar-visibility-changed', readHiddenSidebarItems: () => new Set(), resolveInitialPage: () => 'browse' }
       : name === './components/useStealthWindow' ? { __esModule: true, default: () => ({}) } : component(name),
   });
   const render = () => { cursor = 0; tree = module.exports.default({}); effects.splice(0).forEach(fn => fn()); };

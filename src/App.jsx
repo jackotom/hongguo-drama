@@ -18,6 +18,11 @@ import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
 import ImmersiveFeed from './components/ImmersiveFeed';
 import AccountManagement from './components/AccountManagement';
+import {
+  SIDEBAR_VISIBILITY_EVENT,
+  readHiddenSidebarItems,
+  resolveInitialPage,
+} from './sidebarModules.mjs';
 
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
@@ -71,10 +76,26 @@ export default function App({ platformPages = {} }) {
     try { setThemePreference(next); } catch {}
     setIsDarkTheme(next === 'dark');
   };
+  const [hiddenSidebarItems, setHiddenSidebarItems] = useState(() => readHiddenSidebarItems());
+  useEffect(() => {
+    const syncHidden = () => setHiddenSidebarItems(readHiddenSidebarItems());
+    window.addEventListener?.(SIDEBAR_VISIBILITY_EVENT, syncHidden);
+    window.addEventListener?.('storage', syncHidden);
+    return () => {
+      window.removeEventListener?.(SIDEBAR_VISIBILITY_EVENT, syncHidden);
+      window.removeEventListener?.('storage', syncHidden);
+    };
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return window.localStorage.getItem('hongguo:sidebar-collapsed:v1') === '1'; }
     catch { return false; }
   });
+  useEffect(() => {
+    if (hiddenSidebarItems.has('collapse') && sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      try { window.localStorage.setItem('hongguo:sidebar-collapsed:v1', '0'); } catch {}
+    }
+  }, [hiddenSidebarItems, sidebarCollapsed]);
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed(prev => {
       const next = !prev;
@@ -84,14 +105,23 @@ export default function App({ platformPages = {} }) {
   };
   const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
   const layoutLock = useRef(false);
-  const [page, setPage] = useState('browse');
+  const [page, setPage] = useState(() => resolveInitialPage(readHiddenSidebarItems()));
   const [immersiveStage, setImmersiveStage] = useState(false);
-  const pageRef = useRef('browse');
+  const pageRef = useRef(page);
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
   const [calendarOpening, setCalendarOpening] = useState('');
-  const [visited, setVisited] = useState(['browse']);
+  const [visited, setVisited] = useState(() => [resolveInitialPage(readHiddenSidebarItems())]);
   const [storageError, setStorageError] = useState('');
+  const [updateSummary, setUpdateSummary] = useState({
+    hasUpdate: false,
+    version: '',
+    checking: false,
+    downloading: false,
+    downloaded: false,
+    installing: false,
+    percent: 0,
+  });
   const [appInfo, setAppInfo] = useState(null); // { version, brand, appName }
   const [playerMounted, setPlayerMounted] = useState(false);
   const floatingPlayer = useRef(false);
@@ -299,6 +329,7 @@ export default function App({ platformPages = {} }) {
         </div>
         <nav className="sidebar-menu">
           {MENU.filter((item) => item.id !== 'settings').map((item) => {
+            if (hiddenSidebarItems.has(item.id)) return null;
             const Icon = item.icon;
             return (
               <button key={item.id} className={`sidebar-item ${page === item.id ? 'active' : ''}`}
@@ -308,7 +339,7 @@ export default function App({ platformPages = {} }) {
               </button>
             );
           })}
-          {!mobile && (
+          {!mobile && !hiddenSidebarItems.has('collapse') && (
             <button
               type="button"
               className="sidebar-item sidebar-collapse-toggle"
@@ -327,20 +358,61 @@ export default function App({ platformPages = {} }) {
           )}
         </nav>
         <div className="sidebar-footer">
-          <button
-            type="button"
-            className="sidebar-item"
-            title={t(isDarkTheme ? '视觉风格：深色（点击切换浅色）' : '视觉风格：浅色（点击切换深色）')}
-            aria-label={t(isDarkTheme ? '切换为浅色视觉风格' : '切换为深色视觉风格')}
-            onClick={toggleThemeStyle}
-          >
-            {isDarkTheme ? <Sun size={19} /> : <Moon size={19} />}
-            <span>{t("视觉风格")}</span>
-          </button>
+          {!hiddenSidebarItems.has('theme') && (
+            <button
+              type="button"
+              className="sidebar-item"
+              title={t(isDarkTheme ? '视觉风格：深色（点击切换浅色）' : '视觉风格：浅色（点击切换深色）')}
+              aria-label={t(isDarkTheme ? '切换为浅色视觉风格' : '切换为深色视觉风格')}
+              onClick={toggleThemeStyle}
+            >
+              {isDarkTheme ? <Sun size={19} /> : <Moon size={19} />}
+              <span>{t("视觉风格")}</span>
+            </button>
+          )}
+          {!mobile && !appInfo?.preview && !hiddenSidebarItems.has('update') && (
+            <button
+              type="button"
+              className={`sidebar-item sidebar-item-update ${updateSummary.hasUpdate ? 'sidebar-item-update-ready' : ''}`}
+              title={updateSummary.downloaded
+                ? t('新版 v{0} 已下载，点击重启并安装', [updateSummary.version])
+                : updateSummary.downloading
+                  ? t('正在下载新版 v{0}（{1}%）', [updateSummary.version, updateSummary.percent])
+                  : updateSummary.hasUpdate
+                    ? t('发现新版本 v{0}，点击下载更新', [updateSummary.version])
+                    : t('检查并下载更新')}
+              aria-label={updateSummary.downloaded
+                ? t('重启并安装更新')
+                : updateSummary.hasUpdate
+                  ? t('下载更新')
+                  : t('检查更新')}
+              onClick={() => window.dispatchEvent(new Event('hongguo-check-app-update'))}
+            >
+              <span className="sidebar-update-icon">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v8" />
+                  <path d="m8.5 12.5 3.5 3.5 3.5-3.5" />
+                </svg>
+                {updateSummary.hasUpdate && <i className="sidebar-update-dot" aria-hidden="true" />}
+              </span>
+              <span className="sidebar-item-label">
+                {updateSummary.installing
+                  ? t('正在重启…')
+                  : updateSummary.downloaded
+                    ? t('重启安装')
+                    : updateSummary.downloading
+                      ? t('下载中 {0}%', [updateSummary.percent])
+                      : updateSummary.hasUpdate
+                        ? t('下载更新')
+                        : t('检查更新')}
+              </span>
+            </button>
+          )}
           <button className={`sidebar-item ${page === 'settings' ? 'active' : ''}`}
-            title={t("设置")} aria-label={t("设置")}
+            title={t("软件设置")} aria-label={t("软件设置")}
             aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>
-            <Settings size={19} /><span>{t("设置")}</span>
+            <Settings size={19} /><span>{t("软件设置")}</span>
           </button>
           <div className="footer-note"><span className="footer-brand">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span><span>{t(appInfo?.version ? `v${appInfo.version.replace(/^(\d+\.\d+)\.0$/, '$1')}` : '')}</span></div>
         </div>
@@ -348,7 +420,7 @@ export default function App({ platformPages = {} }) {
       <div className="main-wrapper">
         <header className="window-toolbar">
           {mobile ? <><button className="mobile-back btn btn-outline btn-sm" aria-label={t("返回上一页")} onClick={() => window.appBack?.()}>{t("返回")}</button><h1 className="toolbar-location">{t(currentPage?.label)}</h1></> : <span className="toolbar-location">{t(currentPage?.label)}</span>}
-          {page === 'player' && layout === 'portrait' && <PageMenu items={MENU} page={page} onNavigate={navigate} />}
+          {page === 'player' && layout === 'portrait' && <PageMenu items={MENU.filter((item) => item.id === 'settings' || !hiddenSidebarItems.has(item.id))} page={page} onNavigate={navigate} />}
           <div className="toolbar-actions">
             <span className="toolbar-caption">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span>
             {!mobile && page === 'player' && <button className="btn btn-outline btn-sm" onClick={() => { setEpisodesOpen(false); toggleStealth(true); }} title={t("小窗置顶播放并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续；Esc 退出")}>{t("小窗模式")}</button>}
@@ -387,13 +459,13 @@ export default function App({ platformPages = {} }) {
           </div>
         </header>
         <nav className="compact-navigation" aria-label={t("竖屏导航")}>
-          {MENU.map((item) => {
+          {MENU.filter((item) => item.id === 'settings' || !hiddenSidebarItems.has(item.id)).map((item) => {
             const Icon = item.icon;
             return <button key={item.id} aria-current={page === item.id ? 'page' : undefined}
               onClick={() => navigate(item.id)} title={t(item.label)}><Icon size={18} /><span>{t(item.label)}</span></button>;
           })}
         </nav>
-        {!mobile && !appInfo?.preview && <AppUpdateNotice />}
+        {!mobile && !appInfo?.preview && <AppUpdateNotice onStatusChange={setUpdateSummary} />}
         {!mobile && !appInfo?.preview && <AnnouncementNotice />}
         {stealthMode && <div className="stealth-toolbar"><span>{t("移开暂停隐藏 · 移回继续")}</span><div className="stealth-toolbar-actions">
           <button className="btn btn-outline btn-sm" disabled={wakeSettingsOpening} onClick={async () => {

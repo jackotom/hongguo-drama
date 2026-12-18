@@ -249,5 +249,8 @@
   "未能保存到本机：{0}。请释放存储空间后重试。": "Could not save locally: {0}. Free up storage space and try again.",
   "未能移除本机记录：{0}。原有记录未改动。": "Could not remove local record: {0}. Existing records unchanged.",
   "本地记录超过 {0} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。": "Local records exceed the {0} MB limit; original file kept and saving paused. Back up and clean up old tasks or library entries.",
-  "显卡增强已停止（{0}）；已恢复原画": "GPU enhancement stopped ({0}); restored original video"
+  "显卡增强已停止（{0}）；已恢复原画": "GPU enhancement stopped ({0}); restored original video",
+  "新版 v{0} 已下载，点击重启并安装": "Version v{0} downloaded; click to restart and install",
+  "正在下载新版 v{0}（{1}%）": "Downloading v{0} ({1}%)",
+  "发现新版本 v{0}，点击下载更新": "New version v{0} available; click to download"
 }
