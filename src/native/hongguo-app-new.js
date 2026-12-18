@@ -46,6 +46,15 @@ function newReleaseFromRow(row) {
   addLabel(row.tag_info?.text);
   for (const item of Array.isArray(row.sub_title_list) ? row.sub_title_list : []) addLabel(item?.content);
   const releasedToday = labels.includes('今日上新');
+  let rating = null;
+  for (const key of ['rating', 'score', 'series_score', 'book_score']) {
+    const raw = row[key];
+    if (raw == null || raw === '') continue;
+    const m = String(raw).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
+    const n = m ? Number(m[1]) : NaN;
+    if (Number.isFinite(n) && n > 0 && n <= 10) { rating = Math.round(n * 10) / 10; break; }
+  }
+  const heatText = labels.find(label => /[\d.,]+\s*[万亿]?\s*(?:热度|在看|播放|人看)/.test(label)) || '';
   return {
     series_id: id,
     series_title: title,
@@ -53,6 +62,8 @@ function newReleaseFromRow(row) {
     episode_count: parseSearchInteger(row.episode_cnt) || 0,
     description: cleanTitle(row.video_desc || row.series_intro),
     tags: labels.filter(label => label !== '新剧' && label !== '今日上新').slice(0, 4),
+    ...(rating !== null ? { rating } : {}),
+    ...(heatText ? { heat: heatText } : {}),
     new_release: true,
     ...(releasedToday ? { released_today: true } : {}),
     source: 'hongguo',

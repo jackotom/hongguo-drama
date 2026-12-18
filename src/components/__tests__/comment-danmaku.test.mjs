@@ -17,10 +17,14 @@ test('评论按完整相同内容聚合，分页重复ID不增加计数，显示
 
 test('settings reject malformed storage and clamp supported numeric values', () => {
   assert.deepEqual(normalizeDanmakuSettings(null), DEFAULT_DANMAKU_SETTINGS);
-  assert.deepEqual(normalizeDanmakuSettings({ opacity: -1, fontSize: 200, speed: NaN, area: 'unsafe', density: 'many' }),
-    { opacity: 20, fontSize: 32, speed: 1, area: 'half', density: 'normal', sensitiveFilter: true, blockedWords: '' });
+  assert.deepEqual(normalizeDanmakuSettings({ opacity: -1, fontSize: 200, speed: NaN, area: 'unsafe', density: 'many', motionMode: 'bad' }),
+    { opacity: 20, fontSize: 32, speed: 1, area: 'half', density: 'normal', motionMode: 'scroll', sensitiveFilter: true, blockedWords: '' });
   assert.equal(normalizeDanmakuSettings({ opacity: '80' }).opacity, 80);
   assert.equal(normalizeDanmakuSettings({ opacity: null }).opacity, 80);
+  assert.equal(model.resolveDanmakuReducedMotion({ motionMode: 'scroll' }, true), false);
+  assert.equal(model.resolveDanmakuReducedMotion({ motionMode: 'system' }, true), true);
+  assert.equal(model.resolveDanmakuReducedMotion({ motionMode: 'system' }, false), false);
+  assert.equal(model.resolveDanmakuReducedMotion({ motionMode: 'static' }, false), true);
 });
 
 test('scheduler bounds lanes, avoids overlaps, pauses and clamps long frame gaps', () => {

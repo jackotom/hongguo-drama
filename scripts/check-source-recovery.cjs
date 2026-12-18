@@ -427,7 +427,7 @@ const checks = [
         const url = new URL(config.url);
         assert.equal(url.pathname, '/novel/player/video_detail/v1/');
         assert.equal(config.method, 'POST');
-        assert.ok(config.headers['x-medusa'] && config.headers['x-helios'] && config.headers['x-khronos']);
+        assert.ok(config.headers['x-argus'] && config.headers['x-ladon'] && config.headers['x-khronos']);
         const raw = `{"code":0,"data":{"video_data":{"series_id":${sid},"series_title":"完整真剧","series_cover":"https://img.example/c.jpg","series_intro":"简介","episode_cnt":3,"content_type":1001,"video_list":[{"vid":7706910230088518718,"vid_index":1,"title":"第1集"},{"vid":7706910230088518719,"vid_index":2,"title":"第2集"},{"vid":7706910230088518720,"vid_index":3,"title":"第3集","disable_play":true}]}}}`;
         return { status: 200, headers: {}, data: raw };
       },

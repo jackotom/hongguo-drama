@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeSearchText, rankSearchResults } from '../searchRanking.mjs';
+import { normalizeSearchText, rankSearchResults, formatSearchRating, formatSearchHeat } from '../searchRanking.mjs';
 
 test('normalization ignores width, spaces and punctuation', () => {
   assert.equal(normalizeSearchText('言出法随，诸天万界 我说了算'), '言出法随诸天万界我说了算');
@@ -71,4 +71,15 @@ test('App new-release reverse matches rank as title matches', () => {
   assert.deepEqual(ranked.map(item => item.series_id), ['2', '3', '1']);
   assert.equal(ranked[0].relevance, 1);
   assert.equal(ranked[1].relevance, 2);
+});
+
+test('formatSearchRating and formatSearchHeat format rating, heat and fallback social counts', () => {
+  assert.equal(formatSearchRating(9.2), '9.2分');
+  assert.equal(formatSearchRating('8.5分'), '8.5分');
+  assert.equal(formatSearchRating(0), '');
+  assert.equal(formatSearchRating(11), '');
+  assert.equal(formatSearchHeat({ heat: '1280万热度', like_count: 50000 }), '1280万热度');
+  assert.equal(formatSearchHeat({ like_count: 125000 }), '12.5万赞');
+  assert.equal(formatSearchHeat({ favorite_count: 120000000 }), '1.2亿收藏');
+  assert.equal(formatSearchHeat({}), '');
 });

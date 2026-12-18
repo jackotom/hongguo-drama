@@ -147,3 +147,16 @@ test('empty keywords are rejected without a request', async () => {
   await assert.rejects(searchHongguo('   ', { request: async () => { calls++; } }), /搜索词/);
   assert.equal(calls, 0);
 });
+
+test('search payload extracts rating and heat metrics when present', () => {
+  const parsed = parseSearchResponse({
+    searchList: [
+      { video_data: { series_id: '1111111', series_title: '同IP甲版', score: '9.3', hot_score: 12500000 } },
+      { video_data: { series_id: '2222222', series_title: '同IP乙版', rating: 8.6, heat_text: '680万热度' } },
+    ],
+  });
+  assert.equal(parsed.results[0].rating, 9.3);
+  assert.equal(parsed.results[0].heat, '1250万热度');
+  assert.equal(parsed.results[1].rating, 8.6);
+  assert.equal(parsed.results[1].heat, '680万热度');
+});

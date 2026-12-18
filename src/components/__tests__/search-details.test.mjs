@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { formatMessage } from '../../i18n/translator.mjs';
 const i18n = { t: formatMessage, useLanguage: () => 'zh-CN:zh-CN', getLanguage: () => 'zh-CN' };
 import { transformSync } from 'esbuild';
-import { rankSearchResults } from '../searchRanking.mjs';
+import { rankSearchResults, formatSearchRating, formatSearchHeat } from '../searchRanking.mjs';
 import { applyTasteFilter } from '../tasteFilter.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -62,7 +62,7 @@ function mount(file, props, api) {
     './icons': Object.fromEntries(['Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
     './useMediaSources': () => sources,
     './mediaSourcesModel.mjs': { mediaSourceLabel: () => '红果' },
-    './searchRanking.mjs': { rankSearchResults },
+    './searchRanking.mjs': { rankSearchResults, formatSearchRating, formatSearchHeat },
     './episodeRange': {},
     '../searchHistory': { readSearchHistory: () => [], saveSearchTerm: () => [], rememberCatalogTitles() {}, getSearchSuggestions: () => [] },
     './qualityModel.mjs': qualityModel,

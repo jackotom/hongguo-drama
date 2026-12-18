@@ -102,8 +102,8 @@ test('empty V5 responses recover through the current episode video_tab with the 
   assert.equal(tab.method, 'GET');
   assert.equal(new URL(tab.url).searchParams.get('video_id'), vid);
   assert.equal(new URL(tab.url).searchParams.get('device_id'), identity.device_id);
-  for (const name of ['x-khronos', 'x-helios', 'x-medusa']) assert.ok(tab.headers[name], name);
-  for (const name of ['x-ss-stub', 'x-ss-req-ticket', 'x-argus', 'x-ladon']) assert.equal(tab.headers[name], undefined, name);
+  for (const name of ['x-khronos', 'x-argus', 'x-ladon', 'x-ss-req-ticket']) assert.ok(tab.headers[name], name);
+  for (const name of ['x-helios', 'x-medusa']) assert.equal(tab.headers[name], undefined, name);
 });
 
 test('empty current routes keep the failure bounded and never accept the preview page', async () => {

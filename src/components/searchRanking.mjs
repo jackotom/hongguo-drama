@@ -9,6 +9,34 @@ export function normalizeSearchText(value) {
     .replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+export function formatSearchRating(value) {
+  if (value == null || value === '') return '';
+  const match = String(value).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
+  if (!match) return '';
+  const num = Number(match[1]);
+  if (!Number.isFinite(num) || num <= 0 || num > 10) return '';
+  return `${num.toFixed(1)}分`;
+}
+
+export function formatSearchHeat(item) {
+  if (!item || typeof item !== 'object') return '';
+  const direct = typeof item.heat === 'string' ? item.heat.trim() : '';
+  if (direct) return direct;
+  const likes = Number(item.like_count);
+  if (Number.isFinite(likes) && likes > 0) {
+    if (likes >= 1e8) return `${(likes / 1e8).toFixed(1).replace(/\.0$/, '')}亿赞`;
+    if (likes >= 1e4) return `${(likes / 1e4).toFixed(1).replace(/\.0$/, '')}万赞`;
+    return `${Math.round(likes)}赞`;
+  }
+  const favs = Number(item.favorite_count);
+  if (Number.isFinite(favs) && favs > 0) {
+    if (favs >= 1e8) return `${(favs / 1e8).toFixed(1).replace(/\.0$/, '')}亿收藏`;
+    if (favs >= 1e4) return `${(favs / 1e4).toFixed(1).replace(/\.0$/, '')}万收藏`;
+    return `${Math.round(favs)}收藏`;
+  }
+  return '';
+}
+
 export function rankSearchResults(results, keyword) {
   const query = normalizeSearchText(keyword), seen = new Set();
   return (Array.isArray(results) ? results : []).filter(item => {

@@ -89,6 +89,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const enhancement = useVideoEnhancement(playbackGpu);
   const [shortcuts, setShortcuts] = useState(readShortcuts);
   const [showDanmakuControls, setShowDanmakuControls] = useState(false);
+  const [pureWatchMode, setPureWatchMode] = useState(false);
   useEffect(() => subscribeShortcuts(setShortcuts), []);
   const [playbackSettingSaving, setPlaybackSettingSaving] = useState(false);
   const playbackSettingPending = useRef(false);
@@ -783,6 +784,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (Object.hasOwn(s, 'lights_off_mode')) setLocalLightsEnabled(!mobile && s.lights_off_mode === true);
       if (Object.hasOwn(s, 'background_compat_transcode')) setBgCompatTranscode(!mobile && s.background_compat_transcode === true);
       if (Object.hasOwn(s, 'show_danmaku_controls')) setShowDanmakuControls(s.show_danmaku_controls !== false);
+      if (Object.hasOwn(s, 'pure_watch_mode')) setPureWatchMode(s.pure_watch_mode === true);
       if (Object.hasOwn(s, 'auto_next_season')) setAutoNextSeason(s.auto_next_season !== false);
       if (Object.hasOwn(s, 'mouse_passthrough_key') && typeof s.mouse_passthrough_key === 'string') {
         setMousePassthroughKey(s.mouse_passthrough_key);
@@ -816,6 +818,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (!cancelled) {
         setDownloadQuality(normalizeSavedDownloadQuality(settings?.download_quality));
         setShowDanmakuControls(settings?.show_danmaku_controls !== false);
+        setPureWatchMode(settings?.pure_watch_mode === true);
         setAutoDelete(settings?.auto_delete_watched === true);
         setCacheNext(settings?.cache_next_episode !== false);
         setAutoCompat(settings?.compat_mode !== false);
@@ -1103,7 +1106,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   }, [mobile, canPlay, playbackActive, mediaSource, changePlaybackRate]);
   const danmakuSource = useDanmakuSource();
   const visualActive = canPlay && (active || floatingPlayer.floating);
-  const danmakuActive = visualActive && showDanmakuControls;
+  const danmakuActive = visualActive && showDanmakuControls && !(typeof pureWatchMode === 'boolean' && pureWatchMode);
   const commentDanmaku = useCommentDanmaku({ seriesId: activeSeriesId, episodeId: current?.vid, active: danmakuActive && danmakuSource === 'comments' });
   const officialDanmaku = useOfficialDanmaku({ seriesId: activeSeriesId, vid: current?.vid, active: danmakuActive && danmakuSource === 'official', preferences: commentDanmaku });
   const danmaku = { ...(danmakuSource === 'official' ? officialDanmaku : commentDanmaku), sourceKind: danmakuSource, setSource: writeDanmakuSource };
@@ -2844,7 +2847,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           const owner = stageRef.current?.ownerDocument || document;
           if (owner.fullscreenElement) await owner.exitFullscreen();
           floatingPlayer.toggle();
-        }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={autoNext && !!findNext(currentIndex)} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
+        }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls && !pureWatchMode ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={autoNext && !!findNext(currentIndex)} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
           seriesSkip={seriesSkipSettings} onSeriesSkipChange={changeSeriesSkipSettings}
           seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode}
           episodesOpen={episodesOpen} onOpenEpisodes={mobile ? () => setEpisodesOpen(true) : undefined}
@@ -2871,7 +2874,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           portraitFitted={portraitFitted}
           onFitPortraitWindow={!mobile && window.electronAPI?.fitPortraitWindow ? fitPortraitWindow : undefined}
           onSaveScreenshot={!mobile && window.electronAPI?.saveVideoScreenshot ? saveVideoScreenshot : undefined}
-          onSendDanmaku={/^[0-9]{6,30}$/.test(String(activeSeriesId)) && current?.vid && window.electronAPI?.publishAccountInteraction ? sendLiveDanmaku : undefined} />
+          onSendDanmaku={!pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) && current?.vid && window.electronAPI?.publishAccountInteraction ? sendLiveDanmaku : undefined} />
         {nextSeasonPrompt && <div className="player-next-season-banner" role="status">
           <span>{t('本季已播完 · 发现下一季《{0}》', [nextSeasonPrompt.series_title])}</span>
           <div className="player-next-season-actions">
@@ -3130,7 +3133,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
 
       <div className="player-footer" hidden={actionsHidden}>
         {!mobile && <CastPanel seriesId={activeSeriesId} episode={current} title={detail?.series_title} videoRef={videoRef} />}
-        {/^[0-9]{6,30}$/.test(String(activeSeriesId)) ? (
+        {!pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) ? (
           <CommunityPanel seriesId={activeSeriesId} episodeId={current?.vid} title={detail?.series_title || ''} cover={detail?.cover || ''}
             trailingAction={<NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />}>
             <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />

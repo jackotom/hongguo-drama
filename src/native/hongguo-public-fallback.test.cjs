@@ -54,3 +54,33 @@ test('a restricted public episode stops before the player-page fallback hides th
   assert.equal(failure.code, 'PUBLIC_ACCESS_LIMITED');
   assert.equal(f.calls.length, 1);
 });
+
+test('web episode list accepts v1_ public token vids and rejects invalid or duplicate entries', async () => {
+  const routerJson = JSON.stringify({
+    loaderData: {
+      'player_(series_id)/page': {
+        isSuccess: true,
+        series_id: '7670427740574600216',
+        seriesDetail: {
+          series_id: '7670427740574600216',
+          series_name: '最强救世小队',
+          episode_cnt: 2,
+          vid_list: ['v1_AbCdEfGh1234', 'v1_ZyXwVuTs5678'],
+        },
+      },
+    },
+  });
+  const html = `<html><script>window._ROUTER_DATA = ${routerJson};</script></html>`;
+  const native = loadNative({
+    axios: Object.assign(async () => ({ status: 200, headers: {}, data: html }), {
+      get: async () => ({ status: 200, headers: {}, data: html }),
+    }),
+  });
+  const result = await native.fetchEpisodeListFromWeb('7670427740574600216', Date.now() + 5000);
+  assert.equal(result.series_id, '7670427740574600216');
+  assert.equal(result.series_title, '最强救世小队');
+  assert.deepEqual(result.episodes.map(ep => [ep.vid_index, ep.vid]), [
+    [1, 'v1_AbCdEfGh1234'],
+    [2, 'v1_ZyXwVuTs5678'],
+  ]);
+});

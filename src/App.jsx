@@ -24,6 +24,24 @@ import {
   resolveInitialPage,
 } from './sidebarModules.mjs';
 
+const PURE_WATCH_MODE_STORAGE_KEY = 'hongguo:pure-watch-mode:v1';
+const PURE_WATCH_HIDDEN_IDS = ['feed', 'immersive', 'account'];
+const readPureWatchMode = () => {
+  try { return window.localStorage?.getItem(PURE_WATCH_MODE_STORAGE_KEY) === '1'; } catch { return false; }
+};
+const writePureWatchMode = (enabled) => {
+  try {
+    if (enabled === true) window.localStorage?.setItem(PURE_WATCH_MODE_STORAGE_KEY, '1');
+    else window.localStorage?.removeItem(PURE_WATCH_MODE_STORAGE_KEY);
+  } catch {}
+};
+const isPureWatchHiddenPage = (id) => PURE_WATCH_HIDDEN_IDS.includes(id);
+const getEffectiveHiddenSidebarItems = (hiddenIds, pure) => {
+  const next = new Set(hiddenIds || []);
+  if (pure === true) for (const id of PURE_WATCH_HIDDEN_IDS) next.add(id);
+  return next;
+};
+
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
   { id: 'feed', label: '热播推荐', icon: Film },
@@ -77,8 +95,13 @@ export default function App({ platformPages = {} }) {
     setIsDarkTheme(next === 'dark');
   };
   const [hiddenSidebarItems, setHiddenSidebarItems] = useState(() => readHiddenSidebarItems());
+  const [pureWatchMode, setPureWatchMode] = useState(() => readPureWatchMode());
+  const effectiveHiddenSidebarItems = getEffectiveHiddenSidebarItems(hiddenSidebarItems, pureWatchMode);
   useEffect(() => {
-    const syncHidden = () => setHiddenSidebarItems(readHiddenSidebarItems());
+    const syncHidden = () => {
+      setHiddenSidebarItems(readHiddenSidebarItems());
+      setPureWatchMode(readPureWatchMode());
+    };
     window.addEventListener?.(SIDEBAR_VISIBILITY_EVENT, syncHidden);
     window.addEventListener?.('storage', syncHidden);
     return () => {
@@ -105,13 +128,13 @@ export default function App({ platformPages = {} }) {
   };
   const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
   const layoutLock = useRef(false);
-  const [page, setPage] = useState(() => resolveInitialPage(readHiddenSidebarItems()));
+  const [page, setPage] = useState(() => resolveInitialPage(getEffectiveHiddenSidebarItems(readHiddenSidebarItems(), readPureWatchMode())));
   const [immersiveStage, setImmersiveStage] = useState(false);
   const pageRef = useRef(page);
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
   const [calendarOpening, setCalendarOpening] = useState('');
-  const [visited, setVisited] = useState(() => [resolveInitialPage(readHiddenSidebarItems())]);
+  const [visited, setVisited] = useState(() => [resolveInitialPage(getEffectiveHiddenSidebarItems(readHiddenSidebarItems(), readPureWatchMode()))]);
   const [storageError, setStorageError] = useState('');
   const [updateSummary, setUpdateSummary] = useState({
     hasUpdate: false,
@@ -139,7 +162,14 @@ export default function App({ platformPages = {} }) {
     });
     window.electronAPI.getAlwaysOnTop?.().then(setAlwaysOnTop);
     window.electronAPI.getSettings?.().then((settings) => {
-      if (settings) setLightsOffEnabled(!mobile && settings.lights_off_mode === true);
+      if (settings) {
+        setLightsOffEnabled(!mobile && settings.lights_off_mode === true);
+        if (Object.hasOwn(settings, 'pure_watch_mode')) {
+          const pure = settings.pure_watch_mode === true;
+          writePureWatchMode(pure);
+          setPureWatchMode(pure);
+        }
+      }
     }).catch(() => {});
     window.electronAPI.getAppInfo().then((info) => {
       setAppInfo(info);
@@ -160,12 +190,24 @@ export default function App({ platformPages = {} }) {
     if (typeof window.addEventListener !== 'function') return undefined;
     const sync = (event) => {
       const s = event?.detail;
-      if (!s || !Object.hasOwn(s, 'lights_off_mode')) return;
-      setLightsOffEnabled(!mobile && s.lights_off_mode === true);
+      if (!s || typeof s !== 'object') return;
+      if (Object.hasOwn(s, 'lights_off_mode')) setLightsOffEnabled(!mobile && s.lights_off_mode === true);
+      if (Object.hasOwn(s, 'pure_watch_mode')) {
+        const pure = s.pure_watch_mode === true;
+        writePureWatchMode(pure);
+        setPureWatchMode(pure);
+      }
     };
     window.addEventListener('hongguo-playback-settings', sync);
     return () => window.removeEventListener?.('hongguo-playback-settings', sync);
   }, [mobile]);
+
+  useEffect(() => {
+    if (pureWatchMode && isPureWatchHiddenPage(page)) {
+      const fallback = resolveInitialPage(getEffectiveHiddenSidebarItems(hiddenSidebarItems, true));
+      navigate(fallback);
+    }
+  }, [pureWatchMode, page, hiddenSidebarItems]);
 
   useEffect(() => {
     if (page !== 'player' || !lightsOffEnabled || stealthMode) setLightsDimmed(false);
@@ -204,6 +246,9 @@ export default function App({ platformPages = {} }) {
   }, []);
 
   const navigate = (nextPage) => {
+    if (pureWatchMode && isPureWatchHiddenPage(nextPage)) {
+      nextPage = resolveInitialPage(getEffectiveHiddenSidebarItems(hiddenSidebarItems, true));
+    }
     setMoreOpen(false);
     if (mobile && nextPage !== pageRef.current) {
       if (!backNavigation.current) navigationHistory.current.push(nextPage);
@@ -329,7 +374,7 @@ export default function App({ platformPages = {} }) {
         </div>
         <nav className="sidebar-menu">
           {MENU.filter((item) => item.id !== 'settings').map((item) => {
-            if (hiddenSidebarItems.has(item.id)) return null;
+            if (effectiveHiddenSidebarItems.has(item.id)) return null;
             const Icon = item.icon;
             return (
               <button key={item.id} className={`sidebar-item ${page === item.id ? 'active' : ''}`}
@@ -420,7 +465,7 @@ export default function App({ platformPages = {} }) {
       <div className="main-wrapper">
         <header className="window-toolbar">
           {mobile ? <><button className="mobile-back btn btn-outline btn-sm" aria-label={t("返回上一页")} onClick={() => window.appBack?.()}>{t("返回")}</button><h1 className="toolbar-location">{t(currentPage?.label)}</h1></> : <span className="toolbar-location">{t(currentPage?.label)}</span>}
-          {page === 'player' && layout === 'portrait' && <PageMenu items={MENU.filter((item) => item.id === 'settings' || !hiddenSidebarItems.has(item.id))} page={page} onNavigate={navigate} />}
+          {page === 'player' && layout === 'portrait' && <PageMenu items={MENU.filter((item) => item.id === 'settings' || !effectiveHiddenSidebarItems.has(item.id))} page={page} onNavigate={navigate} />}
           <div className="toolbar-actions">
             <span className="toolbar-caption">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span>
             {!mobile && page === 'player' && <button className="btn btn-outline btn-sm" onClick={() => { setEpisodesOpen(false); toggleStealth(true); }} title={t("小窗置顶播放并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续；Esc 退出")}>{t("小窗模式")}</button>}
@@ -459,7 +504,7 @@ export default function App({ platformPages = {} }) {
           </div>
         </header>
         <nav className="compact-navigation" aria-label={t("竖屏导航")}>
-          {MENU.filter((item) => item.id === 'settings' || !hiddenSidebarItems.has(item.id)).map((item) => {
+          {MENU.filter((item) => item.id === 'settings' || !effectiveHiddenSidebarItems.has(item.id)).map((item) => {
             const Icon = item.icon;
             return <button key={item.id} aria-current={page === item.id ? 'page' : undefined}
               onClick={() => navigate(item.id)} title={t(item.label)}><Icon size={18} /><span>{t(item.label)}</span></button>;
@@ -493,7 +538,7 @@ export default function App({ platformPages = {} }) {
         </nav>}
         {mobile && moreOpen && <div className="mobile-more-mask" onClick={() => setMoreOpen(false)}><section className="mobile-more" role="dialog" aria-modal="true" aria-label={t("更多功能")} onClick={event => event.stopPropagation()}>
           <h2>{t("更多功能")}</h2>
-          {MENU.filter(item => !['browse','download','player','history'].includes(item.id)).map(item => {
+          {MENU.filter(item => !['browse','download','player','history'].includes(item.id) && (item.id === 'settings' || !effectiveHiddenSidebarItems.has(item.id))).map(item => {
             const Icon = item.icon; return <button key={item.id} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(item.label)}</span></button>;
           })}
           <button className="btn btn-outline" onClick={() => setMoreOpen(false)}>{t("关闭")}</button>

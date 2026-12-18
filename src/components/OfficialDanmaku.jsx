@@ -2,7 +2,7 @@ import { t, useLanguage } from '../i18n';
 // Adapted from dawei233/hongguo-drama, commit c884fab6c6e36ad38173e251738b9b35f958383f (GPL-3.0).
 // https://github.com/dawei233/hongguo-drama
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { commentIsBlocked, resizeDanmaku } from './danmakuModel.mjs';
+import { commentIsBlocked, resizeDanmaku, resolveDanmakuReducedMotion } from './danmakuModel.mjs';
 import { createOfficialFeed, appendOfficialPage, advanceTimedDanmaku, resolveDanmakuStatus } from './danmakuOfficial.mjs';
 import './CommentDanmaku.css';
 import renderDanmaku from './DanmakuText.jsx';
@@ -118,8 +118,9 @@ export default function OfficialDanmaku({ videoRef, source, available, danmaku }
   const layoutRef = useRef(null);
   const nodes = useRef(new Map());
   const [items, setItems] = useState([]);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [systemReducedMotion, setSystemReducedMotion] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true);
   const { running, enabled, active, supported, settings, feed, status, error, loading } = danmaku;
+  const reducedMotion = resolveDanmakuReducedMotion(settings, systemReducedMotion);
   const list = feed.groupedDanmaku || feed.danmaku;
   const listRef = useRef(list);
   listRef.current = list;
@@ -127,8 +128,9 @@ export default function OfficialDanmaku({ videoRef, source, available, danmaku }
   settingsRef.current = settings;
 
   useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setReducedMotion(media.matches);
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!media) return undefined;
+    const sync = () => setSystemReducedMotion(media.matches);
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);

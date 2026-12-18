@@ -164,3 +164,26 @@ test('the final supported page does not advertise another page', async () => {
   assert.equal(result.hasMore, false);
   assert.equal(result.nextPage, null);
 });
+
+test('App search extracts rating and heat from video_data and sub_title_list', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [
+        {
+          search_high_light: { title: { text: '热门版短剧' } },
+          video_data: [{
+            series_id: '7670427740574600999',
+            title: '热门版短剧',
+            score: '9.4',
+            sub_title_list: [{ content: '甜宠' }, { content: '2340万热度' }],
+          }],
+        },
+      ],
+    }],
+  });
+  assert.equal(result.results[0].rating, 9.4);
+  assert.equal(result.results[0].heat, '2340万热度');
+});

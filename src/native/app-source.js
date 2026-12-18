@@ -299,9 +299,9 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
         }, body, route, { field21: 312 });
 }
 
-function videoTabRequest(identity, videoId, routeId = 'video_tab') {
-    // video_tab belongs to the player family; generic Argus/Ladon signing is rejected with an empty body.
-    const route = sourcePolicy.route(routeId) || {};
+function videoTabRequest(identity, videoId, routeId = 'video_tab', defaultAuth = 'v5') {
+    // video_tab belongs to the player family; generic Argus/Ladon signing can be rejected with an empty body.
+    const route = { auth: defaultAuth, ...(sourcePolicy.route(routeId) || {}) };
     const signed = signedRoute(VIDEO_TAB_API, {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
@@ -838,7 +838,7 @@ async function fetchAppPlayUrlFresh(vid, options) {
         }
         const candidates = sourcePolicy.applyRoutes([
             { id: 'preload_current', order: 10, auth: 'v5', create: () => preloadRequest(identity, vid, contentType, 'preload_current') },
-            { id: 'video_tab', order: 20, auth: 'v5', create: () => videoTabRequest(identity, vid, 'video_tab') },
+            { id: 'video_tab', order: 20, auth: 'player', create: () => videoTabRequest(identity, vid, 'video_tab', 'player') },
             { id: 'player_b', order: 30, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_b') },
             { id: 'player_a', order: 40, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_a') },
             ...MODEL_APIS.map((base, index) => ({
@@ -1127,7 +1127,24 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         });
 }
 
-function videoDetailRequest(identity, seriesId) {
+const APP_DETAIL_EDGE_HOSTS = Object.freeze([
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-sinfonlinec.fqnovel.com',
+    'api5-normal-hl.fqnovel.com',
+    'api5-normal-lf.fqnovel.com',
+    'api3-normal-hl.fqnovel.com',
+    'api3-normal-lq.fqnovel.com',
+]);
+
+function videoDetailRequest(identity, seriesId, host = '', auth = 'player') {
+    const cleanHost = str(host).toLowerCase();
+    let apiUrl = VIDEO_DETAIL_API;
+    if (cleanHost) {
+        const parsed = new URL(VIDEO_DETAIL_API);
+        parsed.hostname = cleanHost;
+        apiUrl = checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
+    }
     const payload = JSON.stringify({
         series_id: String(seriesId),
         biz_param: {
@@ -1141,13 +1158,13 @@ function videoDetailRequest(identity, seriesId) {
         },
     });
     const body = gzipSync(Buffer.from(payload));
-    return signedRoute(VIDEO_DETAIL_API, {
+    return signedRoute(apiUrl, {
         aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
         update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
         channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
         device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
         host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-    }, body, { auth: 'v5' }, { field21: 312 });
+    }, body, { auth }, auth === 'v5' ? { field21: 312 } : {});
 }
 
 function safeDetailCover(value) {
@@ -1165,7 +1182,19 @@ function detailBusinessCode(response) {
     return Number.isFinite(num) ? num : null;
 }
 
-const MAX_APP_DETAIL_ATTEMPTS = 4;
+const MAX_APP_DETAIL_ATTEMPTS = APP_DETAIL_EDGE_HOSTS.length;
+
+function isRetryableAppDetailError(error) {
+    const code = String(error?.code || '');
+    if (code === 'EMPTY_RESPONSE' || code === 'ETIMEDOUT' || code === 'ECONNABORTED'
+        || code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN'
+        || code === 'ENOTFOUND' || code === 'EPIPE' || code === 'ERR_NETWORK') {
+        return true;
+    }
+    if (/^HTTP_5\d\d$/.test(code)) return true;
+    const status = Number(error?.status || error?.response?.status);
+    return Number.isFinite(status) && status >= 500 && status <= 599;
+}
 
 async function fetchAppEpisodeList(seriesId, options = {}) {
     throwIfAborted(options.signal);
@@ -1175,14 +1204,16 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     if (deadline <= Date.now()) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
     const getIdentity = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
     const canRotateIdentity = typeof playbackDevice.resetPlaybackDevice === 'function';
-    const maxAttempts = canRotateIdentity ? MAX_APP_DETAIL_ATTEMPTS : 1;
+    const maxAttempts = MAX_APP_DETAIL_ATTEMPTS;
     let response;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         throwIfAborted(options.signal);
         if (Date.now() >= deadline) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
         const identity = await getIdentity(requestJson, { signal: options.signal });
         throwIfAborted(options.signal);
-        const req = videoDetailRequest(identity, sid);
+        const host = APP_DETAIL_EDGE_HOSTS[attempt % APP_DETAIL_EDGE_HOSTS.length];
+        const auth = attempt < 4 ? 'player' : 'v5';
+        const req = videoDetailRequest(identity, sid, host, auth);
         try {
             response = await requestJson(req.url, {
                 method: 'POST',
@@ -1193,8 +1224,8 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
             }, deadline, options.signal);
         } catch (error) {
             throwIfAborted(options.signal);
-            if (error?.code === 'EMPTY_RESPONSE' && canRotateIdentity && attempt + 1 < maxAttempts && Date.now() < deadline) {
-                playbackDevice.resetPlaybackDevice();
+            if (isRetryableAppDetailError(error) && attempt + 1 < maxAttempts && Date.now() < deadline) {
+                if (error?.code === 'EMPTY_RESPONSE' && canRotateIdentity) playbackDevice.resetPlaybackDevice();
                 continue;
             }
             throw error;
@@ -1308,7 +1339,7 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
             video_id: String(vid), video_id_type: '0', device_level: '1',
             need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
             video_platform: '1024', source: '0', from_video_id: '',
-        }, null, { auth: 'v5' }, { method: 'GET' });
+        }, null, { auth: 'player' }, { method: 'GET' });
         return { ...signed, body: null, method: 'GET' };
     }
     if (kind === 'model') {

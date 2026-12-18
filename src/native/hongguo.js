@@ -9,7 +9,14 @@ const { abortError, throwIfAborted, boundedSignal } = require('./request-signal'
 const playbackSourceOrder = require('./source-order');
 const { normalizeCoverUrl } = require('./cover-url');
 
-const API = "https://api5-normal-sinfonlineb.fqnovel.com";
+const API_HOSTS = Object.freeze([
+  'api5-normal-sinfonlineb.fqnovel.com',
+  'api5-normal-sinfonlinea.fqnovel.com',
+  'api5-normal-sinfonlinec.fqnovel.com',
+  'api5-normal-hl.fqnovel.com',
+  'api5-normal-lf.fqnovel.com',
+]);
+const API = `https://${API_HOSTS[0]}`;
 const UA = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)";
 const VIDEO_REFERER = "https://novelquickapp.com/";
 
@@ -61,7 +68,6 @@ const HEADERS = {
   "Accept-Encoding": "gzip",
   "Accept": "application/json; charset=utf-8,application/x-protobuf",
   "Content-Type": "application/json; charset=utf-8",
-  "Host": "api5-normal-sinfonlineb.fqnovel.com",
 };
 
 const DETAIL_BIZ_PARAM = {
@@ -91,16 +97,19 @@ const MODEL_BIZ_PARAM = {
  * API 调用封装
  */
 async function apiCall(apiPath, body, retries = 3, timeout = 25000, deadline = 0, requestSignal) {
-  for (let i = 0; i < retries; i++) {
+  const attempts = Math.max(1, Number(retries) || 1);
+  for (let i = 0; i < attempts; i++) {
     throwIfAborted(requestSignal);
+    const host = API_HOSTS[i % API_HOSTS.length];
+    const baseUrl = `https://${host}`;
     const q = { ...COMMON_QUERY, _rticket: Date.now().toString() };
     const remaining = deadline ? deadline - Date.now() : timeout;
     if (remaining <= 0) throw new Error('请求超时');
     const signal = {}; // 供错误信息回溯（HTTP 状态 / 字节数 / CDN logid）
     try {
-      const res = await axios.post(API + apiPath, body, {
+      const res = await axios.post(baseUrl + apiPath, body, {
         params: q,
-        headers: HEADERS,
+        headers: { ...HEADERS, Host: host },
         timeout: Math.min(timeout, remaining),
         signal: requestSignal,
         // 200 + 空 body 时 axios 会解析成 ''，这里统一按原始字节处理便于判断
@@ -136,7 +145,7 @@ async function apiCall(apiPath, body, retries = 3, timeout = 25000, deadline = 0
     } catch (err) {
       throwIfAborted(requestSignal);
       if (requestSignal && err.code === 'ERR_CANCELED') throw abortError();
-      if (i === retries - 1) {
+      if (i === attempts - 1) {
         if (err.detail === undefined) err.detail = signal;
         throw err;
       }
@@ -390,7 +399,7 @@ function parseEpisodeListHtml(html, seriesId) {
   }
   if (!Array.isArray(detail.vid_list)) throw new Error('官网页面未找到分集数据（vid_list）');
   const vids = detail.vid_list.map(String);
-  if (vids.some(vid => !/^\d{1,30}$/.test(vid)) || new Set(vids).size !== vids.length) {
+  if (vids.some(vid => !/^(?:\d{1,30}|v\d+_[A-Za-z0-9_-]{8,128})$/.test(vid)) || new Set(vids).size !== vids.length) {
     throw new Error('官网分集数据异常');
   }
   if (!vids.length) throw new Error('官网分集列表为空');
@@ -1070,11 +1079,15 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
   throwIfAborted(signal);
   const sources = [];
   const requestedOrder = sourceOrderOverride || playbackSourceOrder.getEnabledSourceOrder();
+  const isWebTokenVid = /^v\d+_[A-Za-z0-9_-]{8,128}$/.test(String(vid || ''));
   let order = skipWeb && requestedOrder.includes('web')
     ? [...requestedOrder.filter(item => item !== 'web'), 'web']
     : requestedOrder;
   if (quality !== 'auto' && allowLowerQuality && order.includes('web')) {
     order = [...order.filter(item => item !== 'web'), 'web'];
+  }
+  if (isWebTokenVid && order.includes('web')) {
+    order = ['web'];
   }
 
   const fetchApp = async (attemptSignal) => {

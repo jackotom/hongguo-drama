@@ -6,6 +6,14 @@ import useDialogKeyboard from './useDialogKeyboard';
 import './Settings.css';
 import AppearanceSettings from './AppearanceSettings';
 import SidebarModulesSettings from './SidebarModulesSettings';
+
+const PURE_WATCH_MODE_STORAGE_KEY = 'hongguo:pure-watch-mode:v1';
+function writePureWatchMode(enabled) {
+  try {
+    if (enabled === true) window.localStorage?.setItem(PURE_WATCH_MODE_STORAGE_KEY, '1');
+    else window.localStorage?.removeItem(PURE_WATCH_MODE_STORAGE_KEY);
+  } catch {}
+}
 import ShortcutSettings from './ShortcutSettings';
 import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
@@ -83,6 +91,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     download_quality: 'auto',
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
+    pure_watch_mode: false,
     background_compat_transcode: false,
     tray_enabled: false,
     mouse_passthrough_key: 'CommandOrControl+Shift+T',
@@ -105,6 +114,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       if (version === refreshVersion.current) {
+        writePureWatchMode(fresh.pure_watch_mode === true);
         setSettings(fresh);
         setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
         setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
@@ -123,6 +133,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       if (version !== refreshVersion.current || savingRef.current) return;
+      if (!instantSwitchPending.current.has('pure_watch_mode')) writePureWatchMode(fresh.pure_watch_mode === true);
       setSettings(prev => {
         if (!prev) return fresh;
         const merged = { ...fresh };
@@ -204,6 +215,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const result = await window.electronAPI.saveSettings({ [key]: nextValue });
       if (!result?.success) throw new Error(result?.error || '设置保存失败，请重试');
+      if (key === 'pure_watch_mode') writePureWatchMode(nextValue);
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       setSettings(prev => {
         if (!prev) return fresh;
@@ -436,7 +448,25 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       </div>
 
       <section className="settings-card" aria-label={t("外观设置")}><AppearanceSettings active={active} /></section>
-      <section className="settings-card" aria-label={t("侧边栏模块设置")}><SidebarModulesSettings /></section>
+      <section className="settings-card" aria-label={t("纯刷剧模式")}>
+        <div className="settings-group pure-watch-group">
+          <span className="settings-label">{t("纯刷剧模式（无互动极简版）")}</span>
+          <label className="proxy-switch-row">
+            <input
+              type="checkbox"
+              aria-label={t("开启纯刷剧模式")}
+              checked={settings.pure_watch_mode === true}
+              disabled={instantSwitchSaving.pure_watch_mode}
+              onChange={event => toggleInstantSwitch('pure_watch_mode', event.target.checked)}
+            />
+            <span className="proxy-switch-text">
+              {t("开启纯刷剧模式")}
+              <em>{t("默认关闭。勾选立即生效：隐藏热播推荐、沉浸刷剧、红果账号与弹幕/评论互动，仅保留本机观看记录且不触发云端同步；关闭后恢复原有设置与数据。")}</em>
+            </span>
+          </label>
+        </div>
+      </section>
+      <section className="settings-card" aria-label={t("侧边栏模块设置")}><SidebarModulesSettings pureWatchMode={settings.pure_watch_mode === true} /></section>
       <fieldset className="settings-card" disabled={saving} aria-label={t("网络代理")}>
         <div className="settings-group">
           <label className="settings-label">{t("网络代理")}</label>

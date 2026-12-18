@@ -22,7 +22,7 @@ const PRELOAD_EDGE_HOSTS = Object.freeze([
   'api5-normal-lf.fqnovel.com',
 ]);
 
-const DEFAULT_ROUTE_KINDS = Object.freeze(['preload', 'video_tab', 'player', 'model']);
+const DEFAULT_ROUTE_KINDS = Object.freeze(['video_tab', 'preload', 'player', 'model']);
 const DEFAULT_MAX_DEVICES = 3;
 const DEFAULT_HEDGE_DELAYS_MS = Object.freeze([0, 450, 1100]);
 const DEFAULT_REGISTER_PACING_MS = 4000;

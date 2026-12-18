@@ -1,4 +1,4 @@
-export const DEFAULT_DANMAKU_SETTINGS = Object.freeze({ opacity: 80, fontSize: 22, speed: 1, area: 'half', density: 'normal', sensitiveFilter: true, blockedWords: '' });
+export const DEFAULT_DANMAKU_SETTINGS = Object.freeze({ opacity: 80, fontSize: 22, speed: 1, area: 'half', density: 'normal', motionMode: 'scroll', sensitiveFilter: true, blockedWords: '' });
 
 export function normalizeDanmakuSettings(value) {
   const number = (key, min, max) => typeof value?.[key] === 'number' && Number.isFinite(value[key])
@@ -7,9 +7,17 @@ export function normalizeDanmakuSettings(value) {
     opacity: number('opacity', 20, 100), fontSize: number('fontSize', 16, 32), speed: number('speed', 0.5, 2),
     area: ['quarter', 'half', 'full'].includes(value?.area) ? value.area : 'half',
     density: ['sparse', 'normal', 'dense'].includes(value?.density) ? value.density : 'normal',
+    motionMode: ['scroll', 'system', 'static'].includes(value?.motionMode) ? value.motionMode : 'scroll',
     sensitiveFilter: value?.sensitiveFilter !== false,
     blockedWords: typeof value?.blockedWords === 'string' ? value.blockedWords.slice(0, 10000) : '',
   };
+}
+
+export function resolveDanmakuReducedMotion(settings, systemReducedMotion = false) {
+  const mode = settings?.motionMode;
+  if (mode === 'static') return true;
+  if (mode === 'system') return systemReducedMotion === true;
+  return false;
 }
 
 const BUILTIN_BLOCKED_WORDS = ['习近平', '習近平', '共产党', '共產黨', '中国共产党', '中共', '国民党', '國民黨', '民进党', '民進黨',

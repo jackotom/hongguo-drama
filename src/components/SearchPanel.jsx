@@ -7,7 +7,7 @@ import { readSearchHistory, saveSearchTerm, removeSearchTerm, clearSearchHistory
 
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { rankSearchResults } from './searchRanking.mjs';
+import { rankSearchResults, formatSearchRating, formatSearchHeat } from './searchRanking.mjs';
 
 const SEARCH_SAFETY_TIMEOUT_MS = 25000;
 
@@ -21,7 +21,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
   const pendingSearch = useRef(null);
-  useEffect(() => () => { requestVersion.current++; cancelMore(); }, []);
+  useEffect(() => () => { requestVersion.current++; metricsVersion.current++; cancelMore(); }, []);
   const [keyword, setKeyword] = useState('');
   const [history, setHistory] = useState(readSearchHistory);
   const [historyError, setHistoryError] = useState('');
@@ -54,6 +54,9 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const [moreError, setMoreError] = useState('');
   const moreRequest = useRef(null);
   const [pickingId, setPickingId] = useState('');
+  const [metricsById, setMetricsById] = useState({});
+  const metricsVersion = useRef(0);
+  const metricsAttempted = useRef(new Set());
   const cancelMore = () => {
     clearTimeout(moreRequest.current?.timer);
     moreRequest.current = null;
@@ -62,12 +65,52 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   useEffect(() => {
     if (!active) {
       requestVersion.current++;
+      metricsVersion.current++;
       pendingSearch.current = null;
       setPickingId('');
       setLoading(false);
       cancelMore(); setMoreLoading(false); setMoreError('');
     }
   }, [active]);
+
+  useEffect(() => {
+    if (!active || !results?.length || typeof window.electronAPI?.getPublicDetails !== 'function') return undefined;
+    const matchedHongguo = results.filter(item => item.source === 'hongguo'
+      && /^\d{6,30}$/.test(String(item.series_id || ''))
+      && item.relevance <= 1);
+    // 仅当存在多部同名/同关键词短剧需要区分时，才对缺失评分/热度的条目后台补拉公开指标，避免单结果场景发多余请求。
+    if (matchedHongguo.length < 2) return undefined;
+    const targets = matchedHongguo
+      .filter(item => !formatSearchRating(item.rating)
+        && !formatSearchHeat(item)
+        && !metricsAttempted.current.has(String(item.series_id)))
+      .slice(0, 8);
+    if (!targets.length) return undefined;
+    const version = ++metricsVersion.current;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length && version === metricsVersion.current) {
+        const item = targets[cursor++];
+        const id = String(item.series_id);
+        if (metricsAttempted.current.has(id)) continue;
+        metricsAttempted.current.add(id);
+        try {
+          const data = await window.electronAPI.getPublicDetails(id);
+          if (version !== metricsVersion.current || !data?.success) continue;
+          const patch = {};
+          if (formatSearchRating(data.rating)) patch.rating = data.rating;
+          if (Number.isFinite(Number(data.like_count)) && Number(data.like_count) > 0) patch.like_count = Number(data.like_count);
+          if (Number.isFinite(Number(data.favorite_count)) && Number(data.favorite_count) > 0) patch.favorite_count = Number(data.favorite_count);
+          if (Object.keys(patch).length) {
+            setMetricsById(prev => ({ ...prev, [id]: patch }));
+          }
+        } catch {}
+      }
+    };
+    const concurrency = Math.min(2, targets.length);
+    for (let i = 0; i < concurrency; i++) void worker();
+    return () => { metricsVersion.current++; };
+  }, [active, results]);
 
   useEffect(() => {
     requestVersion.current++; pendingSearch.current = null;
@@ -470,7 +513,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         <>
           <div className="search-count">{t("找到 ")}{t(matchedCount)}{t(" 部标题匹配短剧")}{t(contentCount ? `，另有 ${contentCount} 部剧情提到该词（排在后面）` : '')}{t(fuzzyCount ? `，另有 ${fuzzyCount} 部补搜结果` : '')}{t(otherCount ? `，另有 ${otherCount} 部来源返回的其他结果（排在后面）` : '')}</div>
           <div className="search-grid">
-            {results.map((item) => (
+            {results.map((item) => {
+              const extra = metricsById[String(item.series_id)];
+              const enriched = extra ? { ...extra, ...item } : item;
+              const ratingText = formatSearchRating(enriched.rating);
+              const heatText = formatSearchHeat(enriched);
+              return (
               <div className="search-card-item" key={`${item.source}:${item.series_id}`}>
               <button
                 type="button"
@@ -490,6 +538,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                 </div>
                 <div className="search-card-body">
                   <div className="search-card-title">{item.series_title}</div>
+                  {(ratingText || heatText) && (
+                    <div className="search-card-metrics">
+                      {ratingText && <span className="badge-rating" title={t("评分")}>★ {ratingText}</span>}
+                      {heatText && <span className="badge-heat" title={t("热度")}>{heatText}</span>}
+                    </div>
+                  )}
                   <div className="search-card-sub">
                     {pickingId === item.series_id ? (
                       <>
@@ -502,7 +556,8 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
               </button>
               {onViewSeries && <button className="mobile-drama-details" disabled={pickingId !== ''} aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => pick(item, true)}>{t("详情与下载")}</button>}
               </div>
-            ))}
+              );
+            })}
           </div>
           {Object.values(more).some(state => state.hasMore) && (
             <div className="search-more">

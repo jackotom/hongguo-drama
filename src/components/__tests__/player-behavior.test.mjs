@@ -304,6 +304,7 @@ function mountSettings() {
     require(id) {
       if (id === 'react') return react;
       if (id === '../i18n') return { t: value => value, useLanguage() {} };
+      if (id === '../sidebarModules.mjs') return { writePureWatchMode: value => value === true };
       if (id === './danmakuSource.mjs') return { useDanmakuSource: () => 'official', writeDanmakuSource() {} };
       if (id === './qualityModel.mjs') return qualityModel;
       if (id === './useDialogKeyboard') return () => {};

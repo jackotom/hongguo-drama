@@ -488,3 +488,18 @@
   opacity: 0.65;
   background: transparent;
 }
+
+.sidebar-module-locked {
+  opacity: 0.52;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.sidebar-module-locked input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+.pure-watch-group {
+  padding: 16px 0;
+  gap: 8px;
+}

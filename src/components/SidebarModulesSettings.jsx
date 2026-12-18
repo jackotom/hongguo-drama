@@ -3,12 +3,13 @@ import { t, useLanguage } from '../i18n';
 import {
   SIDEBAR_MODULE_ITEMS,
   SIDEBAR_VISIBILITY_EVENT,
+  isPureWatchHiddenPage,
   readHiddenSidebarItems,
   toggleSidebarItemVisibility,
   resetHiddenSidebarItems,
 } from '../sidebarModules.mjs';
 
-export default function SidebarModulesSettings() {
+export default function SidebarModulesSettings({ pureWatchMode = false }) {
   useLanguage();
   const [hiddenItems, setHiddenItems] = useState(() => readHiddenSidebarItems());
 
@@ -45,19 +46,21 @@ export default function SidebarModulesSettings() {
       </div>
       <div className="sidebar-modules-grid">
         {SIDEBAR_MODULE_ITEMS.map((item) => {
-          const visible = !hiddenItems.has(item.id);
+          const lockedByPure = pureWatchMode && isPureWatchHiddenPage(item.id);
+          const visible = !lockedByPure && !hiddenItems.has(item.id);
           return (
             <label
               key={item.id}
-              className={`sidebar-module-item ${visible ? 'sidebar-module-on' : 'sidebar-module-off'}`}
+              className={`sidebar-module-item ${lockedByPure ? 'sidebar-module-locked' : visible ? 'sidebar-module-on' : 'sidebar-module-off'}`}
             >
               <input
                 type="checkbox"
                 checked={visible}
-                onChange={() => handleToggle(item.id)}
+                disabled={lockedByPure}
+                onChange={() => !lockedByPure && handleToggle(item.id)}
               />
               <span className="sidebar-module-name">{t(item.label)}</span>
-              <span className="sidebar-module-state">{t(visible ? '显示' : '隐藏')}</span>
+              <span className="sidebar-module-state">{t(lockedByPure ? '纯刷剧隐藏' : visible ? '显示' : '隐藏')}</span>
             </label>
           );
         })}

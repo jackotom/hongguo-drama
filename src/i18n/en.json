@@ -1951,5 +1951,18 @@
   "前往完整搜索页": "Open full search",
   "搜索超时，请重试": "Search timed out. Please try again.",
   "搜索中…": "Searching…",
-  "正在搜索…": "Searching…"
+  "正在搜索…": "Searching…",
+  "纯刷剧模式": "Pure Watch Mode",
+  "纯刷剧模式（无互动极简版）": "Pure Watch Mode (Minimal, No Social)",
+  "开启纯刷剧模式": "Enable Pure Watch Mode",
+  "默认关闭。勾选立即生效：隐藏热播推荐、沉浸刷剧、红果账号与弹幕/评论互动，仅保留本机观看记录且不触发云端同步；关闭后恢复原有设置与数据。": "Off by default. Takes effect immediately: hides Trending, Immersive Feed, Account, danmaku, and comments; keeps watch history local only with no cloud sync. Turn off to restore your previous settings and data.",
+  "纯刷剧隐藏": "Hidden in Pure Mode",
+  "热度": "Popularity",
+  "纯刷剧模式设置必须为开关值": "Pure Watch Mode setting must be a boolean",
+  "展示方式": "Display Mode",
+  "弹幕展示方式": "Danmaku display mode",
+  "滚动弹幕": "Scrolling",
+  "跟随系统减少动态": "Follow system reduced motion",
+  "静态轮换": "Static rotation",
+  "默认在上半屏滚动显示，跟随播放暂停与倍速；需要减少动态时可在上方切换静态轮换。": "Scrolls in the upper half by default, following pause and playback speed. Switch to static rotation above if you prefer reduced motion."
 }

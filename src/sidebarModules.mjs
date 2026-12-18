@@ -1,5 +1,8 @@
 export const SIDEBAR_VISIBILITY_STORAGE_KEY = 'hongguo:hidden-sidebar-items:v1';
 export const SIDEBAR_VISIBILITY_EVENT = 'hongguo-sidebar-visibility-changed';
+export const PURE_WATCH_MODE_STORAGE_KEY = 'hongguo:pure-watch-mode:v1';
+export const PURE_WATCH_HIDDEN_IDS = Object.freeze(['feed', 'immersive', 'account']);
+const PURE_WATCH_HIDDEN_SET = new Set(PURE_WATCH_HIDDEN_IDS);
 
 export const SIDEBAR_MODULE_ITEMS = [
   { id: 'browse', label: '发现短剧', group: 'main' },
@@ -77,6 +80,40 @@ export function toggleSidebarItemVisibility(id, storage) {
 
 export function resetHiddenSidebarItems(storage) {
   return writeHiddenSidebarItems([], storage);
+}
+
+export function readPureWatchMode(storage) {
+  const store = getStorage(storage);
+  if (!store) return false;
+  try {
+    return store.getItem(PURE_WATCH_MODE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writePureWatchMode(enabled, storage) {
+  const next = enabled === true;
+  const store = getStorage(storage);
+  if (store) {
+    try {
+      if (next) store.setItem(PURE_WATCH_MODE_STORAGE_KEY, '1');
+      else store.removeItem(PURE_WATCH_MODE_STORAGE_KEY);
+    } catch {}
+  }
+  return next;
+}
+
+export function isPureWatchHiddenPage(id) {
+  return typeof id === 'string' && PURE_WATCH_HIDDEN_SET.has(id);
+}
+
+export function getEffectiveHiddenSidebarItems(hiddenIds, pureWatchMode = false) {
+  const effective = sanitizeHiddenSidebarItems(hiddenIds);
+  if (pureWatchMode === true) {
+    for (const id of PURE_WATCH_HIDDEN_IDS) effective.add(id);
+  }
+  return effective;
 }
 
 export function resolveInitialPage(hiddenIds) {
