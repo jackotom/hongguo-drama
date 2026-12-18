@@ -1964,5 +1964,6 @@
   "滚动弹幕": "Scrolling",
   "跟随系统减少动态": "Follow system reduced motion",
   "静态轮换": "Static rotation",
-  "默认在上半屏滚动显示，跟随播放暂停与倍速；需要减少动态时可在上方切换静态轮换。": "Scrolls in the upper half by default, following pause and playback speed. Switch to static rotation above if you prefer reduced motion."
+  "默认在上半屏滚动显示，跟随播放暂停与倍速；需要减少动态时可在上方切换静态轮换。": "Scrolls in the upper half by default, following pause and playback speed. Switch to static rotation above if you prefer reduced motion.",
+  "2 倍速播放中": "Playing at 2x speed"
 }
