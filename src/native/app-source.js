@@ -770,6 +770,7 @@ async function fetchAppPlayUrl(vid, options = {}) {
                         settleV8Probe('skip');
                         throw error;
                     }
+                    if (empty && !allowSdk) throw error;
                     if (identityRotated || (!empty && !rejected)) throw error;
                     if (empty && Date.now() - playbackIdentityResetAt < 30000) throw error;
                     playbackDevice.resetPlaybackDevice?.();

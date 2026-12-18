@@ -293,7 +293,7 @@ test('registration and models retain separate 8s/12s budgets across route recove
     assert.equal(registrations, 1);
     assert.deepEqual(stages, [
         'registration',
-        'video-tab', 'video-tab',
+        'video-tab', 'video-tab', 'video-tab',
         'primary', 'primary',
         'alternate', 'alternate',
         'model-a', 'model-a',

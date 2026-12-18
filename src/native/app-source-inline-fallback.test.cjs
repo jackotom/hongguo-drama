@@ -26,9 +26,6 @@ function fixture(inline, fallback, { status = 200, code = 0, stringModel = false
                 registerPlaybackDevice: async () => ({ device_id: '1000000000000001', iid: '1000000000000002', cdid: 'fixture' }),
             };
             if (name === 'axios') return async config => {
-                if (new URL(config.url).pathname === '/reading/bookapi/video_tab/multi_video_model/v1/') {
-                    return { status: 200, headers: {}, data: '' };
-                }
                 calls.push(config);
                 const isFallback = config.url === fallbackUrl;
                 return { status: isFallback ? status : 200, headers: {}, data: isFallback && empty ? '' : JSON.stringify(isFallback
