@@ -153,8 +153,92 @@ function mountControls() {
     assert.equal(badge(), undefined, 'window blur must clear hold-speed badge');
     assert.equal(controls().props.holdSpeedActive, false);
     assert.equal(ui.media.playbackRate, 1.25);
+
+    // Cross-episode continuity: holding Space across auto-next episode switch preserves 2x, badge, and pure playback.
+    ui.dispatchKey('keydown', { key: ' ', code: 'Space', target: focused });
+    const holdTimer3 = [...ui.timers].find(([, timer]) => timer.delay === 300);
+    ui.timers.delete(holdTimer3[0]);
+    holdTimer3[1].fn();
+    ui.render();
+    assert.equal(ui.media.playbackRate, 2);
+    assert.ok(badge());
+    assert.equal(controls().props.holdSpeedActive, true);
+
+    ui.find(node => node.type === 'video').props.onEnded();
+    await ui.flush();
+    // Simulate browser resetting playbackRate during source handoff before metadata.
+    ui.media.playbackRate = 1;
+    ui.media.defaultPlaybackRate = 1;
+    ui.find(node => node.type === 'video').props.onRateChange({ currentTarget: ui.media });
+    ui.metadata();
+    // Simulate a late transient ratechange after metadata while still holding Space.
+    ui.media.playbackRate = 1;
+    ui.find(node => node.type === 'video').props.onRateChange({ currentTarget: ui.media });
+    ui.find(node => node.type === 'video').props.onPlaying({ currentTarget: ui.media });
+    ui.render();
+
+    assert.equal(controls().props.currentIndex, 2, 'auto-next must advance to episode 2 while holding Space');
+    assert.equal(ui.media.playbackRate, 2, 'episode 2 must continue playing at 2x without releasing Space');
+    assert.equal(ui.media.defaultPlaybackRate, 2, 'episode 2 defaultPlaybackRate must remain 2x while holding Space');
+    assert.equal(controls().props.holdSpeedActive, true, 'holdSpeedActive must remain true across episode switch');
+    assert.ok(badge(), 'upper-center 2x badge must stay visible on episode 2 while holding Space');
+
+    // Releasing Space during episode 2 restores the original preferred rate (1.25x).
+    ui.dispatchKey('keyup', { key: ' ', code: 'Space', target: focused });
+    ui.render();
+    assert.equal(ui.media.playbackRate, 1.25, 'releasing Space on episode 2 must restore original preferred speed');
+    assert.equal(controls().props.holdSpeedActive, false);
+    assert.equal(badge(), undefined);
   } finally {
     ui.unmount();
+  }
+
+  // 1b. Cross-episode continuity during online preparation (transient canPlay=false between episodes).
+  let finishOnlineEp2;
+  const onlineUi = mount({
+    local: false,
+    props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } },
+    prepare: p => p.vidIndex === 2
+      ? new Promise(resolve => { finishOnlineEp2 = resolve; })
+      : { success: true, url: `hongguo-stream://ep-${p.vidIndex}` },
+  });
+  try {
+    await onlineUi.flush(); onlineUi.metadata(); onlineUi.render();
+    const controls = () => onlineUi.find(node => node.props.videoRef && node.props.onRateChange);
+    const badge = () => onlineUi.find(node => node.props.className === 'player-hold-speed-badge');
+    const focused = { tagName: 'VIDEO', closest: () => null };
+
+    controls().props.onRateChange(1.5); onlineUi.render();
+    onlineUi.dispatchKey('keydown', { key: ' ', code: 'Space', target: focused });
+    const holdTimer = [...onlineUi.timers].find(([, timer]) => timer.delay === 300);
+    onlineUi.timers.delete(holdTimer[0]);
+    holdTimer[1].fn();
+    onlineUi.render();
+    assert.equal(onlineUi.media.playbackRate, 2);
+    assert.ok(badge());
+
+    // Episode 1 ends -> episode 2 starts preparing asynchronously.
+    onlineUi.find(node => node.type === 'video').props.onEnded();
+    await onlineUi.flush();
+    assert.equal(typeof finishOnlineEp2, 'function', 'episode 2 should be preparing online');
+    finishOnlineEp2({ success: true, url: 'hongguo-stream://ep-2' });
+    await onlineUi.flush();
+    onlineUi.metadata();
+    onlineUi.find(node => node.type === 'video').props.onPlaying({ currentTarget: onlineUi.media });
+    onlineUi.render();
+
+    assert.equal(controls().props.currentIndex, 2);
+    assert.equal(onlineUi.media.playbackRate, 2, 'online episode 2 must resume seamlessly at 2x');
+    assert.equal(controls().props.holdSpeedActive, true);
+    assert.ok(badge());
+
+    onlineUi.dispatchKey('keyup', { key: ' ', code: 'Space', target: focused });
+    onlineUi.render();
+    assert.equal(onlineUi.media.playbackRate, 1.5, 'releasing Space after online episode handoff must restore 1.5x');
+    assert.equal(controls().props.holdSpeedActive, false);
+    assert.equal(badge(), undefined);
+  } finally {
+    onlineUi.unmount();
   }
 
   // 2. PlayerControls pure-playback hiding behavior during hold-Space 2x.
