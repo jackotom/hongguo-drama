@@ -70,3 +70,118 @@ test('partial background sequel lookup keeps local candidates and exposes incomp
     assert.deepEqual(h.record().sequels.map(row => row.series_title), ['春日来信第四季']);
   } finally { h.cleanup(); }
 });
+
+test('history episode check does not re-inflate dismissed series or fail on main store 32 MB limit and clears stale limit errors', async () => {
+  const { createHistoryService } = require('../src/native/history-service');
+  const watchHistory = require('../src/native/watch-history');
+  const seriesSearch = require('../src/native/series-search');
+  const handlers = {};
+  const registry = [
+    {
+      series_id: '2000001',
+      series_title: '已移除测试剧',
+      cover: 'https://example.com/c1.jpg',
+      total: 10,
+      episodes: [],
+      dismissed: true,
+      forgotten: true,
+    },
+    {
+      series_id: '2000002',
+      series_title: '主库满载测试剧',
+      cover: 'https://example.com/c2.jpg',
+      total: 10,
+      episodes: Array.from({ length: 10 }, (_, i) => ({ vid: `v${i + 1}`, vid_index: i + 1 })),
+      dismissed: false,
+      forgotten: false,
+    },
+  ];
+  let playback = {
+    '2000001': {
+      watched: true,
+      vid_index: 5,
+      currentTime: 20,
+      updatedAt: 1000,
+      knownTotal: 10,
+      acknowledgedTotal: 10,
+      lastCheckedAt: 1,
+      lastEpisodeCheckError: '本地记录超过 32 MB 上限，请清理旧任务或剧库后重试',
+      lastCheckError: '本地记录超过 32 MB 上限，请清理旧任务或剧库后重试',
+    },
+    '2000002': {
+      watched: true,
+      vid_index: 3,
+      currentTime: 10,
+      updatedAt: 900,
+      knownTotal: 10,
+      acknowledgedTotal: 10,
+      lastCheckedAt: 1,
+    },
+  };
+  let upsertCalls = 0;
+  let saveCalls = 0;
+  const service = createHistoryService({
+    ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
+    watchHistory,
+    seriesSearch,
+    store: {
+      getPlayback: () => structuredClone(playback),
+      updatePlayback: updater => {
+        const next = structuredClone(playback);
+        const res = updater(next);
+        playback = next;
+        return res;
+      },
+    },
+    hongguo: {
+      fetchEpisodeList: async sid => ({
+        series_id: sid,
+        series_title: sid === '2000001' ? '已移除测试剧' : '主库满载测试剧',
+        episodes: Array.from({ length: 12 }, (_, i) => ({ vid: `${sid}-${i + 1}`, vid_index: i + 1 })),
+      }),
+    },
+    Notification: null,
+    getSettings: () => ({ watch_sequels_enabled: false }),
+    getSeriesRegistry: () => registry,
+    upsertSeriesRegistry: () => {
+      upsertCalls++;
+      throw Object.assign(new Error('本地记录超过 32 MB 上限，请清理旧任务或剧库后重试'), { code: 'STORE_TOO_LARGE' });
+    },
+    saveSeriesRegistry: () => {
+      saveCalls++;
+    },
+    searchAtSource: async () => ({ success: true, results: [] }),
+    send: () => {},
+    safeErrorText: msg => String(msg || ''),
+    onNotificationClick: () => {},
+  });
+
+  // Reading rows immediately clears stale 32 MB errors from previous versions and schedules re-check.
+  const initialRows = service.rows();
+  assert.equal(initialRows.find(r => r.series_id === '2000001').lastEpisodeCheckError, '');
+  assert.equal(playback['2000001'].lastEpisodeCheckError, '');
+  assert.equal(playback['2000001'].lastCheckedAt, 0);
+
+  // Checking dismissed/forgotten series updates total & playback without re-inflating episodes or calling upsertSeriesRegistry.
+  const dismissedResult = await handlers['check-watch-history-item']({}, '2000001');
+  assert.equal(dismissedResult.success, true);
+  assert.equal(dismissedResult.failed, 0);
+  assert.equal(upsertCalls, 0);
+  assert.equal(saveCalls, 1);
+  assert.deepEqual(registry[0].episodes, []);
+  assert.equal(registry[0].total, 12);
+  assert.equal(registry[0].dismissed, true);
+  assert.equal(registry[0].forgotten, true);
+  assert.equal(playback['2000001'].knownTotal, 12);
+  assert.equal(playback['2000001'].unreadEpisodes, 2);
+  assert.equal(playback['2000001'].lastEpisodeCheckError, '');
+
+  // Main store STORE_TOO_LARGE during active series sync must not fail playback episode check.
+  const activeResult = await handlers['check-watch-history-item']({}, '2000002');
+  assert.equal(activeResult.success, true);
+  assert.equal(activeResult.failed, 0);
+  assert.equal(upsertCalls, 1);
+  assert.equal(playback['2000002'].knownTotal, 12);
+  assert.equal(playback['2000002'].unreadEpisodes, 2);
+  assert.equal(playback['2000002'].lastEpisodeCheckError, '');
+});

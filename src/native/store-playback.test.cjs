@@ -174,3 +174,29 @@ test('init recovers a slightly oversized pretty-printed store instead of deadloc
   assert.deepEqual(store.getSeries().find(item => item.series_id === 'forgotten').episodes, []);
   assert.equal(store.getSeries().find(item => item.series_id === 'keep').episodes.length, 1);
 });
+
+test('flush compacts oldest active series episode caches while preserving total when compact JSON still exceeds maxBytes', t => {
+  const makeEpisodes = (prefix, count) => Array.from({ length: count }, (_, index) => ({
+    vid: `${prefix}-${index + 1}`,
+    vid_index: index + 1,
+    title: `Episode ${index + 1} ${'z'.repeat(28)}`,
+  }));
+  const f = fixture(t, 'compact-active', {
+    settings: { root: '/keep' },
+    tasks: [],
+    series: [
+      { series_id: 'oldest', series_title: 'Oldest', total: 8, updatedAt: 100, episodes: makeEpisodes('o', 8), dismissed: false, forgotten: false },
+      { series_id: 'middle', series_title: 'Middle', total: 8, updatedAt: 200, episodes: makeEpisodes('m', 8), dismissed: false, forgotten: false },
+      { series_id: 'newest', series_title: 'Newest', total: 2, updatedAt: 300, episodes: makeEpisodes('n', 2), dismissed: false, forgotten: false },
+    ],
+  });
+  store.init(f.file, { maxBytes: 1200 });
+  store.saveSeries(store.getSeries());
+  const saved = JSON.parse(fs.readFileSync(f.file, 'utf8'));
+  const oldest = saved.series.find(item => item.series_id === 'oldest');
+  const newest = saved.series.find(item => item.series_id === 'newest');
+  assert.deepEqual(oldest.episodes, []);
+  assert.equal(oldest.total, 8);
+  assert.equal(newest.episodes.length, 2);
+  assert.ok(fs.statSync(f.file).size <= 1200);
+});

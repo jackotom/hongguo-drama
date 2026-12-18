@@ -134,11 +134,46 @@ function compactSeriesList(list, { includeDismissed = false } = {}) {
     if (!item || typeof item !== 'object') continue;
     const removable = item.forgotten === true || (includeDismissed && item.dismissed === true);
     if (removable && Array.isArray(item.episodes) && item.episodes.length > 0) {
+      item.total = Math.max(Number(item.total) || 0, item.episodes.length);
       item.episodes = [];
       changed = true;
     }
   }
   return changed;
+}
+
+function compactOldestActiveSeries(payload, limitBytes) {
+  if (!Array.isArray(payload.series)) return false;
+  const candidates = payload.series
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item && typeof item === 'object' && Array.isArray(item.episodes) && item.episodes.length > 0)
+    .sort((a, b) => ((Number(a.item.updatedAt) || 0) - (Number(b.item.updatedAt) || 0)) || (b.index - a.index))
+    .map(({ item }) => item);
+  if (!candidates.length) return false;
+  let estimatedBytes = Buffer.byteLength(JSON.stringify(payload));
+  if (estimatedBytes <= limitBytes) return false;
+  let changed = false;
+  for (const item of candidates) {
+    const episodeBytes = Buffer.byteLength(JSON.stringify(item.episodes));
+    item.total = Math.max(Number(item.total) || 0, item.episodes.length);
+    item.episodes = [];
+    changed = true;
+    estimatedBytes -= Math.max(0, episodeBytes - 2);
+    if (estimatedBytes <= limitBytes) {
+      estimatedBytes = Buffer.byteLength(JSON.stringify(payload));
+      if (estimatedBytes <= limitBytes) break;
+    }
+  }
+  return changed;
+}
+
+function syncCompactedSeries(payload) {
+  if (!Array.isArray(payload?.series)) return;
+  if (Array.isArray(cache?.series)) {
+    cache.series.splice(0, cache.series.length, ...payload.series);
+  } else if (cache) {
+    cache.series = payload.series;
+  }
 }
 
 function writeStoreWithCompaction(payload) {
@@ -162,6 +197,14 @@ function writeStoreWithCompaction(payload) {
     } catch (error) {
       if (error.code !== 'STORE_TOO_LARGE') throw error;
     }
+  }
+  try {
+    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  if (compactOldestActiveSeries(payload, maxBytes)) {
+    compacted = true;
   }
   return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
 }
@@ -192,7 +235,7 @@ function loadCache() {
     if (oversizedRecovery) {
       const payload = serializableCache();
       const { serialized, compacted } = writeStoreWithCompaction(payload);
-      if (compacted && Array.isArray(payload.series)) cache.series = payload.series;
+      if (compacted) syncCompactedSeries(payload);
       durable = serialized;
       oversizedRecovery = false;
     }
@@ -225,7 +268,7 @@ function flush() {
   try {
     const payload = serializableCache();
     const { serialized, compacted } = writeStoreWithCompaction(payload);
-    if (compacted && Array.isArray(payload.series)) cache.series = payload.series;
+    if (compacted) syncCompactedSeries(payload);
     durable = serialized;
     if (writeError) {
       writeError = false;

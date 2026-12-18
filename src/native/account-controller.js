@@ -238,7 +238,7 @@ function createAccountController({
           vid_index: Number(row.vid_index),
           currentTime: Number(row.currentTime) || 0,
           duration: Number(episode?.duration) || 0,
-          total: Number(row.total) || series?.episodes?.length || Number(row.vid_index),
+          total: Number(row.total) || Number(series?.total) || series?.episodes?.length || Number(row.vid_index),
           updatedAt: Number(row.updatedAt) || 0,
         });
       }
@@ -278,7 +278,7 @@ function createAccountController({
       const sid = String(seriesId || '');
       if (!/^\d{1,30}$/.test(sid)) return { success: false, error: '官方收藏剧号无效' };
       let entry = getSeriesRegistry().find(item => String(item.series_id) === sid);
-      if (!entry) entry = upsertSeriesRegistry(await hongguo.fetchEpisodeList(sid));
+      if (!entry || !entry.episodes?.length) entry = upsertSeriesRegistry(await hongguo.fetchEpisodeList(sid));
       if (!entry || !entry.episodes?.length) return { success: false, error: '暂时无法读取这部剧的分集' };
       if (entry.dismissed) {
         entry.dismissed = false;
@@ -303,7 +303,7 @@ function createAccountController({
       }
       if (!row) return { success: false, error: 'APP 观看记录已变化，请刷新后重试' };
       let entry = getSeriesRegistry().find(item => String(item.series_id) === sid);
-      if (!entry) entry = upsertSeriesRegistry(await hongguo.fetchEpisodeList(sid));
+      if (!entry || !entry.episodes?.length) entry = upsertSeriesRegistry(await hongguo.fetchEpisodeList(sid));
       if (!entry || !entry.episodes?.length) return { success: false, error: '暂时无法读取这部剧的分集' };
       const episode = entry.episodes.find(item => String(item.vid) === String(row.episode_id))
         || (row.vid_index > 0 ? entry.episodes.find(item => Number(item.vid_index) === row.vid_index) : null);

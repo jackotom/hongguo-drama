@@ -582,6 +582,10 @@ function loadSeriesRegistry() {
 function saveSeriesRegistry() {
   invalidateSeriesProgress();
   store.saveSeries(seriesRegistry);
+  if (typeof store.getSeries === 'function') {
+    const saved = store.getSeries();
+    if (Array.isArray(saved)) seriesRegistry = saved;
+  }
 }
 
 /**
@@ -6182,7 +6186,7 @@ ipcMain.handle('get-storage-usage', async () => {
       series.push({
         series_id: target.series_id,
         series_title: target.series_title || entry?.series_title || '',
-        total: (entry?.episodes || []).length,
+        total: Number(entry?.total) || (entry?.episodes || []).length,
         files,
         bytes,
         merged,

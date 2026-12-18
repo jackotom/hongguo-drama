@@ -9,6 +9,32 @@ const EPISODE_CONCURRENCY = 2;
 const SEQUEL_CACHE_TTL = 30 * 60 * 1000;
 const SEQUEL_FAILURE_TTL = 5 * 60 * 1000;
 const SCOPES = new Set(['all', 'latest', 'unfinished', 'skip-completed-low']);
+const STALE_STORE_LIMIT_RE = /本地记录超过\s*\d+\s*MB\s*上限/;
+
+function isStaleStoreLimitError(message) {
+  return typeof message === 'string' && STALE_STORE_LIMIT_RE.test(message);
+}
+
+function clearStaleStoreLimitErrors(playbackMap) {
+  if (!playbackMap || typeof playbackMap !== 'object') return false;
+  let cleaned = false;
+  for (const record of Object.values(playbackMap)) {
+    if (!record || typeof record !== 'object') continue;
+    const staleEpisode = isStaleStoreLimitError(record.lastEpisodeCheckError);
+    const staleCheck = isStaleStoreLimitError(record.lastCheckError);
+    if (staleEpisode || staleCheck) {
+      if (staleEpisode) {
+        record.lastEpisodeCheckError = '';
+        record.lastCheckedAt = 0;
+      }
+      if (staleCheck) {
+        record.lastCheckError = record.lastSequelCheckError ? `续作检查未完成：${record.lastSequelCheckError}` : '';
+      }
+      cleaned = true;
+    }
+  }
+  return cleaned;
+}
 
 function createHistoryService({
   ipcMain,
@@ -32,7 +58,13 @@ function createHistoryService({
   const sequelCache = new Map();
 
   function rows() {
-    return watchHistory.listHistory(getSeriesRegistry(), store.getPlayback(), getSettings().watch_sequels_enabled !== false);
+    const playback = store.getPlayback();
+    if (clearStaleStoreLimitErrors(playback)) {
+      try {
+        store.updatePlayback(map => { clearStaleStoreLimitErrors(map); });
+      } catch {}
+    }
+    return watchHistory.listHistory(getSeriesRegistry(), playback, getSettings().watch_sequels_enabled !== false);
   }
 
   function options(value) {
@@ -150,6 +182,44 @@ function createHistoryService({
     }
   }
 
+  function syncCheckedSeries(currentSeries, fresh) {
+    const sid = String(currentSeries.series_id);
+    const freshTotal = Array.isArray(fresh?.episodes) ? fresh.episodes.length : 0;
+    if (!freshTotal) return;
+    const existingEpisodes = Array.isArray(currentSeries.episodes) ? currentSeries.episodes.length : 0;
+    const existingTotal = Number(currentSeries.total) || existingEpisodes;
+    const isRemoved = currentSeries.dismissed === true || currentSeries.forgotten === true;
+    try {
+      if (isRemoved || existingEpisodes === 0) {
+        const target = getSeriesRegistry().find(item => String(item.series_id) === sid);
+        if (!target) return;
+        let changed = false;
+        if (freshTotal > (Number(target.total) || 0)) {
+          target.total = freshTotal;
+          changed = true;
+        }
+        if (!target.series_title && fresh.series_title) {
+          target.series_title = fresh.series_title;
+          changed = true;
+        }
+        if (!target.cover && fresh.cover) {
+          target.cover = fresh.cover;
+          changed = true;
+        }
+        if (changed) {
+          target.updatedAt = Date.now();
+          saveSeriesRegistry();
+        }
+        return;
+      }
+      if (freshTotal > existingEpisodes || freshTotal > existingTotal) {
+        upsertSeriesRegistry(fresh);
+      }
+    } catch (error) {
+      console.warn('[History] 同步剧库分集缓存失败:', error.message);
+    }
+  }
+
   async function checkRow(row, runContext) {
     const sid = String(row.series_id);
     if (itemChecks.has(sid)) return itemChecks.get(sid);
@@ -187,19 +257,11 @@ function createHistoryService({
           rowCandidates = sequelResponse
             ? watchHistory.findSequels(currentSeries, sequelResponse.candidates || sequelResponse.results || [], latestSeason)
             : [];
-          if (fresh.episodes.length >= (currentSeries.episodes?.length || 0)) {
-            const wasDismissed = currentSeries.dismissed === true;
-            const wasForgotten = currentSeries.forgotten === true;
-            upsertSeriesRegistry(fresh);
-            if (wasDismissed) {
-              Object.assign(getSeriesRegistry().find(item => String(item.series_id) === sid), { dismissed: true, forgotten: wasForgotten });
-              saveSeriesRegistry();
-            }
-          }
           map[sid] = next;
           return true;
         });
         if (!updated) return { status: 'skipped' };
+        if (currentSeries) syncCheckedSeries(currentSeries, fresh);
         const newSequel = sequelResponse?.success === true && rowCandidates.some(item => !knownSequels.has(item.series_id));
         const settings = getSettings();
         unseenSequels = rowCandidates.filter(item => !knownSequels.has(item.series_id) && !runContext.notifiedSequelIds.has(item.series_id));
