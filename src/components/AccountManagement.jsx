@@ -554,6 +554,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         const parts = [];
         if (result.uploaded > 0) parts.push(`已上传 ${result.uploaded} 部`);
         if (result.skipped > 0) parts.push(`跳过 ${result.skipped} 部云端已是最新`);
+        if (result.unverified > 0) parts.push(`保护跳过 ${result.unverified} 部（云端记录超过 50 条，无法确认是否较新）`);
         if (result.failed > 0) parts.push(`${result.failed} 部上传失败`);
         setStatus(`本机观看记录同步完成：${parts.join('，') || '无需要更新的记录'}。`);
       }
