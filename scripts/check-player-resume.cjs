@@ -151,7 +151,7 @@ function mount({ local = false, localIndexes = [], localQuality, saved = null, t
     return event;
   };
   render();
-  return { props, render, flush, find, media, metadata, saves, prepares, transcodes, cancelled, events, timers, listenerOptions, mediaCalls, document, dispatchKey,
+  return { props, render, flush, find, media, metadata, saves, prepares, transcodes, cancelled, events, documentEvents, timers, listenerOptions, mediaCalls, document, dispatchKey,
     releases, settingsSaved, stage, scrollArea, mediaEvents,
     text: () => text(tree),
     historyUpdated: payload => [...historyListeners].forEach(listener => listener(payload)),
@@ -577,6 +577,87 @@ if (require.main === module) (async () => {
     await ui.flush();
     assert.ok(ui.button('高质量分辨率合并'), 'late success from a closed dialog must not close the new dialog');
     ui.unmount();
+  });
+  await test('timeupdate persists local progress every 5s (2.5s at fast rate) while keeping cloud sync at 15s', async () => {
+    let clock = 10_000;
+    const ui = mount({
+      episodeCount: 3,
+      saved: { vid_index: 1, currentTime: 5 },
+      now: () => clock,
+      apiOverrides: {
+        setProgressSync: async () => {},
+        getAccountStatus: async () => ({ progress: { syncId: 'sync-15s' } }),
+      },
+    });
+    try {
+      await ui.flush(); ui.metadata(); await ui.flush();
+      const localSaves = () => ui.saves.filter(save => save[3]?.syncOnly !== true);
+      const cloudSaves = () => ui.saves.filter(save => save[3]?.syncId === 'sync-15s');
+      assert.equal(localSaves().length, 1, 'initial play saves local resume position once');
+      assert.equal(cloudSaves().length, 1, 'initial play reports cloud progress once consent resolves');
+      const fireTimeUpdate = (time, advanceMs) => {
+        clock += advanceMs;
+        ui.media.currentTime = time;
+        ui.find(n => n.type === 'video').props.onTimeUpdate({ currentTarget: ui.media });
+      };
+      // 2s elapsed at 1x -> neither regular (5s) nor fast-rate (delta >= 5s) threshold met
+      fireTimeUpdate(7, 2000);
+      assert.equal(localSaves().length, 1);
+      // 5s elapsed at 1x -> local saves, cloud stays throttled (< 15s)
+      fireTimeUpdate(10, 3000);
+      assert.equal(localSaves().length, 2);
+      assert.equal(localSaves().at(-1)[2], 10);
+      assert.equal(cloudSaves().length, 1, 'local 5s save must not exceed 15s cloud sync cadence');
+      // 2.5s elapsed at 2x (delta = 5s) -> fast-rate local save fires, cloud still < 15s
+      fireTimeUpdate(15, 2500);
+      assert.equal(localSaves().length, 3);
+      assert.equal(localSaves().at(-1)[2], 15);
+      assert.equal(cloudSaves().length, 1);
+      // Total 15s elapsed since last cloud sync -> both local and cloud sync fire
+      fireTimeUpdate(25, 7500);
+      assert.equal(localSaves().length, 4);
+      assert.equal(localSaves().at(-1)[2], 25);
+      assert.equal(cloudSaves().length, 2, 'cloud sync resumes once 15s have elapsed');
+      assert.equal(cloudSaves().at(-1)[2], 25);
+    } finally { ui.unmount(); }
+  });
+  await test('debounced seek persistence, duplicate metadata preservation, visibility flush and fresh resume episode', async () => {
+    const ui = mount({
+      local: true,
+      episodeCount: 4,
+      saved: { vid_index: 3, currentTime: 44 },
+      props: { target: { seriesId: 'A', vidIndex: 1, resume: true, ts: 1 } },
+    });
+    try {
+      await ui.flush();
+      assert.equal(ui.find(n => n.type === 'video').props.src, 'file:///mock-3.mp4',
+        'resume:true must prefer persisted episode over stale row vidIndex');
+      ui.metadata();
+      assert.equal(ui.media.currentTime, 44, 'resume:true must keep persisted second');
+      const afterPlay = ui.saves.length;
+      // Duplicate loadedmetadata on the same media (e.g. floating player DOM reparenting) must keep played=true.
+      ui.media.play = async () => {};
+      ui.find(n => n.type === 'video').props.onLoadedMetadata({ currentTarget: ui.media });
+      // Rapid seeks debounce into a single save after 400ms.
+      ui.media.currentTime = 52;
+      ui.find(n => n.type === 'video').props.onSeeked({ currentTarget: ui.media });
+      ui.media.currentTime = 68;
+      ui.find(n => n.type === 'video').props.onSeeked({ currentTarget: ui.media });
+      assert.equal(ui.saves.length, afterPlay, 'rapid seeks must debounce before saving');
+      const seekTimers = [...ui.timers.entries()].filter(([, timer]) => timer.delay === 400);
+      assert.equal(seekTimers.length, 1, 'latest seek replaces the pending debounce timer');
+      ui.timers.delete(seekTimers[0][0]);
+      seekTimers[0][1].fn();
+      assert.equal(ui.saves.length, afterPlay + 1, 'debounced seek must save after duplicate loadedmetadata');
+      assert.equal(ui.saves.at(-1)[1], 3);
+      assert.equal(ui.saves.at(-1)[2], 68);
+      // Hiding the document flushes the current second immediately.
+      ui.media.currentTime = 73;
+      ui.document.visibilityState = 'hidden';
+      ui.documentEvents.get('visibilitychange')?.();
+      assert.equal(ui.saves.at(-1)[1], 3);
+      assert.equal(ui.saves.at(-1)[2], 73);
+    } finally { ui.unmount(); }
   });
   process.exitCode = failures ? 1 : 0;
 })();

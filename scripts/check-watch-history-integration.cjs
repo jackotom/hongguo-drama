@@ -291,5 +291,18 @@ async function check(name, fn) {
     await ipc('play-series', { seriesId: sid, vidIndex: 2, resume: 'true' });
     assert.equal(events.at(-1).payload.payload.resume, false);
   });
+  await check('save-playback-position broadcasts lightweight watch-history-updated only for local writes', async () => {
+    events.length = 0;
+    assert.equal((await ipc('save-playback-position', sid, 2, 18.5)).success, true);
+    assert.deepEqual(events, [{ name: 'watch-history-updated', payload: { playbackUpdated: true, seriesId: sid } }]);
+    events.length = 0;
+    assert.equal((await ipc('save-playback-position', sid, 2, 24, { syncOnly: true })).success, true);
+    assert.deepEqual(events, [], 'sync-only cloud upload must not emit a local history update');
+    assert.equal((await ipc('save-playback-position', sid, 0, -1)).success, false);
+    assert.deepEqual(events, [], 'rejected writes must not emit watch-history-updated');
+    const history = await rows();
+    assert.equal(history[0].vid_index, 2);
+    assert.equal(history[0].currentTime, 18.5);
+  });
   if (failures) process.exitCode = 1;
 })().finally(() => fs.rmSync(root, { recursive: true, force: true }));

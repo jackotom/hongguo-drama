@@ -111,6 +111,9 @@ test('idle player avoids repeated directory scans while download events and page
     }
     episodeCount = 2; listeners.get('onWatchHistoryUpdated')?.(); await poll();
     assert.ok(ui.find(node => node.props['aria-label'] === '第 2 集'), 'newly published episode must appear without reopening playback');
+    before = calls;
+    listeners.get('onWatchHistoryUpdated')?.({ playbackUpdated: true, seriesId: 'A' }); await poll();
+    assert.equal(calls, before, 'local playback position updates must not trigger episode directory rescans');
     status = 'pending'; listeners.get('onDownloadTaskAdded')?.(); await poll(); before = calls;
     await poll(); assert.equal(calls, before, 'pending download waits for events without scanning');
     status = 'failed'; retryAt = Date.now() + 60000; listeners.get('onDownloadFailed')?.(); await poll(); before = calls;
