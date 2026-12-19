@@ -977,6 +977,84 @@ const checks = [
       }
     } finally { fs.promises.copyFile = originalCopy; }
   }],
+  ['download_allow_lower_quality switch controls strict quality fallback', async () => {
+    const h = fixture({ width: 720, height: 1280, quality: '1080p' });
+    h.run('applyProxyWithTimeout = async () => {};');
+    const bad = await h.handlers['save-settings']({}, { download_allow_lower_quality: 'no' });
+    assert.equal(bad.success, false);
+    const savedOff = await h.handlers['save-settings']({}, { download_allow_lower_quality: false });
+    assert.equal(savedOff.success, true, savedOff.error);
+    await h.handlers['hongguo-download-batch']({}, payload('1080p'));
+    await h.run('executeHongguoDownload(downloadTasks[0])');
+    assert.equal(h.calls[0][2].allowLowerQuality, false);
+    assert.equal(h.saved()[0].status, 'failed');
+    assert.equal(fs.existsSync(h.saved()[0].savePath), false);
+    const savedOn = await h.handlers['save-settings']({}, { download_allow_lower_quality: true });
+    assert.equal(savedOn.success, true, savedOn.error);
+    h.calls.length = 0;
+    await h.run('executeHongguoDownload(downloadTasks[0])');
+    assert.equal(h.calls[0][2].allowLowerQuality, true);
+    assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
+    assert.equal(h.saved()[0].actualQuality, '720p');
+  }],
+  ['download_codec unifies mismatched HEVC/H.264 episodes and honors auto mode', async () => {
+    const h = fixture({ width: 1080, height: 1920, quality: '1080p' });
+    h.run('applyProxyWithTimeout = async () => {};');
+    const bad = await h.handlers['save-settings']({}, { download_codec: 'vp9' });
+    assert.equal(bad.success, false);
+    const transcodes = [];
+    h.context.testTranscodes = transcodes;
+    const originalTranscode = require('../src/native/download-codec').transcodeDownloadCodec;
+    try {
+      h.run(`
+        downloadCodec.transcodeDownloadCodec = async (opts) => {
+          testTranscodes.push({ targetCodec: opts.targetCodec, input: opts.input, output: opts.output });
+          const reservation = await opts.reserveOutput();
+          fs.writeFileSync(opts.output, Buffer.from('unified-' + opts.targetCodec));
+          testDimensions = { ...testDimensions, codec: opts.targetCodec };
+          await reservation.check();
+          return { codec: opts.targetCodec, encoder: opts.targetCodec === 'hevc' ? 'libx265' : 'libx264', size: 12 };
+        };
+      `);
+      // Default download_codec is h264: an incoming HEVC file is unified to H.264 before publish.
+      h.context.testDimensions = { w: 1080, h: 1920, duration: 12, codec: 'hevc' };
+      await h.handlers['hongguo-download-batch']({}, payload('1080p'));
+      await h.run('executeHongguoDownload(downloadTasks[0])');
+      assert.equal(h.calls[0][2].preferCodec, 'h264');
+      assert.equal(transcodes.length, 1);
+      assert.equal(transcodes[0].targetCodec, 'h264');
+      assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
+      assert.equal(fs.readFileSync(h.saved()[0].savePath, 'utf8'), 'unified-h264');
+
+      // Auto mode keeps source codec without transcoding.
+      const savedAuto = await h.handlers['save-settings']({}, { download_codec: 'auto' });
+      assert.equal(savedAuto.success, true, savedAuto.error);
+      fs.unlinkSync(h.saved()[0].savePath);
+      h.saved()[0].status = 'stopped';
+      h.context.testDimensions = { w: 1080, h: 1920, duration: 12, codec: 'hevc' };
+      await h.handlers['hongguo-download-batch']({}, payload('1080p'));
+      await h.run('executeHongguoDownload(downloadTasks[0])');
+      assert.equal(h.calls[1][2].preferCodec, '');
+      assert.equal(transcodes.length, 1);
+      assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
+
+      // HEVC mode forwards preferCodec='hevc' and unifies incoming H.264 to HEVC.
+      const savedHevc = await h.handlers['save-settings']({}, { download_codec: 'hevc' });
+      assert.equal(savedHevc.success, true, savedHevc.error);
+      fs.unlinkSync(h.saved()[0].savePath);
+      h.saved()[0].status = 'stopped';
+      h.context.testDimensions = { w: 1080, h: 1920, duration: 12, codec: 'h264' };
+      await h.handlers['hongguo-download-batch']({}, payload('1080p'));
+      await h.run('executeHongguoDownload(downloadTasks[0])');
+      assert.equal(h.calls[2][2].preferCodec, 'hevc');
+      assert.equal(transcodes.length, 2);
+      assert.equal(transcodes[1].targetCodec, 'hevc');
+      assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
+      assert.equal(fs.readFileSync(h.saved()[0].savePath, 'utf8'), 'unified-hevc');
+    } finally {
+      require('../src/native/download-codec').transcodeDownloadCodec = originalTranscode;
+    }
+  }],
 
 ];
 (async () => {

@@ -165,20 +165,23 @@ function parseSearchPage(page, pageNumber) {
   };
 }
 
-function selectStreams(playback, quality, allowLowerQuality, preferH264 = false) {
+function selectStreams(playback, quality, allowLowerQuality, preferH264 = false, preferCodec = '') {
   const requested = normalizeDownloadQuality(quality);
+  const preferHevc = !preferH264 && preferCodec === 'hevc';
   const target = requested === 'auto' ? 0 : Number(String(requested).replace(/\D/g, '')) || 0;
   const rows = (Array.isArray(playback?.streams) ? playback.streams : [])
     .filter(stream => stream && (stream.url || stream.backup_url) && !stream.dash)
     .map(stream => {
       const codec = String(stream.codec || '').toLowerCase();
+      const isH264 = ['h264', 'avc', 'avc1'].includes(codec);
+      const isHevc = ['bytevc1', 'hvc1', 'hev1', 'hevc', 'h265'].includes(codec);
       return {
         stream,
         pixels: streamPixels(stream),
         codec,
         safeUrls: [stream.url, stream.backup_url].filter(url => isSafeHttpsMediaUrl(url)),
-        codecRank: ['h264', 'avc', 'avc1'].includes(codec) ? 0
-          : ['bytevc1', 'hvc1', 'hev1', 'hevc', 'h265'].includes(codec) ? 1 : 9,
+        codecRank: isH264 ? (preferHevc ? 1 : 0)
+          : isHevc ? (preferHevc ? 0 : 1) : 9,
       };
     })
     .filter(row => row.codecRank < 9 && row.safeUrls.length > 0)
@@ -289,7 +292,7 @@ function createOpenhongguoSource({
     if (playback.protected && !/^[a-f0-9]{32}$/i.test(contentKey)) {
       throw Object.assign(new Error('openhongguo 未返回有效内容密钥'), { code: 'INVALID_RESPONSE' });
     }
-    const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true, options.preferH264 === true);
+    const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true, options.preferH264 === true, options.preferCodec || '');
     const candidates = rows.flatMap(row => candidateFrom(row.stream, playback, contentKey || null, vid));
     if (!candidates.length) throw Object.assign(new Error('openhongguo 未返回有效视频地址'), { code: 'MISSING_MODEL' });
     return { ...candidates[0], candidates };

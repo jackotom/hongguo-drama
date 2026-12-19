@@ -890,7 +890,7 @@ function streamScore(v) {
  * 解析单个 video_model JSON
  * 选流优先级：默认短边分辨率（无尺寸时用标签） > H.264 兼容性 > 像素 > 码率；preferH264 时先比较 H.264 兼容性
  */
-function parseModelVideo(vm, { preferH264 = false } = {}) {
+function parseModelVideo(vm, { preferH264 = false, preferCodec = '' } = {}) {
   if (typeof vm !== 'string') return [null, null, null];
   let vmj;
   try {
@@ -899,9 +899,10 @@ function parseModelVideo(vm, { preferH264 = false } = {}) {
     return [null, null, null];
   }
   const vl = vmj.video_list || [];
+  const preferHevc = !preferH264 && preferCodec === 'hevc';
   const rank = (codec) => {
-    if (['h264', 'avc', 'avc1'].includes(codec)) return 0;
-    if (['h265', 'h265_hvc1', 'hevc', 'hvc1', 'hev1', 'bytevc1'].includes(codec)) return 1;
+    if (['h264', 'avc', 'avc1'].includes(codec)) return preferHevc ? 1 : 0;
+    if (['h265', 'h265_hvc1', 'hevc', 'hvc1', 'hev1', 'bytevc1'].includes(codec)) return preferHevc ? 0 : 1;
     return 2;
   };
   // 比较两条流：返回 >0 表示 a 更适合播放
@@ -953,6 +954,7 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const skipWeb = (failedWebMedia.get(String(vid)) || 0) > Date.now();
     const allowLowerQuality = options.allowLowerQuality === true && quality !== 'auto';
     const preferH264 = options.preferH264 === true;
+    const preferCodec = !preferH264 && (options.preferCodec === 'h264' || options.preferCodec === 'hevc') ? options.preferCodec : '';
     const contentType = ['1001', '1004'].includes(String(options.content_type || options.contentType)) ? String(options.content_type || options.contentType) : '1004';
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : undefined;
     const sdkFresh = options.sdkFresh === true;
@@ -961,15 +963,15 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
           ? (Array.isArray(options.sourceOrder) ? options.sourceOrder.map(String).filter(id => playbackSourceOrder.SOURCE_IDS.includes(id)) : [])
           : playbackSourceOrder.normalizeSourceOrder(options.sourceOrder))
       : playbackSourceOrder.getEnabledSourceOrder();
-    const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}${preferH264 ? ':h264' : ''}:order-${sourceOrder.join('-')}`;
+    const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}${preferH264 ? ':h264' : ''}${preferCodec === 'hevc' ? ':hevc' : ''}:order-${sourceOrder.join('-')}`;
     const result = options.bypassCache === true
       ? await fetchPlayUrlFresh(
           vid, sid, skipWeb, options.signal, quality, allowLowerQuality, contentType,
-          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
+          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264, preferCodec,
         )
       : await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
           vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
-          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264,
+          options.sdkPriority === true, sdkBatchVids, sdkFresh, sourceOrder, preferH264, preferCodec,
         ), options);
     throwIfAborted(options.signal);
     // Last-resort web 360P fallback must not stay cached when App providers are enabled,
@@ -1075,7 +1077,7 @@ function meetsRequestedQuality(result, quality, preferH264 = false) {
 
 async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'auto', allowLowerQuality = false,
   contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false, sourceOrderOverride = null,
-  preferH264 = false) {
+  preferH264 = false, preferCodec = '') {
   throwIfAborted(signal);
   const sources = [];
   const requestedOrder = sourceOrderOverride || playbackSourceOrder.getEnabledSourceOrder();
@@ -1093,7 +1095,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
   const fetchApp = async (attemptSignal) => {
     try {
       return await require('./app-source').fetchAppPlayUrl(String(vid), {
-        quality, allowLowerQuality, preferH264, allowV8: true, allowSdk: false,
+        quality, allowLowerQuality, preferH264, preferCodec, allowV8: true, allowSdk: false,
         sdkPriority, contentType, signal: attemptSignal,
       });
     } catch (error) {
@@ -1112,7 +1114,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       const j = await apiCall('/novel/player/multi_video_model/preload/v1', body, 1, 6000, 0, attemptSignal);
       throwIfAborted(signal);
       const item = j?.data?.[vid] || {};
-      const [url, spadeA, codec] = parseModelVideo(item.video_model, { preferH264 });
+      const [url, spadeA, codec] = parseModelVideo(item.video_model, { preferH264, preferCodec });
       if (url) return { url, spadeA, codec, source: 'api', vid: String(vid), userAgent: UA };
       sources.push(sourceFailure('api'));
     } catch (e) {
@@ -1148,7 +1150,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       } else if (provider === 'app_race') {
         try {
           const result = await require('./app-race-source').fetchAppRacePlayUrl(String(vid), {
-            quality, allowLowerQuality, preferH264, contentType,
+            quality, allowLowerQuality, preferH264, preferCodec, contentType,
             batchVids: sdkBatchVids, bypassCache: sdkFresh === true, signal: attemptSignal,
           });
           throwIfAborted(signal);
@@ -1163,7 +1165,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       } else if (provider === 'sdk') {
         try {
           const result = await require('./app-source').fetchAppPlayUrl(String(vid), {
-            quality, allowLowerQuality, preferH264, allowV8: false, allowSdk: true,
+            quality, allowLowerQuality, preferH264, preferCodec, allowV8: false, allowSdk: true,
             preferSdk: true, parallelSdk: true, sdkPriority: sdkPriority === true,
             contentType, sdkBatchVids, sdkFresh, signal: attemptSignal,
           });
@@ -1187,7 +1189,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       } else if (provider === 'openhongguo') {
         try {
           const result = await require('./openhongguo-source').fetchPlayUrlSingle(String(vid), {
-            quality, allowLowerQuality, preferH264, signal: attemptSignal,
+            quality, allowLowerQuality, preferH264, preferCodec, signal: attemptSignal,
           });
           throwIfAborted(signal);
           const accepted = acceptOrDefer(result);

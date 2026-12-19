@@ -1083,10 +1083,13 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
     const requestedQuality = normalizeDownloadQuality(options.quality);
     const allowLowerQuality = options.allowLowerQuality === true && requestedQuality !== 'auto';
     const preferH264 = options.preferH264 === true;
+    const preferHevc = !preferH264 && options.preferCodec === 'hevc';
     if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
     const compatibleRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
         const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
-        const codecRank = ['h264', 'avc', 'avc1'].includes(codec) ? 0 : ['hevc', 'h265', 'hvc1', 'hev1', 'bytevc1'].includes(codec) ? 1 : codec === 'bytevc2' ? 2 : 3;
+        const isH264 = ['h264', 'avc', 'avc1'].includes(codec);
+        const isHevc = ['hevc', 'h265', 'hvc1', 'hev1', 'bytevc1'].includes(codec);
+        const codecRank = isH264 ? (preferHevc ? 1 : 0) : isHevc ? (preferHevc ? 0 : 1) : codec === 'bytevc2' ? 2 : 3;
         const quality = str(item.quality_desc || item.definition || item.video_meta?.definition || item.height || item.vheight);
         const meta = item.video_meta || {};
         const [width, height] = [[item.vwidth, item.vheight], [item.width, item.height], [meta.vwidth, meta.vheight], [meta.width, meta.height]]

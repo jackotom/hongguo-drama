@@ -71,7 +71,7 @@ function inspectDownloadTemporary(record, owner) {
       try {
         if (name === OWNER_FILE && markerOwned) continue;
         const stat = disk.lstatSync(file, statOptions(record.files[name]));
-        if (['input.enc.tmp', 'decoded.mp4'].includes(name) && stat.isFile() && sameIdentity(stat, record.files[name])) {
+        if (['input.enc.tmp', 'decoded.mp4', 'transcoded.mp4'].includes(name) && stat.isFile() && sameIdentity(stat, record.files[name])) {
           result.files.push({ file, identity:record.files[name], size:Number(stat.size) });
         } else {
           result.unverifiedItems++;
@@ -185,7 +185,7 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
   const marker = await fs.open(path.join(root, OWNER_FILE), 'wx', 0o600);
   try { await marker.writeFile(ownerMarker(markerToken)); } finally { await marker.close(); }
   const record = { version:2, owner, directory:root, markerToken, identity:identityOf(await fs.lstat(root, { bigint:true })), files:{} };
-  const input = path.join(root, 'input.enc.tmp'), output = path.join(root, 'decoded.mp4');
+  const input = path.join(root, 'input.enc.tmp'), output = path.join(root, 'decoded.mp4'), transcoded = path.join(root, 'transcoded.mp4');
   const reservations = new Map();
   const reserve = async file => {
     const key = path.basename(file);
@@ -202,16 +202,18 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
     reservations.clear();
     await Promise.all(openReservations.map(reserved => reserved.close().catch(() => {})));
   };
-  const removeOutput = async () => {
-    if (record.files['decoded.mp4']) {
-      const reserved = reservations.get('decoded.mp4');
-      if (!await (reserved ? reserved.remove() : removeOwnedFile(output, record.files['decoded.mp4']))) {
+  const removeNamed = async (name, file) => {
+    if (record.files[name]) {
+      const reserved = reservations.get(name);
+      if (!await (reserved ? reserved.remove() : removeOwnedFile(file, record.files[name]))) {
         throw Object.assign(new Error('下载临时文件已变化，已有文件已保留，请重试'), { code: 'EEXIST' });
       }
-      await reserved?.close(); reservations.delete('decoded.mp4');
-      delete record.files['decoded.mp4']; onChange(record);
+      await reserved?.close(); reservations.delete(name);
+      delete record.files[name]; onChange(record);
     }
   };
+  const removeOutput = () => removeNamed('decoded.mp4', output);
+  const removeTranscoded = () => removeNamed('transcoded.mp4', transcoded);
   const cleanup = async () => {
     try {
       const directoryVerified = inspectDownloadTemporary(record, owner).directoryVerified;
@@ -229,8 +231,8 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
   };
   try { onChange(record); await reserve(input); }
   catch (error) { await cleanup().catch(() => {}); throw error; }
-  return { input, output, record, reserveOutput: () => reserve(output),
-    removeOutput, close, cleanup,
+  return { input, output, transcoded, record, reserveOutput: () => reserve(output), reserveTranscoded: () => reserve(transcoded),
+    removeOutput, removeTranscoded, close, cleanup,
     checkInput: async () => {
       if (reservations.has('input.enc.tmp')) return reservations.get('input.enc.tmp').check();
       if (!record.files['input.enc.tmp'] || !await isOwnedFile(input, record.files['input.enc.tmp'])) {
@@ -240,6 +242,12 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
     checkOutput: async () => {
       if (reservations.has('decoded.mp4')) return reservations.get('decoded.mp4').check();
       if (!record.files['decoded.mp4'] || !await isOwnedFile(output, record.files['decoded.mp4'])) {
+        throw Object.assign(new Error('下载临时文件已变化，已有文件已保留，请重试'), { code: 'EEXIST' });
+      }
+    },
+    checkTranscoded: async () => {
+      if (reservations.has('transcoded.mp4')) return reservations.get('transcoded.mp4').check();
+      if (!record.files['transcoded.mp4'] || !await isOwnedFile(transcoded, record.files['transcoded.mp4'])) {
         throw Object.assign(new Error('下载临时文件已变化，已有文件已保留，请重试'), { code: 'EEXIST' });
       }
     } };

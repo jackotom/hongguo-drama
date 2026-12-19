@@ -49,6 +49,8 @@ const QUALITY_OPTIONS = require('./src/native/quality-options.json');
 const DOWNLOAD_QUALITY_OPTIONS = QUALITY_OPTIONS.filter(value => value !== 'compat');
 const { boundedSignal, throwIfAborted } = require('./src/native/request-signal');
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./src/native/download-quality');
+const downloadCodec = require('./src/native/download-codec');
+const { normalizeDownloadCodec, downloadCodecMatches, downloadCodecLabel } = downloadCodec;
 const { decryptInWorker } = require('./src/native/decrypt-worker.cjs');
 const { convertBytevc2 } = require('./src/native/bytevc2');
 const { createCompatQueue } = require('./src/native/compat-queue');
@@ -278,6 +280,8 @@ function getDefaultSettings() {
     max_concurrent: 3,
     ui_zoom: 1,
     download_quality: 'auto',
+    download_codec: 'h264',
+    download_allow_lower_quality: true,
     download_metadata: false,
     custom_sources: [],
     playback_source_order: [...playbackSourceOrder.DEFAULT_USER_SOURCE_ORDER],
@@ -381,6 +385,12 @@ function getCurrentSettings() {
   merged.fast_conversion = merged.fast_conversion === true;
   merged.lights_off_mode = merged.lights_off_mode === true;
   merged.background_compat_transcode = merged.background_compat_transcode === true;
+  if (typeof normalizeDownloadCodec === 'function') {
+    try { merged.download_codec = normalizeDownloadCodec(merged.download_codec); }
+    catch (_) { merged.download_codec = 'h264'; }
+  } else if (!['h264', 'hevc', 'auto'].includes(merged.download_codec)) {
+    merged.download_codec = 'h264';
+  }
   // 保证并发数合法
   const mc = parseInt(merged.max_concurrent, 10);
   MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 10 ? mc : 3;
@@ -1015,7 +1025,9 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     const settings = getCurrentSettings();
     // Old and retried tasks retain their original policy, independent of new defaults.
     const quality = normalizeDownloadQuality(task.downloadQuality);
-    const allowLowerQuality = quality !== 'auto' && numeric;
+    const targetCodec = normalizeDownloadCodec(task.downloadCodec ?? settings.download_codec);
+    const preferCodec = targetCodec === 'auto' ? '' : targetCodec;
+    const allowLowerQuality = quality !== 'auto' && numeric && settings.download_allow_lower_quality !== false;
     const notifyQuality = pixels => {
       const lower = allowLowerQuality && pixels > 0 && pixels < Number.parseInt(quality, 10);
       const notice = lower ? `正在下载更低质量片源：${pixels}P（原选 ${quality.toUpperCase()}）` : '';
@@ -1023,10 +1035,60 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       task.qualityNotice = notice;
       sendToRenderer('download-progress', { id, qualityNotice: notice });
     };
-    const verifyReceived = async (file, expectedDuration = 0) => {
-      const actual = await verifyDownloadQuality(file, allowLowerQuality ? 'auto' : quality, false, true, source.token, expectedDuration);
-      notifyQuality(Number.parseInt(actual, 10));
-      return actual;
+    const unifyCodecAndPublish = async (sourceFile, expectedDuration = 0, { checkSource, strictQuality = false } = {}) => {
+      const checkQuality = strictQuality || !allowLowerQuality ? quality : 'auto';
+      const actualQuality = await verifyDownloadQuality(sourceFile, checkQuality, false, true, source.token, expectedDuration);
+      if (!strictQuality) notifyQuality(Number.parseInt(actualQuality, 10));
+      const ffprobe = targetCodec !== 'auto' ? resolveFfmpeg('ffprobe') : null;
+      const probed = ffprobe ? await probeVideoInfo(ffprobe, sourceFile, undefined, false).catch(() => null) : null;
+      const actualCodec = String(probed?.codec || '').trim();
+      if (!actualCodec || downloadCodecMatches(actualCodec, targetCodec)) {
+        await checkSource?.();
+        source.token.throwIfRequested();
+        checkCustomAccess(vid);
+        await publishDownloadFile(sourceFile, finalPath);
+        return actualQuality;
+      }
+      const ffmpeg = resolveFfmpeg('ffmpeg');
+      const notice = task.qualityNotice;
+      const totalDuration = expectedDuration > 0 ? expectedDuration : Number(probed?.duration) || 0;
+      const onTranscodeProgress = (seconds, phase = 'transcoding') => {
+        if (totalDuration > 0 && seconds > 0) task.progress = Math.min(99, Math.floor(seconds / totalDuration * 100));
+        task.qualityNotice = phase === 'queued'
+          ? `视频已下载，等待其他视频统一编码为 ${downloadCodecLabel(targetCodec)}`
+          : `视频已下载，正在统一编码为 ${downloadCodecLabel(targetCodec)}（便于无损合并）`;
+        sendToRenderer('download-progress', { id, progress: task.progress, qualityNotice: task.qualityNotice });
+      };
+      try {
+        await downloadCodec.transcodeDownloadCodec({
+          executable: ffmpeg,
+          input: sourceFile,
+          output: temporary.transcoded,
+          targetCodec,
+          duration: totalDuration,
+          fastConversion: getCurrentSettings().fast_conversion,
+          cancelToken: source.token,
+          onProgress: onTranscodeProgress,
+          onPhase: phase => onTranscodeProgress(0, phase),
+          reserveOutput: temporary.reserveTranscoded,
+        });
+        const unifiedQuality = await verifyDownloadQuality(temporary.transcoded, checkQuality, false, true, source.token, expectedDuration);
+        const unifiedInfo = ffprobe ? await probeVideoInfo(ffprobe, temporary.transcoded, undefined, false).catch(() => null) : null;
+        if (unifiedInfo?.codec && !downloadCodecMatches(unifiedInfo.codec, targetCodec)) {
+          throw new Error(`统一编码校验失败：实际编码为 ${unifiedInfo.codec}，未达到 ${downloadCodecLabel(targetCodec)}`);
+        }
+        await temporary.checkTranscoded();
+        source.token.throwIfRequested();
+        checkCustomAccess(vid);
+        await publishDownloadFile(temporary.transcoded, finalPath);
+        return unifiedQuality;
+      } catch (error) {
+        await temporary.removeTranscoded().catch(() => {});
+        throw error;
+      } finally {
+        task.qualityNotice = notice || '';
+        sendToRenderer('download-progress', { id, qualityNotice: task.qualityNotice });
+      }
     };
     const root = String(settings.root || '').trim() || app.getPath('downloads');
     const downloadDir = task.customDir || seriesDownloadDir(root, hongguoInfo?.series_id, series_title);
@@ -1093,16 +1155,17 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
           finally { cached.disk.readers--; disposeOnlineDisk(cached); }
         } else await fsp.writeFile(tmpPath, cached.buffer, { mode: 0o600 });
         source.token.throwIfRequested();
-        try { task.actualQuality = await verifyDownloadQuality(tmpPath, quality, false, true, source.token); }
-        catch (_) {
+        try {
+          task.actualQuality = await unifyCodecAndPublish(tmpPath, 0, {
+            checkSource: () => temporary.checkInput(),
+            strictQuality: true,
+          });
+        } catch (error) {
           source.token.throwIfRequested();
+          if (error?.code === 'LOCAL_MEDIA_TOOL_ERROR' || error?.code === 'EEXIST' || error?.code === 'SECURITY_BLOCKED') throw error;
           rejectedCaches.add(cached);
           continue;
         }
-        await temporary.checkInput();
-        source.token.throwIfRequested();
-        checkCustomAccess(vid);
-        await publishDownloadFile(tmpPath, finalPath);
         task.receivedBytes = task.totalBytes = cached.size;
         cached.lastUsed = Date.now();
         return true;
@@ -1146,7 +1209,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         && /^\d{1,30}$/.test(String(queued.hongguoInfo?.vid || '')) && String(queued.hongguoInfo.vid) !== String(vid))
       .map(queued => String(queued.hongguoInfo.vid))].slice(0, 8) : undefined;
     if (!reusedCache) await withMediaRecovery(vid, hongguoInfo?.series_id, { playInfo: checkedPlayInfo, quality, allowLowerQuality,
-      content_type: hongguoInfo?.content_type, sdkPriority: false,
+      preferCodec, content_type: hongguoInfo?.content_type, sdkPriority: false,
       sdkBatchVids, force: true, cancelToken: source.token,
       onSourceReady: () => {
         if (numeric) clearHongguoSourceBackoff();
@@ -1165,10 +1228,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       if (needsMp4Remux(playInfo)) {
         await prepareHlsFile(playInfo,tmpPath,{cancelToken:source.token,onProgress:received => { task.receivedBytes = received; sendToRenderer('download-progress',{id,progress:0,receivedBytes:received,totalBytes:0}); }});
         releaseNetworkSlot?.();
-        task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
-        await temporary.checkInput();
-        source.token.throwIfRequested(); checkCustomAccess(vid);
-        await publishDownloadFile(tmpPath,finalPath);
+        task.actualQuality = await unifyCodecAndPublish(tmpPath, playInfo.duration, { checkSource: () => temporary.checkInput() });
         return;
       }
       const { downloadMediaToFile } = require('./src/native/parallel-download');
@@ -1215,10 +1275,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
             await temporary.reserveOutput();
             await decryptContentKeyFile(tmpPath, decodedPath, playInfo.contentKey, { cancelToken: source.token, cleanupOutput: temporary.removeOutput });
           }
-          task.actualQuality = await verifyReceived(decodedPath, playInfo.duration);
-          await temporary.checkOutput();
-          source.token.throwIfRequested();
-          await publishDownloadFile(decodedPath, finalPath);
+          task.actualQuality = await unifyCodecAndPublish(decodedPath, playInfo.duration, { checkSource: () => temporary.checkOutput() });
         } catch (error) {
           await temporary.removeOutput().catch(() => {});
           throw error;
@@ -1231,20 +1288,14 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         try {
           await temporary.reserveOutput();
           await decryptInWorker({ srcPath: tmpPath, dstPath: decodedPath, key }, { cancelToken: source.token });
-          task.actualQuality = await verifyReceived(decodedPath, playInfo.duration);
-          await temporary.checkOutput();
-          source.token.throwIfRequested();
-          await publishDownloadFile(decodedPath, finalPath);
+          task.actualQuality = await unifyCodecAndPublish(decodedPath, playInfo.duration, { checkSource: () => temporary.checkOutput() });
         }
         catch (error) {
           await temporary.removeOutput().catch(() => {});
           throw error;
         }
       } else {
-        task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
-        await temporary.checkInput();
-        source.token.throwIfRequested();
-        await publishDownloadFile(tmpPath, finalPath);
+        task.actualQuality = await unifyCodecAndPublish(tmpPath, playInfo.duration, { checkSource: () => temporary.checkInput() });
       }
     });
     task.published = true;
@@ -3818,6 +3869,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
           info = await awaitMediaOperation(hongguo.fetchPlayUrlSingle(vid, seriesId,
             { quality: options.quality, allowLowerQuality: options.allowLowerQuality,
               preferH264: options.preferH264 === true,
+              preferCodec: options.preferCodec || '',
               sdkPriority: options.sdkPriority === true,
               content_type: options.content_type,
               sdkBatchVids: !round ? options.sdkBatchVids : undefined, sdkFresh: round > 0,
@@ -5166,6 +5218,9 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
   const publicEpisodeLimit = typeof seriesRegistry === 'undefined' ? null
     : seriesRegistry.find(item => String(item.series_id) === String(seriesId))?.web_accessible_episodes ?? null;
   const downloadQuality = normalizeDownloadQuality(quality ?? settings.download_quality);
+  const downloadCodec = typeof normalizeDownloadCodec === 'function'
+    ? normalizeDownloadCodec(settings.download_codec)
+    : (['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264');
   if (/^(xifan|hema|reelshort|dramabox|custom):/.test(String(seriesId))) {
     const current = await hongguo.fetchEpisodeList(seriesId);
     episodes = episodes.map(requested => {
@@ -5259,7 +5314,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       if (!nasDestination && !dup.nasDestination && !dup.directoryIdentity && typeof dup.savePath === 'string' && fs.existsSync(path.dirname(dup.savePath)))
         dup.directoryIdentity = readDirectoryIdentity(path.dirname(dup.savePath));
       if (nasDestination) {
-        Object.assign(dup, { savePath: finalPath, customDir: downloadDir, filename, nasDestination, downloadQuality, nasWarning: '', pathConflict: false });
+        Object.assign(dup, { savePath: finalPath, customDir: downloadDir, filename, nasDestination, downloadQuality, downloadCodec, nasWarning: '', pathConflict: false });
         delete dup.nasTargets;
         if (nasReady.has(String(ep.vid)) && dup.status !== 'downloading' && !runningDownloads.has(dup.id)) {
           Object.assign(dup, { status: 'completed', progress: 100, endTime: Date.now(), fileIdentity: readFileIdentity(finalPath) });
@@ -5277,6 +5332,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
         dup.receivedBytes = 0;
         dup.totalBytes = 0;
         dup.downloadQuality = downloadQuality;
+        dup.downloadCodec = downloadCodec;
         delete dup.actualQuality;
         delete dup.error;
         if (!downloadQueue.some((t) => t.id === dup.id)) downloadQueue.push(dup);
@@ -5296,6 +5352,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       platform: 'hongguo',
       type: 'hongguo',
       downloadQuality,
+      downloadCodec,
       ...(metadataWarning ? { metadataWarning } : {}),
       ...(nasDestination ? { nasDestination } : {}),
       ...(directoryIdentity ? { directoryIdentity } : {}),
@@ -5549,7 +5606,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_codec', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -5567,6 +5624,7 @@ function applyEditableSettings(current, incoming) {
   if (Object.prototype.hasOwnProperty.call(source, 'fast_conversion') && typeof source.fast_conversion !== 'boolean') throw new Error('显卡加速设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'lights_off_mode') && typeof source.lights_off_mode !== 'boolean') throw new Error('关灯模式设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'pure_watch_mode') && typeof source.pure_watch_mode !== 'boolean') throw new Error('纯刷剧模式设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'download_allow_lower_quality') && typeof source.download_allow_lower_quality !== 'boolean') throw new Error('下载画质自动降级设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'background_compat_transcode') && typeof source.background_compat_transcode !== 'boolean') throw new Error('后台预转码设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'tray_enabled') && typeof source.tray_enabled !== 'boolean') throw new Error('托盘常驻设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'auto_next_season') && typeof source.auto_next_season !== 'boolean') throw new Error('自动检索下一季设置必须为开关值');
@@ -5747,6 +5805,9 @@ async function saveSettings(settings) {
     const wasCheckingUpdates = current.app_updates_enabled !== false;
     const merged = applyEditableSettings(current, settings);
     merged.download_quality = normalizeDownloadQuality(merged.download_quality);
+    merged.download_codec = typeof normalizeDownloadCodec === 'function'
+      ? normalizeDownloadCodec(merged.download_codec)
+      : (['h264', 'hevc', 'auto'].includes(merged.download_codec) ? merged.download_codec : 'h264');
     validateProxyDraft(merged);
     const hasPassthroughChange = Object.prototype.hasOwnProperty.call(settings || {}, 'mouse_passthrough_key')
       && merged.mouse_passthrough_key !== current.mouse_passthrough_key;
@@ -5767,6 +5828,7 @@ async function saveSettings(settings) {
     // Window/source preferences may change while the native proxy operation is pending.
     const latest = applyEditableSettings(getCurrentSettings(), settings);
     latest.download_quality = merged.download_quality;
+    latest.download_codec = merged.download_codec;
     try {
       store.saveSettings(latest, { clearProxyPassword: settings?.clear_proxy_password === true && !String(settings?.proxy_password || '') });
       playbackSourceOrder.setSourceOrder(playbackSourceOrder.normalizeUserSourceOrder(latest.playback_source_order));

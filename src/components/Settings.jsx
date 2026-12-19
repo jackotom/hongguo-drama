@@ -89,6 +89,8 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
 
   const withSettingsDefaults = value => ({
     download_quality: 'auto',
+    download_codec: 'h264',
+    download_allow_lower_quality: true,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     pure_watch_mode: false,
@@ -207,7 +209,9 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
   const toggleInstantSwitch = async (key, checked) => {
     if (!settings || instantSwitchPending.current.has(key) || savingRef.current) return;
     instantSwitchPending.current.add(key);
-    const previous = settings[key] === true;
+    const previous = key === 'download_allow_lower_quality'
+      ? settings[key] !== false
+      : settings[key] === true;
     const nextValue = !!checked;
     setSettings(prev => ({ ...prev, [key]: nextValue }));
     setInstantSwitchSaving(prev => ({ ...prev, [key]: true }));
@@ -337,7 +341,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     setSaveError('');
     try {
       // Submit only edited fields; the main process merges newer playback options.
-      const editable = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+      const editable = ['root', 'name_format', 'download_quality', 'download_codec', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
       const submitted = {};
       for (const key of editable) {
         if (!Object.hasOwn(next, key)) continue;
@@ -462,6 +466,24 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             <span className="proxy-switch-text">
               {t("开启纯刷剧模式")}
               <em>{t("默认关闭。勾选立即生效：隐藏热播推荐、沉浸刷剧、红果账号与弹幕/评论互动，仅保留本机观看记录且不触发云端同步；关闭后恢复原有设置与数据。")}</em>
+            </span>
+          </label>
+        </div>
+      </section>
+      <section className="settings-card" aria-label={t("下载画质降级")}>
+        <div className="settings-group">
+          <span className="settings-label">{t("下载画质自动降级")}</span>
+          <label className="proxy-switch-row">
+            <input
+              type="checkbox"
+              aria-label={t("允许自动降级下载低画质")}
+              checked={settings.download_allow_lower_quality !== false}
+              disabled={instantSwitchSaving.download_allow_lower_quality}
+              onChange={event => toggleInstantSwitch('download_allow_lower_quality', event.target.checked)}
+            />
+            <span className="proxy-switch-text">
+              {t("允许自动降级下载低画质")}
+              <em>{t("默认开启。勾选时，若选定清晰度暂不可用会自动降级下载更低画质并提示；关闭后严格按所选清晰度下载，未获取到对应画质时直接报错，不自动落盘低画质文件。")}</em>
             </span>
           </label>
         </div>
@@ -648,6 +670,19 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
           </select>
           <p className="settings-hint" id="default-download-quality-hint">{t("保存后用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。")}</p>
+        </div>
+
+        <div className="settings-group">
+          <label className="settings-label" htmlFor="default-download-codec">{t("下载编码统一")}</label>
+          <select id="default-download-codec" className="input-field select-field"
+            value={['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264'}
+            aria-describedby="default-download-codec-hint"
+            onChange={(event) => update('download_codec', event.target.value)}>
+            <option value="h264">{t("统一 H.264（推荐，支持全集无损合并与广泛兼容）")}</option>
+            <option value="hevc">{t("统一 HEVC（H.265，体积更小，支持全集无损合并）")}</option>
+            <option value="auto">{t("自动（保持片源原编码，不额外转码）")}</option>
+          </select>
+          <p className="settings-hint" id="default-download-codec-hint">{t("默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。")}</p>
         </div>
 
         <div className="settings-group">

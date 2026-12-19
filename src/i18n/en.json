@@ -1979,5 +1979,16 @@
   " 秒后自动继续": "s automatically",
   "正在转码/后处理 ": "Transcoding / post-processing ",
   " · 转码/后处理 ": " · Post-processing ",
-  "点「继续全部」可立即恢复下载": "Click \"Resume All\" to resume immediately"
+  "点「继续全部」可立即恢复下载": "Click \"Resume All\" to resume immediately",
+  "下载画质降级": "Download Quality Fallback",
+  "下载画质自动降级": "Automatic Download Quality Fallback",
+  "允许自动降级下载低画质": "Allow automatic fallback to lower quality",
+  "默认开启。勾选时，若选定清晰度暂不可用会自动降级下载更低画质并提示；关闭后严格按所选清晰度下载，未获取到对应画质时直接报错，不自动落盘低画质文件。": "On by default. When enabled, downloads automatically fall back to a lower available quality with a notice if the selected tier is unavailable; when disabled, downloads strictly require the selected quality and fail instead of saving a lower-quality file.",
+  "下载画质自动降级设置必须为开关值": "Automatic download quality fallback setting must be a boolean",
+  "下载编码统一": "Unified Download Codec",
+  "统一 H.264（推荐，支持全集无损合并与广泛兼容）": "Unified H.264 (Recommended — enables lossless merge & broad compatibility)",
+  "统一 HEVC（H.265，体积更小，支持全集无损合并）": "Unified HEVC (H.265 — smaller size, enables lossless merge)",
+  "自动（保持片源原编码，不额外转码）": "Auto (Keep original source codec without transcoding)",
+  "默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。": "Unified H.264 by default: prefers direct streams in the target codec and only transcodes mismatched episodes locally so all episodes share one codec for lossless merging.",
+  "下载编码设置无效，请选择统一 H.264、统一 HEVC 或自动": "Invalid download codec setting; choose Unified H.264, Unified HEVC, or Auto"
 }

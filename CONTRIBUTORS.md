@@ -1,6 +1,11 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.0.3 社区贡献与问题反馈致谢（2026-12-19）
+
+- **[@whieeeeee](https://github.com/whieeeeee)**：提交 [PR #276](https://github.com/jackotom/hongguo-drama/pull/276)（修复观看记录集数与播放进度滞后）、[PR #277](https://github.com/jackotom/hongguo-drama/pull/277)（统一播放器控制栏弹出面板视觉框架并修复更多选项横向溢出）、[PR #278](https://github.com/jackotom/hongguo-drama/pull/278)（关闭弹幕时隐藏发送弹幕输入框）与 [PR #279](https://github.com/jackotom/hongguo-drama/pull/279)（移除视频层上方 `backdrop-filter` 避免自动 HDR 画面闪动），并附完整回归校验；合并记录保留其全部原始提交。
+- **[@hszgsj](https://github.com/hszgsj)**：提交 [Issue #275](https://github.com/jackotom/hongguo-drama/issues/275)，反馈同剧下载分集混杂 H.264 与 HEVC 导致无法无损合并的问题。
+
 ## 社区播放器体验贡献致谢（2026-12-19）
 
 - **[@whieeeeee](https://github.com/whieeeeee)**：提交 [PR #272](https://github.com/jackotom/hongguo-drama/pull/272)（长按空格纯净 2× 播放隐藏控制栏、中上部半透明 2× 标志与跨集衔接）、[PR #273](https://github.com/jackotom/hongguo-drama/pull/273)（去除加载与缓冲全屏灰罩改为中部紧凑小标识）与 [PR #274](https://github.com/jackotom/hongguo-drama/pull/274)（播放控制栏倍速按钮弹出菜单与微调控制），并附完整回归校验与多语系翻译；合并记录保留其全部原始提交。
