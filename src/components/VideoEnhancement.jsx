@@ -57,26 +57,27 @@ export function useVideoEnhancement(gpuState) {
 export function VideoEnhancementControls({ enhancement, available = true }) {
   useLanguage();
   const { mode, strength, anime4kRequiresOptIn, anime4kSuspended, update, status, saveError } = enhancement;
-  return <div className="video-enhancement-settings">
-    <label>{t("画质增强")}<select aria-label={t("画质增强")} value={mode} disabled={!available} onChange={event => update({ mode: event.target.value })}>
+  return <div className="player-popover-section video-enhancement-settings">
+    <label className="player-popover-row"><span>{t("画质增强")}</span><select aria-label={t("画质增强")} value={mode} disabled={!available} onChange={event => update({ mode: event.target.value })}>
         <option value="original">{t("原画")}</option>
         <option value="sharpen">{t("锐化")}</option>
         <option value="anime4k" disabled={anime4kSuspended}>Anime4K 2×</option>
       </select>
     </label>
-    {mode === 'sharpen' && <label className="video-enhancement-strength">{t("锐化强度")}<input aria-label={t("锐化强度")} type="range" min="0" max="100" step="5" value={strength}
+    {mode === 'sharpen' && <label className="player-popover-range video-enhancement-strength">
+      <span className="player-popover-range-head"><span>{t("锐化强度")}</span><output>{strength}%</output></span>
+      <input aria-label={t("锐化强度")} type="range" min="0" max="100" step="5" value={strength}
         disabled={!available} onChange={event => update({ strength: Number(event.target.value) })} />
-      <output>{strength}%</output>
     </label>}
-    <p className="video-enhancement-note">{t("只增强播放画面，下载文件保持原画。")}</p>
+    <p className="player-popover-note video-enhancement-note">{t("只增强播放画面，下载文件保持原画。")}</p>
     {anime4kSuspended ? (
-      <p className="video-enhancement-note enhancement-error" role="status">{t("显卡发生异常，重启应用后可重新开启 Anime4K。")}</p>
+      <p className="player-popover-note video-enhancement-note enhancement-error" role="status">{t("显卡发生异常，重启应用后可重新开启 Anime4K。")}</p>
     ) : anime4kRequiresOptIn && (
-      <p className="video-enhancement-note">{t("此 macOS 版本需手动开启 Anime4K，仅在本次运行生效，可能导致显卡进程异常。")}</p>
+      <p className="player-popover-note video-enhancement-note">{t("此 macOS 版本需手动开启 Anime4K，仅在本次运行生效，可能导致显卡进程异常。")}</p>
     )}
-    {mode === 'anime4k' && <p className="video-enhancement-note">{t("适合动漫；支持 1080p 及以下片源，真人画面可能偏平滑。")}</p>}
-    {status.message && <p className={`video-enhancement-note ${status.state === 'error' ? 'enhancement-error' : ''}`} role="status">{t(status.message)}</p>}
-    {saveError && <p className="video-enhancement-note" role="status">{t("设置未能保存，下次打开可能恢复默认。")}</p>}
+    {mode === 'anime4k' && <p className="player-popover-note video-enhancement-note">{t("适合动漫；支持 1080p 及以下片源，真人画面可能偏平滑。")}</p>}
+    {status.message && <p className={`player-popover-note video-enhancement-note ${status.state === 'error' ? 'enhancement-error' : ''}`} role="status">{t(status.message)}</p>}
+    {saveError && <p className="player-popover-note video-enhancement-note" role="status">{t("设置未能保存，下次打开可能恢复默认。")}</p>}
   </div>;
 }
 

@@ -750,7 +750,7 @@
 .layout-portrait .player-stage:not(:fullscreen) .player-controls-row { flex-wrap: wrap; gap: 3px; }
 .layout-portrait .player-stage:not(:fullscreen) .player-controls-volume input { width: 42px; }
 .layout-portrait .player-stage:not(:fullscreen) .player-controls-time { flex: 1; }
-.layout-portrait .player-stage:not(:fullscreen) .player-controls-menu { position: fixed; bottom: 24px; right: 16px; z-index: 20; }
+.layout-portrait .player-stage:not(:fullscreen) .player-controls-menu { position: fixed; bottom: 24px; right: 12px; width: min(304px, calc(100vw - 24px)); max-width: calc(100vw - 24px); z-index: 35; }
 @media (max-width: 480px) {
   .layout-portrait .player-viewing-layout { grid-template-columns: minmax(0, 1fr) 102px; gap: 8px; }
 }
