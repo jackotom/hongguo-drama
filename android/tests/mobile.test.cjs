@@ -227,10 +227,10 @@ test('手机播放器常用倍速直接选择，选集复用底部面板；桌�
   const mobile = renderToStaticMarkup(React.createElement(context.module.exports.default, props));
   assert.match(mobile, /<select[^>]*aria-label="播放速度"/);
   assert.match(mobile, /value="1.75" selected=""/);
-  assert.doesNotMatch(mobile, /增加播放速度/);
+  assert.doesNotMatch(mobile, /aria-label="倍速选择"/);
   context.window.electronAPI.platform = 'darwin';
   const desktop = renderToStaticMarkup(React.createElement(context.module.exports.default, props));
-  assert.match(desktop, /增加播放速度/);
+  assert.match(desktop, /aria-label="倍速选择"/);
 });
 
 test('共享MP4重建：前置索引调整媒体偏移，尾置索引保留原偏移', () => {
