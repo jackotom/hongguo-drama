@@ -207,6 +207,7 @@ const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/compon
   find('播放速度').props.onChange({ target: { value: '4' } }); assert.equal(selectedRate, 4);
   documentListeners.get('keydown')({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); render(); assert.equal(find('播放速度'), undefined);
   find('更多播放选项').props.onClick(); render(); documentListeners.get('pointerdown')({ target: {} }); render(); assert.equal(find('播放速度'), undefined);
+  find('更多播放选项').props.onClick(); render(); assert.ok(find('播放选项').props.className.includes('player-controls-popover'), 'options dialog shares .player-controls-popover class'); find('关闭').props.onClick(); render(); assert.equal(find('播放选项'), undefined, 'options dialog close button closes menu');
   await find('全屏').props.onClick(); render(); assert.equal(fullscreenCalls, 1); assert.ok(find('退出全屏'));
   props.seriesTitle = '测试剧'; props.currentIndex = 1;
   props.episodes = [{ vid_index: 1 }, { vid_index: 2 }, { vid_index: 3, locked: true }];
@@ -638,10 +639,30 @@ const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/compon
       'a native pause carrying ended must recover when the ended event is missing');
   } finally { pausedEnd.unmount(); }
   const controlsCss = fs.readFileSync(path.join(__dirname, '../src/components/PlayerControls.css'), 'utf8');
+  const danmakuCss = fs.readFileSync(path.join(__dirname, '../src/components/CommentDanmaku.css'), 'utf8');
+  const controlsSource = fs.readFileSync(path.join(__dirname, '../src/components/PlayerControls.jsx'), 'utf8');
+  const danmakuSource = fs.readFileSync(path.join(__dirname, '../src/components/CommentDanmaku.jsx'), 'utf8');
   assert.match(controlsCss, /\.player-quality-anchor\s*\{\s*display:\s*inline-flex;\s*\}/,
     'ordinary playback quality anchor must not establish a narrow containing block');
   assert.match(controlsCss, /\.player-controls-immersive \.player-quality-anchor\s*\{\s*position:\s*relative;\s*\}/,
     'immersive playback retains its anchored popover');
+  assert.match(controlsCss, /\.player-controls-options\s*\{\s*display:\s*inline-flex;\s*align-items:\s*center;\s*\}/,
+    'options trigger wrapper must not create a narrow containing block for the options popover');
+  const sharedPopoverRule = controlsCss.match(/\.player-controls \.player-controls-popover\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.ok(sharedPopoverRule, 'PlayerControls.css must define shared .player-controls .player-controls-popover framework');
+  assert.match(sharedPopoverRule, /overflow-x:\s*hidden;/, 'shared popover framework must prevent horizontal scrollbars');
+  assert.match(sharedPopoverRule, /color-scheme:\s*dark;/, 'shared dark popover framework must theme native controls for dark surfaces');
+  assert.doesNotMatch(sharedPopoverRule, /backdrop-filter\s*:/, 'shared popover framework must not use backdrop-filter over video');
+  const optionsMenuRule = controlsCss.match(/\.player-controls \.player-controls-menu\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.ok(optionsMenuRule, 'PlayerControls.css must style .player-controls-menu');
+  assert.match(optionsMenuRule, /overflow-x:\s*hidden;/, 'options menu must forbid horizontal scrollbars');
+  assert.doesNotMatch(optionsMenuRule, /backdrop-filter\s*:/, 'options menu must not use backdrop-filter over video');
+  assert.doesNotMatch(danmakuCss, /backdrop-filter\s*:/, 'danmaku settings popover must not use backdrop-filter over video');
+  assert.match(controlsSource, /className="player-controls-popover player-controls-menu"/, 'options menu must share .player-controls-popover framework');
+  assert.match(controlsSource, /className="player-controls-popover player-quality-popover"/, 'quality popover must share .player-controls-popover framework');
+  assert.match(controlsSource, /className="player-controls-popover player-episode-popover"/, 'episode popover must share .player-controls-popover framework');
+  assert.match(controlsSource, /className="player-controls-popover player-rate-popover"/, 'rate popover must share .player-controls-popover framework');
+  assert.match(danmakuSource, /className="player-controls-popover danmaku-settings"/, 'danmaku settings must share .player-controls-popover framework');
   const ratePopoverRule = controlsCss.match(/\.player-rate-popover\s*\{[\s\S]*?\}/)?.[0] || '';
   assert.ok(ratePopoverRule, 'PlayerControls.css must style .player-rate-popover');
   assert.doesNotMatch(ratePopoverRule, /backdrop-filter\s*:/, 'speed popover must not use backdrop-filter over video');
