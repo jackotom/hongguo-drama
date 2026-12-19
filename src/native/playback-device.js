@@ -10,12 +10,112 @@ const { abortError, throwIfAborted, boundedSignal, networkFailure, withAbort, cr
 
 const REGISTER_URL = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
 const KDF_SALT = Buffer.from('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58', 'hex');
+
+const DEVICE_PROFILES = Object.freeze([
+    Object.freeze({
+        id: 'redmi-25053rt47c',
+        device_model: '25053RT47C',
+        device_brand: 'Redmi',
+        device_manufacturer: 'Redmi',
+        os_version: '16',
+        os_api: 36,
+        density_dpi: 520,
+        resolution: '1280x2772',
+        rom: 'eng.root.20231116.160340',
+        rom_version: 'W528JS release-keys',
+        build_id: 'BP2A.250605.031.A3',
+    }),
+    Object.freeze({
+        id: 'xiaomi-24117rk2cc',
+        device_model: '24117RK2CC',
+        device_brand: 'Xiaomi',
+        device_manufacturer: 'Xiaomi',
+        os_version: '15',
+        os_api: 35,
+        density_dpi: 480,
+        resolution: '1440x3200',
+        rom: 'V816.0.12.0.VOKCNXM',
+        rom_version: 'AQ3A.240829.003 release-keys',
+        build_id: 'AQ3A.240829.003',
+    }),
+    Object.freeze({
+        id: 'oppo-pkb110',
+        device_model: 'PKB110',
+        device_brand: 'OPPO',
+        device_manufacturer: 'OPPO',
+        os_version: '15',
+        os_api: 35,
+        density_dpi: 480,
+        resolution: '1264x2780',
+        rom: 'PKB110_15.0.0.401',
+        rom_version: 'AP3A.240617.008 release-keys',
+        build_id: 'AP3A.240617.008',
+    }),
+    Object.freeze({
+        id: 'vivo-v2405a',
+        device_model: 'V2405A',
+        device_brand: 'vivo',
+        device_manufacturer: 'vivo',
+        os_version: '15',
+        os_api: 35,
+        density_dpi: 480,
+        resolution: '1260x2800',
+        rom: 'PD2405_A_15.0.9.5',
+        rom_version: 'AP3A.240905.015 release-keys',
+        build_id: 'AP3A.240905.015',
+    }),
+    Object.freeze({
+        id: 'honor-ptp-an10',
+        device_model: 'PTP-AN10',
+        device_brand: 'HONOR',
+        device_manufacturer: 'HONOR',
+        os_version: '15',
+        os_api: 35,
+        density_dpi: 480,
+        resolution: '1280x2800',
+        rom: 'MagicOS 9.0.0.145',
+        rom_version: 'HONORPTP-AN10 release-keys',
+        build_id: 'HONORPTP-AN10',
+    }),
+    Object.freeze({
+        id: 'oneplus-pjz110',
+        device_model: 'PJZ110',
+        device_brand: 'OnePlus',
+        device_manufacturer: 'OnePlus',
+        os_version: '15',
+        os_api: 35,
+        density_dpi: 560,
+        resolution: '1440x3168',
+        rom: 'PJZ110_15.0.0.305',
+        rom_version: 'AP3A.240617.008 release-keys',
+        build_id: 'AP3A.240617.008',
+    }),
+]);
+
+let profileCursor = 0;
+const identityProfiles = new WeakMap();
 let registration;
 let registrationState = null;
 let retryAfter = 0;
 let registrationRetryAfter = 0;
 let lastRegistrationFailure;
 let lastNetworkFailure;
+
+function getCurrentDeviceProfile() {
+    return DEVICE_PROFILES[profileCursor % DEVICE_PROFILES.length];
+}
+
+function getDeviceProfileForIdentity(identity) {
+    if (identity && typeof identity === 'object' && identityProfiles.has(identity)) {
+        return identityProfiles.get(identity);
+    }
+    return getCurrentDeviceProfile();
+}
+
+function rotateDeviceProfile() {
+    profileCursor = (profileCursor + 1) % DEVICE_PROFILES.length;
+    return getCurrentDeviceProfile();
+}
 
 function responseId(response, name) {
     const preferred = response?.[`${name}_str`];
@@ -24,12 +124,13 @@ function responseId(response, name) {
     return typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value) ? value : '';
 }
 
-async function registerPlaybackDevice(requestJson, { signal } = {}) {
+async function registerPlaybackDevice(requestJson, { signal, profile = null, rotate = false } = {}) {
     throwIfAborted(signal);
     if (Date.now() < registrationRetryAfter) throw Object.assign(new Error('匿名播放设备注册失败，请检查网络，10 秒后重试'), {
         code: 'DEVICE_REGISTRATION_FAILED', registrationFailure: lastRegistrationFailure,
         ...(lastNetworkFailure ? { networkFailure: lastNetworkFailure } : {}),
     });
+    const activeProfile = profile || (rotate ? rotateDeviceProfile() : getCurrentDeviceProfile());
     const request = boundedSignal(signal, 8000);
     try {
             throwIfAborted(request.signal);
@@ -39,12 +140,17 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
                 display_name: '红果免费短剧', update_version_code: 73932, manifest_version_code: 73932,
                 app_version_minor: '7.3.9.32', aid: 8662, channel: 'update_64', package: 'com.phoenix.read',
                 app_version: '7.3.9.32', version_code: 73932, sdk_version: '3.7.0-rc.34-fanqie-xiaoshuo',
-                sdk_target_version: 29, git_hash: '3a88f4e', os: 'Android', os_version: '16', os_api: 36,
-                device_model: '25053RT47C', device_brand: 'Redmi', device_manufacturer: 'Redmi',
-                cpu_abi: 'arm64-v8a', release_build: 'b5e187f', density_dpi: 520, display_density: 'mdpi',
-                resolution: '1280x2772', language: 'zh', timezone: 8, access: 'wifi', not_request_sender: 0,
-                carrier: 'CHINA MOBILE', mcc_mnc: '46000', rom: 'eng.root.20231116.160340',
-                rom_version: 'W528JS release-keys', cdid,
+                sdk_target_version: 29, git_hash: '3a88f4e', os: 'Android',
+                os_version: activeProfile.os_version, os_api: activeProfile.os_api,
+                device_model: activeProfile.device_model,
+                device_brand: activeProfile.device_brand,
+                device_manufacturer: activeProfile.device_manufacturer,
+                cpu_abi: 'arm64-v8a', release_build: 'b5e187f',
+                density_dpi: activeProfile.density_dpi, display_density: 'mdpi',
+                resolution: activeProfile.resolution, language: 'zh', timezone: 8, access: 'wifi', not_request_sender: 0,
+                carrier: 'CHINA MOBILE', mcc_mnc: '46000',
+                rom: activeProfile.rom,
+                rom_version: activeProfile.rom_version, cdid,
                 sig_hash: '56a962410c494bbaf0b58dba20cae56f', openudid: crypto.randomBytes(8).toString('hex'),
                 clientudid: crypto.randomUUID(), ipv6_list: [], region: 'CN', tz_name: 'Asia/Shanghai',
                 tz_offset: 28800, sim_region: 'cn', sim_serial_number: [], oaid_may_support: false,
@@ -63,7 +169,7 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             const response = await requestJson(REGISTER_URL, {
                 method: 'POST',
                 headers: {
-                    'User-Agent': 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)',
+                    'User-Agent': `com.phoenix.read/72232 (Linux; U; Android ${activeProfile.os_version}; zh_CN; ${activeProfile.device_model}; Build/${activeProfile.build_id})`,
                     Accept: 'application/json', 'Content-Type': 'application/octet-stream;tt-data=a',
                     'log-encode-type': 'gzip', 'x-ss-dp': '8662', 'x-ss-req-ticket': String(now),
                     'x-vc-bdturing-sdk-version': '4.0.3.cn', lc: '101', 'sdk-version': '2',
@@ -78,7 +184,9 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             if (Number(response?.code ?? response?.Code ?? 0) !== 0) throw Object.assign(new Error('Registration rejected'), { code: 'BUSINESS_REJECTED' });
             if (!device_id || !iid) throw Object.assign(new Error('Invalid registration'), { code: 'INVALID_RESPONSE' });
         registrationRetryAfter = 0;
-        return Object.freeze({ device_id, iid, cdid });
+        const identity = Object.freeze({ device_id, iid, cdid });
+        identityProfiles.set(identity, activeProfile);
+        return identity;
     } catch (error) {
         if (request.signal.aborted) error = abortError(request.signal);
         if (error?.code === 'ERR_CANCELED') throw abortError();
@@ -147,7 +255,7 @@ function getPlaybackDevice(requestJson, { signal } = {}) {
     });
 }
 
-function resetPlaybackDevice() {
+function resetPlaybackDevice({ rotateProfile = true } = {}) {
     registrationState?.controller?.abort();
     registration = undefined;
     registrationState = null;
@@ -155,6 +263,15 @@ function resetPlaybackDevice() {
     registrationRetryAfter = 0;
     lastRegistrationFailure = undefined;
     lastNetworkFailure = undefined;
+    if (rotateProfile) rotateDeviceProfile();
 }
 
-module.exports = { getPlaybackDevice, registerPlaybackDevice, resetPlaybackDevice };
+module.exports = {
+    DEVICE_PROFILES,
+    getCurrentDeviceProfile,
+    getDeviceProfileForIdentity,
+    rotateDeviceProfile,
+    getPlaybackDevice,
+    registerPlaybackDevice,
+    resetPlaybackDevice,
+};

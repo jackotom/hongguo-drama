@@ -109,18 +109,20 @@ function createHostPicker({
 }
 
 function createSpareDevicePool({
-  registerDevice = (requestJson, opts) => playbackDevice.registerPlaybackDevice(requestJson, opts),
+  registerDevice = (requestJson, opts) => playbackDevice.registerPlaybackDevice(requestJson, { ...opts, rotate: true }),
   requestJson = appSource.requestJson,
   maxDevices = DEFAULT_MAX_DEVICES,
   registerPacingMs = DEFAULT_REGISTER_PACING_MS,
   cooldownMs = DEFAULT_DEVICE_COOLDOWN_MS,
+  evictAfterHardFails = 2,
   now = () => Date.now(),
 } = {}) {
   const slots = [];
   let inFlightReg = null;
   let lastRegisterAt = 0;
 
-  const isHealthy = (slot, ts) => slot && slot.identity && slot.cooldownUntil <= ts;
+  const isHealthy = (slot, ts) => slot && !slot.evicted && slot.identity && slot.cooldownUntil <= ts;
+  const activeCount = () => slots.filter(slot => slot && !slot.evicted).length;
 
   const acquire = async ({ preferSlot = -1, excludeIndices = new Set(), signal } = {}) => {
     throwIfAborted(signal);
@@ -136,50 +138,69 @@ function createSpareDevicePool({
         return { slotIndex: i, identity: slots[i].identity };
       }
     }
-    const canRegisterMore = slots.length < maxDevices && (slots.length === 0 || (ts - lastRegisterAt) >= registerPacingMs);
+    const evictedIdx = slots.findIndex(slot => slot?.evicted);
+    const canRegisterMore = (activeCount() < maxDevices || evictedIdx >= 0)
+      && (activeCount() === 0 || (ts - lastRegisterAt) >= registerPacingMs);
     if (canRegisterMore) {
       if (!inFlightReg) {
         lastRegisterAt = ts;
         inFlightReg = Promise.resolve()
           .then(() => registerDevice(requestJson, { signal }))
           .then((identity) => {
+            const nextSlot = { identity, cooldownUntil: 0, failCount: 0, evicted: false, lastUsedAt: now() };
+            const reuseIndex = slots.findIndex(slot => slot?.evicted);
+            if (reuseIndex >= 0) {
+              slots[reuseIndex] = nextSlot;
+              return { slotIndex: reuseIndex, identity };
+            }
             const slotIndex = slots.length;
-            slots.push({ identity, cooldownUntil: 0, failCount: 0, lastUsedAt: now() });
+            slots.push(nextSlot);
             return { slotIndex, identity };
           })
           .finally(() => { inFlightReg = null; });
       }
       return await inFlightReg;
     }
-    // Fall back to the least-recently-cooled device if all slots are cooling or pacing.
+    // Fall back to the least-recently-cooled non-evicted device if all slots are cooling or pacing.
     const candidates = slots
       .map((slot, slotIndex) => ({ slot, slotIndex }))
-      .filter(item => !excludeIndices.has(item.slotIndex))
+      .filter(item => item.slot && !item.slot.evicted && !excludeIndices.has(item.slotIndex))
       .sort((a, b) => a.slot.cooldownUntil - b.slot.cooldownUntil);
     if (candidates.length > 0) {
       candidates[0].slot.lastUsedAt = ts;
       return { slotIndex: candidates[0].slotIndex, identity: candidates[0].slot.identity };
     }
-    if (slots.length > 0) {
-      slots[0].lastUsedAt = ts;
-      return { slotIndex: 0, identity: slots[0].identity };
+    const anyLive = slots.findIndex(slot => slot && !slot.evicted);
+    if (anyLive >= 0) {
+      slots[anyLive].lastUsedAt = ts;
+      return { slotIndex: anyLive, identity: slots[anyLive].identity };
     }
     const identity = await registerDevice(requestJson, { signal });
-    slots.push({ identity, cooldownUntil: 0, failCount: 0, lastUsedAt: now() });
+    const nextSlot = { identity, cooldownUntil: 0, failCount: 0, evicted: false, lastUsedAt: now() };
+    if (slots.length > 0) {
+      slots[0] = nextSlot;
+      return { slotIndex: 0, identity };
+    }
+    slots.push(nextSlot);
     return { slotIndex: 0, identity };
   };
 
   const markGood = (slotIndex) => {
     const slot = slots[slotIndex];
-    if (!slot) return;
+    if (!slot || slot.evicted) return;
     slot.failCount = 0;
     slot.cooldownUntil = 0;
   };
 
   const markBad = (slotIndex, { hard = false } = {}) => {
     const slot = slots[slotIndex];
-    if (!slot) return;
+    if (!slot || slot.evicted) return;
     slot.failCount += 1;
+    if (hard && slot.failCount >= evictAfterHardFails) {
+      slot.evicted = true;
+      slot.cooldownUntil = now() + cooldownMs;
+      return;
+    }
     slot.cooldownUntil = now() + (hard ? cooldownMs : Math.round(cooldownMs / 2));
   };
 
@@ -189,7 +210,7 @@ function createSpareDevicePool({
     lastRegisterAt = 0;
   };
 
-  return { acquire, markGood, markBad, reset, size: () => slots.length };
+  return { acquire, markGood, markBad, reset, size: () => activeCount() };
 }
 
 function createAppRaceSource({
@@ -197,7 +218,7 @@ function createAppRaceSource({
   requestJson = appSource.requestJson,
   resolveAppPlayModel = appSource.resolveAppPlayModel,
   jsonBody = appSource.jsonBody,
-  registerDevice = (reqJson, opts) => playbackDevice.registerPlaybackDevice(reqJson, opts),
+  registerDevice = (reqJson, opts) => playbackDevice.registerPlaybackDevice(reqJson, { ...opts, rotate: true }),
   edgeHosts = DEFAULT_EDGE_HOSTS,
   preloadHosts = PRELOAD_EDGE_HOSTS,
   routeKinds = DEFAULT_ROUTE_KINDS,

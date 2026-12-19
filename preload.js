@@ -326,6 +326,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 一键诊断、修复、断链重连与 SQLite 待同步队列
   relinkDownloads: (customDir) => ipcRenderer.invoke('relink-downloads', customDir),
   diagnoseLocalPlay: () => ipcRenderer.invoke('diagnose-local-play'),
+  rotateDeviceFingerprint: () => ipcRenderer.invoke('rotate-device-fingerprint'),
   fixLoopbackProxy: () => ipcRenderer.invoke('fix-loopback-proxy'),
   openFirewallSettings: () => ipcRenderer.invoke('open-firewall-settings'),
   getHevcCache: () => ipcRenderer.invoke('hevc-cache-get'),

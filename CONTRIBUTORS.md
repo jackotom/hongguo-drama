@@ -1,6 +1,10 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 社区播放器体验贡献致谢（2026-12-19）
+
+- **[@whieeeeee](https://github.com/whieeeeee)**：提交 [PR #272](https://github.com/jackotom/hongguo-drama/pull/272)（长按空格纯净 2× 播放隐藏控制栏、中上部半透明 2× 标志与跨集衔接）、[PR #273](https://github.com/jackotom/hongguo-drama/pull/273)（去除加载与缓冲全屏灰罩改为中部紧凑小标识）与 [PR #274](https://github.com/jackotom/hongguo-drama/pull/274)（播放控制栏倍速按钮弹出菜单与微调控制），并附完整回归校验与多语系翻译；合并记录保留其全部原始提交。
+
 ## 9.9.4 社区多语系翻译、本地缓存复用与问题反馈致谢（2026-12-18）
 
 - **[@tenyi](https://github.com/tenyi)**：提交 [PR #258](https://github.com/jackotom/hongguo-drama/pull/258)，补齐繁体中文（`zh-TW`）与英文字典遗漏条目与动态模板，修复组件动态字符串翻译，并新增系统托盘右键菜单多语系实时切换；合并记录保留其原始提交。

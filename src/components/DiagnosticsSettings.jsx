@@ -84,6 +84,23 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     }
   };
 
+  const runRotateFingerprint = async () => {
+    if (!api?.rotateDeviceFingerprint) return;
+    setBusy(true);
+    try {
+      const res = await api.rotateDeviceFingerprint();
+      if (res?.success) {
+        setNotice(t('已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载', [res.profile?.label || '新设备']));
+      } else {
+        setNotice(res?.error || '切换设备指纹失败');
+      }
+    } catch (error) {
+      setNotice(error?.message || '切换设备指纹失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const content = (
     <div className="settings-group" style={standalone ? { borderBottom: 'none', paddingBottom: 0, marginBottom: 0 } : undefined}>
       <span className="settings-label">{t('播放诊断、软解与下载维护')}</span>
@@ -120,6 +137,11 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
         <button type="button" className="btn btn-outline" disabled={busy} onClick={runRelink}>
           {t('扫描重连下载')}
         </button>
+        {api?.rotateDeviceFingerprint && (
+          <button type="button" className="btn btn-outline" disabled={busy} onClick={runRotateFingerprint}>
+            {t('切换设备指纹')}
+          </button>
+        )}
       </div>
 
       {notice && <p className="settings-hint" role="status">{t(notice)}</p>}

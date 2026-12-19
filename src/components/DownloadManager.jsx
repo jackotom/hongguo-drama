@@ -65,7 +65,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [tasks, setTasks] = useState([]);
   const [selected, setSelected] = useState(new Set());
   const [toast, setToast] = useState(null);
-  const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 3 });
+  const [queue, setQueue] = useState({ active: 0, queued: 0, maxConcurrent: 3, postProcessing: 0, cooldownUntil: 0 });
   const [seriesList, setSeriesList] = useState([]);
   const [mergeSeriesId, setMergeSeriesId] = useState('');
   const [merging, setMerging] = useState(false);
@@ -78,6 +78,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [seriesFilter, setSeriesFilter] = useState('');
   const [orderVersion, setOrderVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [cooldownNow, setCooldownNow] = useState(() => Date.now());
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const mergeRequestRef = useRef(false);
@@ -134,6 +135,24 @@ function DownloadManager({ onNavigate, active = true }) {
       if (q && activeRef.current && request === requests.current.queue) setQueue(q);
     } catch (_) {}
   }, []);
+
+  useEffect(() => {
+    if (!active || !queue.cooldownUntil || queue.cooldownUntil <= Date.now()) return undefined;
+    setCooldownNow(Date.now());
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setCooldownNow(now);
+      if (now >= queue.cooldownUntil) {
+        clearInterval(timer);
+        loadQueue();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [active, queue.cooldownUntil, loadQueue]);
+
+  const cooldownSeconds = queue.cooldownUntil > cooldownNow
+    ? Math.max(1, Math.ceil((queue.cooldownUntil - cooldownNow) / 1000))
+    : 0;
 
   const loadSeriesList = useCallback(async (verifyFiles = true) => {
     const request = ++requests.current.series;
@@ -707,13 +726,21 @@ function DownloadManager({ onNavigate, active = true }) {
         </div>
       )}
 
-      {queue.active > 0 && (
+      {(queue.active > 0 || queue.postProcessing > 0 || (queue.queued > 0 && cooldownSeconds > 0)) && (
         <div className="dm-queue-bar">
           <span className="dm-queue-running">
-            <span className="dm-queue-pulse" />{t("正在并发下载 ")}<b>{t(queue.active)}</b> / {t(queue.maxConcurrent)}
+            <span className="dm-queue-pulse" />
+            {queue.active > 0 ? (
+              <>{t("正在并发下载 ")}<b>{t(queue.active)}</b> / {t(queue.maxConcurrent)}</>
+            ) : cooldownSeconds > 0 ? (
+              <>{t("取源冷却中，") }<b>{t(cooldownSeconds)}</b>{t(" 秒后自动继续")}</>
+            ) : (
+              <>{t("正在转码/后处理 ")}<b>{t(queue.postProcessing)}</b></>
+            )}
+            {queue.active > 0 && queue.postProcessing > 0 ? <>{t(" · 转码/后处理 ")}<b>{t(queue.postProcessing)}</b></> : null}
             {queue.queued > 0 ? <>{t(" · 队列等待 ")}<b>{t(queue.queued)}</b></> : null}
           </span>
-          <span className="dm-queue-hint">{t("并发数可在「设置 → 最大并发下载数」调整")}</span>
+          <span className="dm-queue-hint">{t(cooldownSeconds > 0 ? '点「继续全部」可立即恢复下载' : '并发数可在「设置 → 最大并发下载数」调整')}</span>
         </div>
       )}
 

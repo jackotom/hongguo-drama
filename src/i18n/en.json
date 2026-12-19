@@ -1971,5 +1971,13 @@
   "常用倍速": "Speed presets",
   "微调倍速": "Fine-tune speed",
   "减慢 0.25 倍": "Decrease speed by 0.25x",
-  "加快 0.25 倍": "Increase speed by 0.25x"
+  "加快 0.25 倍": "Increase speed by 0.25x",
+  "切换设备指纹": "Switch Device Fingerprint",
+  "切换设备指纹重试": "Switch Fingerprint & Retry",
+  "切换设备指纹失败": "Failed to switch device fingerprint",
+  "取源冷却中，": "Source cooling down, resuming in ",
+  " 秒后自动继续": "s automatically",
+  "正在转码/后处理 ": "Transcoding / post-processing ",
+  " · 转码/后处理 ": " · Post-processing ",
+  "点「继续全部」可立即恢复下载": "Click \"Resume All\" to resume immediately"
 }

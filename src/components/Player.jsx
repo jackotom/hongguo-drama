@@ -235,6 +235,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const [decodeFailed, setDecodeFailed] = useState(false);    // 当前集解不出画面
   const [hardwareDecodeFailure, setHardwareDecodeFailure] = useState(null);
   const [playbackError, setPlaybackError] = useState('');
+  const [rotatingFingerprint, setRotatingFingerprint] = useState(false);
   const [playbackVersion, setPlaybackVersion] = useState(0);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const [compatCache, setCompatCache] = useState({ files: 0, bytes: 0 });
@@ -2965,6 +2966,17 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
                 <button className="btn btn-primary" onClick={retryUserPlayback}>{t(current?.status === 'completed' ? '重试本集' : '重试本集（在线播放）')}</button>
                 {!mobile && String(detail?.series_id) === String(activeSeriesId) && !fallbackRef.current?.submitting && canChooseLocal(current, String(activeSeriesId)) && <button className="btn btn-outline" onClick={chooseLocalPlayback}>{t("播放已有本地文件")}</button>}
                 {current?.vid && <button className="btn btn-outline" onClick={() => startOnlinePlay(currentIndex, undefined, true)}>{t("重新连接片源")}</button>}
+                {current?.vid && window.electronAPI?.rotateDeviceFingerprint && <button className="btn btn-outline" disabled={rotatingFingerprint} onClick={async () => {
+                  if (rotatingFingerprint) return;
+                  setRotatingFingerprint(true);
+                  try {
+                    const res = await window.electronAPI.rotateDeviceFingerprint().catch(() => null);
+                    if (res?.success) showToast(t('已切换设备指纹为 {0}，正在重试', [res.profile?.label || '新设备']));
+                    startOnlinePlay(currentIndex, undefined, true);
+                  } finally {
+                    setRotatingFingerprint(false);
+                  }
+                }}>{t("切换设备指纹重试")}</button>}
                 {!mobile && current?.vid && !current.locked && (decodeFailed || current?.status === 'completed') && !fallbackRef.current?.submitting && <button className="btn btn-outline" onClick={() => startCompatPlay(currentIndex, true, true)}>{t("转码后播放")}</button>}
               </div></>
             ) : immersive && activeOnlineLoading ? null

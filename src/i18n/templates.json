@@ -254,5 +254,7 @@
   "正在下载新版 v{0}（{1}%）": "Downloading v{0} ({1}%)",
   "发现新版本 v{0}，点击下载更新": "New version v{0} available; click to download",
   "倍速选择（当前 {0}×）": "Playback speed ({0}x)",
-  "选择 {0} 倍速": "Set speed to {0}x"
+  "选择 {0} 倍速": "Set speed to {0}x",
+  "已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载": "Switched device fingerprint to {0} and cleared restricted cache; retry playback or download now",
+  "已切换设备指纹为 {0}，正在重试": "Switched device fingerprint to {0}; retrying"
 }

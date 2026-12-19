@@ -33,12 +33,18 @@ function registerAppUpdateIpc({
 }) {
   let updateRequest = null;
 
+  function isWinPortableSelfReplace() {
+    if (proc.platform !== 'win32') return false;
+    const { resolvePortableExePath } = require('./win-portable-updater');
+    return Boolean(resolvePortableExePath({ platform: proc.platform, env: proc.env }));
+  }
+
   function appUpdateSupport() {
     let reason = '';
     const currentPortable = getPortableConfig();
     if (IS_PREVIEW || !app.isPackaged) {
       reason = '开发或预览版本不支持应用内安装，请使用正式安装版。';
-    } else if (proc.platform === 'win32' && (currentPortable.mode === 'portable' || currentPortable.portableDir
+    } else if (proc.platform === 'win32' && !isWinPortableSelfReplace() && (currentPortable.mode === 'portable' || currentPortable.portableDir
       || proc.env.PORTABLE_EXECUTABLE_FILE || proc.env.PORTABLE_EXECUTABLE_DIR)) {
       reason = '便携版需手动更新。请先退出旧程序，再运行发布页中的 setup 安装包，并从安装后生成的快捷方式启动；安装版支持后续应用内更新。若仍用便携版，请完整解压新版并直接运行新版文件。';
     } else if (!['darwin', 'win32'].includes(proc.platform)) {
@@ -56,6 +62,22 @@ function registerAppUpdateIpc({
   function getAppUpdateInstaller() {
     let installer = getAppUpdateInstallerRef();
     if (!installer) {
+      if (isWinPortableSelfReplace()) {
+        const { createWinPortableUpdater } = require('./win-portable-updater');
+        installer = createWinPortableUpdater({
+          axios,
+          currentVersion: APP_VERSION,
+          isEnabled: () => !IS_PREVIEW && getCurrentSettings().app_updates_enabled !== false,
+          installBlocker: getInstallBlocker,
+          emit: state => sendToRenderer('app-update-state', state),
+          env: proc.env,
+          pid: proc.pid,
+          platform: proc.platform,
+          quitApp: () => app.quit(),
+        });
+        setAppUpdateInstallerRef(installer);
+        return installer;
+      }
       const updater = loadAutoUpdater();
       setAppUpdaterRef(updater);
       updater.on('login', (authInfo, callback) => {
