@@ -53,12 +53,12 @@
   padding: 2px 3px 2px 11px;
   border: 1px solid rgba(255, 255, 255, .2);
   border-radius: 999px;
-  background: rgba(255, 255, 255, .12);
-  backdrop-filter: blur(8px);
+  /* Avoid backdrop-filter over <video> so DirectComposition hardware overlays / Auto HDR stay active. */
+  background: rgba(24, 26, 30, .64);
   transition: background .16s ease, border-color .16s ease;
 }
 .player-bar-danmaku:focus-within {
-  background: rgba(255, 255, 255, .2);
+  background: rgba(28, 30, 36, .82);
   border-color: rgba(255, 255, 255, .58);
   box-shadow: 0 0 0 2px rgba(255, 255, 255, .18);
 }
