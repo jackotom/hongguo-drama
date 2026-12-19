@@ -46,3 +46,21 @@ test('createSpareDevicePool evicts hard-failed device and registers a fresh repl
   assert.equal(replacement.identity.device_id, 'dev_3');
   assert.equal(pool.size(), 2);
 });
+
+test('appSource.resetPlaybackState and hongguo.clearResponseCache are exported and video_tab reflects rotated UA', () => {
+  const appSource = require('./app-source');
+  const hongguo = require('./hongguo');
+  assert.equal(typeof appSource.resetPlaybackState, 'function');
+  assert.equal(typeof hongguo.clearResponseCache, 'function');
+  appSource.resetPlaybackState();
+  hongguo.clearResponseCache();
+  playbackDevice.resetPlaybackDevice({ rotateProfile: true });
+  const profile = playbackDevice.getCurrentDeviceProfile();
+  const route = appSource.buildRaceRequest(
+    'video_tab',
+    { device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' },
+    '123456',
+    '1004',
+  );
+  assert.ok(route.headers['User-Agent'].includes(profile.device_model));
+});

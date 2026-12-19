@@ -1990,5 +1990,15 @@
   "统一 HEVC（H.265，体积更小，支持全集无损合并）": "Unified HEVC (H.265 — smaller size, enables lossless merge)",
   "自动（保持片源原编码，不额外转码）": "Auto (Keep original source codec without transcoding)",
   "默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。": "Unified H.264 by default: prefers direct streams in the target codec and only transcodes mismatched episodes locally so all episodes share one codec for lossless merging.",
-  "下载编码设置无效，请选择统一 H.264、统一 HEVC 或自动": "Invalid download codec setting; choose Unified H.264, Unified HEVC, or Auto"
+  "下载编码设置无效，请选择统一 H.264、统一 HEVC 或自动": "Invalid download codec setting; choose Unified H.264, Unified HEVC, or Auto",
+  "最大并发编码数": "Max Concurrent Encodes",
+  " 个同时编码": " concurrent encodes",
+  "同时编码 ": "Encode ",
+  " 个视频（保存后立即生效）。多核 CPU 可适当调高以加快下载编码统一速度，建议 1~4。": " videos concurrently (takes effect immediately after saving). Multi-core CPUs can raise this to speed up download codec unification; 1–4 recommended.",
+  "待观看": "To watch",
+  "搜索剧名或续作…": "Search title or sequel...",
+  "搜索观看记录": "Search watch history",
+  "清空搜索": "Clear search",
+  "没有找到匹配的观看记录": "No matching watch history",
+  "暂无待观看的续作或新集": "No pending sequels or new episodes"
 }

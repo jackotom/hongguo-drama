@@ -1,6 +1,6 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Play, RefreshCw, Clock } from './icons';
+import { Play, RefreshCw, Clock, Search, X } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
 
@@ -33,6 +33,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
     catch { setError('分组未能保存，请检查本地存储后重试'); }
   };
   const [filter, setFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [preferences, setPreferences] = useState(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_KEY));
@@ -55,12 +56,38 @@ export default function WatchHistory({ active = true, onNavigate }) {
     () => groups.map(items => hideLowSeasons && !expanded[items[0].series_id] ? items.slice(0, 1) : items),
     [groups, hideLowSeasons, expanded],
   );
+  const watchedIds = memo(() => new Set(rows.map(row => row.series_id)), [rows]);
+  const isPendingRow = row => {
+    if (row.unreadEpisodes > 0) return true;
+    const group = groupById.get(row.series_id);
+    if (!group || group[0].series_id !== row.series_id) return false;
+    const suggestions = suggestionsByGroup.get(group);
+    return !!suggestions?.sequels?.some(sequel => !watchedIds.has(sequel.series_id));
+  };
+  const normalizedQuery = String(searchQuery || '').trim().toLowerCase();
+  const matchesSearch = row => {
+    if (!normalizedQuery) return true;
+    if (String(row.series_title || '').toLowerCase().includes(normalizedQuery)) return true;
+    const group = groupById.get(row.series_id);
+    if (group && group[0].series_id === row.series_id) {
+      const suggestions = suggestionsByGroup.get(group);
+      if (suggestions?.sequels?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
+      if (suggestions?.similarSeries?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
+    }
+    return false;
+  };
   const listedRows = memo(() => listedGroups.flat(), [listedGroups]);
   const completedCount = memo(() => listedRows.filter(row => row.completed === true).length, [listedRows]);
+  const pendingCount = memo(() => listedRows.filter(isPendingRow).length, [listedRows, groupById, suggestionsByGroup, watchedIds]);
   const visibleRows = memo(() => listedGroups.map(items => items
-    .filter(row => filter === 'all' || (row.completed === true) === (filter === 'completed'))
+    .filter(row => {
+      if (filter === 'unfinished' && row.completed === true) return false;
+      if (filter === 'completed' && row.completed !== true) return false;
+      if (filter === 'pending' && !isPendingRow(row)) return false;
+      return matchesSearch(row);
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt))
-    .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat(), [listedGroups, filter]);
+    .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat(), [listedGroups, filter, normalizedQuery, groupById, suggestionsByGroup, watchedIds]);
 
   const savePreferences = next => {
     setPreferences(next);
@@ -176,9 +203,13 @@ export default function WatchHistory({ active = true, onNavigate }) {
     finally { if (version === openingRequest.current) { setOpening(''); openingRef.current = false; } }
   };
 
-  const emptyTitle = hideLowSeasons
-    ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
-    : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
+  const emptyTitle = normalizedQuery
+    ? '没有找到匹配的观看记录'
+    : filter === 'pending'
+      ? '暂无待观看的续作或新集'
+      : hideLowSeasons
+        ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
+        : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
 
   return <section className="history-container" aria-labelledby="history-title">
     <div className="history-header">
@@ -202,12 +233,37 @@ export default function WatchHistory({ active = true, onNavigate }) {
           ['all', '全部', listedRows.length],
           ['unfinished', '未看完', listedRows.length - completedCount],
           ['completed', '已看完', completedCount],
+          ['pending', '待观看', pendingCount],
         ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}>{t(label)} {t(count)}</button>)}
       </div>
-      <label className="history-display-option" title={t("只调整当前列表；批量检测范围不变，也不会删除记录")}>
-        <input type="checkbox" checked={hideLowSeasons} disabled={loading} onChange={event => savePreferences({ ...preferences, hideLowSeasons: event.target.checked })} />
-        <span>{t("折叠同剧低季")}</span>
-      </label>
+      <div className="history-filter-right">
+        <label className="history-display-option" title={t("只调整当前列表；批量检测范围不变，也不会删除记录")}>
+          <input type="checkbox" checked={hideLowSeasons} disabled={loading} onChange={event => savePreferences({ ...preferences, hideLowSeasons: event.target.checked })} />
+          <span>{t("折叠同剧低季")}</span>
+        </label>
+        <div className="history-search">
+          <Search size={14} className="history-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="history-search-input"
+            value={searchQuery}
+            disabled={loading}
+            onChange={event => setSearchQuery(event.target.value)}
+            placeholder={t("搜索剧名或续作…")}
+            aria-label={t("搜索观看记录")}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="history-search-clear"
+              aria-label={t("清空搜索")}
+              onClick={() => setSearchQuery('')}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      </div>
     </div>
     <p className="history-hint">{t("按最近观看时间排序，检查更新不改变观看顺序。同组提醒汇总到首个可见记录。")}{t("按当前最后一集的片尾进度判断；隐藏低季后，计数仅代表列表中的季，旧记录可能显示未看完。")}</p>
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
@@ -219,7 +275,9 @@ export default function WatchHistory({ active = true, onNavigate }) {
       <button className="btn btn-primary" onClick={() => onNavigate?.('browse')}>{t("去发现短剧")}</button>
     </div> : !visibleRows.length ? <div className="history-empty" role="status">
       <Clock size={30} /><h2>{t(emptyTitle)}</h2>
-      <button type="button" className="btn btn-outline" onClick={() => setFilter('all')}>{t("查看全部")}</button>
+      {normalizedQuery
+        ? <button type="button" className="btn btn-outline" onClick={() => setSearchQuery('')}>{t("清空搜索")}</button>
+        : <button type="button" className="btn btn-outline" onClick={() => setFilter('all')}>{t("查看全部")}</button>}
     </div> : <ul className="history-list">{visibleRows.map(row => {
       const group = groupById.get(row.series_id);
       const groupHeadId = group[0].series_id;

@@ -91,6 +91,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     download_quality: 'auto',
     download_codec: 'h264',
     download_allow_lower_quality: true,
+    max_concurrent_transcode: 1,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     pure_watch_mode: false,
@@ -341,7 +342,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     setSaveError('');
     try {
       // Submit only edited fields; the main process merges newer playback options.
-      const editable = ['root', 'name_format', 'download_quality', 'download_codec', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+      const editable = ['root', 'name_format', 'download_quality', 'download_codec', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
       const submitted = {};
       for (const key of editable) {
         if (!Object.hasOwn(next, key)) continue;
@@ -698,6 +699,22 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             ))}
           </select>
           <p className="settings-hint">{t("同时下载 ")}<b>{settings.max_concurrent || 3}</b>{t(" 集（保存后立即生效）。 并发越高越快，但可能触发接口限流，建议 3~5。")}</p>
+        </div>
+
+        <div className="settings-group">
+          <label className="settings-label" htmlFor="max-concurrent-transcode">{t("最大并发编码数")}</label>
+          <select
+            id="max-concurrent-transcode"
+            className="input-field select-field"
+            aria-label={t("最大并发编码数")}
+            value={settings.max_concurrent_transcode || 1}
+            onChange={(e) => update('max_concurrent_transcode', parseInt(e.target.value, 10))}
+          >
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <option key={n} value={n}>{t(n)}{t(" 个同时编码")}</option>
+            ))}
+          </select>
+          <p className="settings-hint">{t("同时编码 ")}<b>{settings.max_concurrent_transcode || 1}</b>{t(" 个视频（保存后立即生效）。多核 CPU 可适当调高以加快下载编码统一速度，建议 1~4。")}</p>
         </div>
 
 

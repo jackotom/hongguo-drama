@@ -1625,6 +1625,10 @@ function decryptMp4File(srcPath, dstPath, key) {
   fs.writeFileSync(dstPath, finalBuf);
 }
 
+function clearResponseCache() {
+  responseCache.clear();
+}
+
 module.exports = {
   resolveSeriesId,
   fetchEpisodeList,
@@ -1632,6 +1636,7 @@ module.exports = {
   fetchPublicFallbackPlayUrl,
   fetchPlayUrlSingle,
   fetchPlayUrlFromWeb,
+  clearResponseCache,
   deriveKey,
   decryptMp4File,
   decryptMp4Buffer,

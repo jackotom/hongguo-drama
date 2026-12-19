@@ -3,6 +3,11 @@ const assert = require('node:assert/strict');
 const {
   DOWNLOAD_CODEC_OPTIONS,
   normalizeDownloadCodec,
+  normalizeMaxConcurrentTranscodes,
+  getMaxConcurrentTranscodes,
+  getActiveTranscodeCount,
+  setMaxConcurrentTranscodes,
+  acquireTranscodeSlot,
   normalizeVideoCodecName,
   downloadCodecMatches,
   downloadCodecLabel,
@@ -83,4 +88,40 @@ test('resolveAppPlayModel respects preferCodec within same resolution without dr
   const noDowngrade = await resolveAppPlayModel(only1080H264, '101', { quality: 'auto', preferCodec: 'hevc' }, Date.now() + 5000);
   assert.equal(noDowngrade.codec, 'h264');
   assert.equal(noDowngrade.width, 1080);
+});
+
+test('max concurrent transcode slots enforce limit and drain immediately when increased', async () => {
+  assert.equal(normalizeMaxConcurrentTranscodes(undefined), 1);
+  assert.equal(normalizeMaxConcurrentTranscodes(0), 1);
+  assert.equal(normalizeMaxConcurrentTranscodes(99), 1);
+  assert.equal(normalizeMaxConcurrentTranscodes(4), 4);
+  assert.equal(normalizeMaxConcurrentTranscodes('6'), 6);
+
+  setMaxConcurrentTranscodes(2);
+  assert.equal(getMaxConcurrentTranscodes(), 2);
+
+  const release1 = await acquireTranscodeSlot();
+  const release2 = await acquireTranscodeSlot();
+  assert.equal(getActiveTranscodeCount(), 2);
+
+  let acquired3 = false;
+  const slot3Promise = acquireTranscodeSlot().then(rel => {
+    acquired3 = true;
+    return rel;
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(acquired3, false, 'third transcode waits while limit is 2');
+
+  // Raising concurrency to 3 should wake the waiting slot immediately.
+  setMaxConcurrentTranscodes(3);
+  const release3 = await slot3Promise;
+  assert.equal(acquired3, true);
+  assert.equal(getActiveTranscodeCount(), 3);
+
+  release1();
+  release1(); // idempotent release
+  release2();
+  release3();
+  assert.equal(getActiveTranscodeCount(), 0);
+  setMaxConcurrentTranscodes(1);
 });
