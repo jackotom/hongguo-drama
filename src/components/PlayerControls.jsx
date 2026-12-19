@@ -266,11 +266,14 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     };
   }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, danmakuFocused, selectionPanel, rateMenuOpen, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
 
+  const canSendDanmaku = Boolean(onSendDanmaku && danmaku?.enabled);
+  const showBarDanmaku = !mobile && !floating && !portrait && canSendDanmaku;
+
   useEffect(() => {
-    if (mobile || floating || portrait || !onSendDanmaku) {
+    if (!showBarDanmaku) {
       setDanmakuFocused(false);
     }
-  }, [mobile, floating, portrait, onSendDanmaku]);
+  }, [showBarDanmaku]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -476,7 +479,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const submitDanmaku = async event => {
     event?.preventDefault?.();
     const content = danmakuDraft.trim();
-    if (!content || danmakuSending || !onSendDanmaku) return;
+    if (!content || danmakuSending || !canSendDanmaku) return;
     setDanmakuFocused(false);
     danmakuInputRef.current?.blur();
     setDanmakuSending(true);
@@ -512,7 +515,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           </button>
           {danmakuOpen && <DanmakuSettings danmaku={danmaku} onClose={closeDanmaku} panelRef={danmakuPanelRef} maxHeight={danmakuHeight} />}
         </div>}
-        {!mobile && !floating && !portrait && onSendDanmaku && (
+        {showBarDanmaku && (
           <form className="player-bar-danmaku" onSubmit={submitDanmaku} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
             <input
               ref={danmakuInputRef}
@@ -704,7 +707,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
                 </div>
               </div>
             )}
-            {onSendDanmaku && <form className="player-danmaku-compose" onSubmit={submitDanmaku}>
+            {canSendDanmaku && <form className="player-danmaku-compose" onSubmit={submitDanmaku}>
               <strong>{t('发送时间轴弹幕')}</strong>
               <div className="player-danmaku-compose-row">
                 <input type="text" maxLength={50} value={danmakuDraft} disabled={danmakuSending}
