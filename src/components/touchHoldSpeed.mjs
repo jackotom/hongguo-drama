@@ -1,4 +1,4 @@
-export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
+export function bindTouchHoldSpeed(video, changeRate, preferredRate, onHoldChange, shouldKeepOnPause) {
   const ownerDocument = video.ownerDocument;
   const ownerWindow = ownerDocument.defaultView;
   let press = null, ignoreClickUntil = 0;
@@ -9,7 +9,8 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
     clearTimeout(previous.timer);
     if (previous.active) {
       ignoreClickUntil = Date.now() + 500;
-      changeRate(preferredRate(), true, false);
+      onHoldChange?.(false);
+      changeRate(preferredRate(), !onHoldChange, false);
     }
   };
   const down = event => {
@@ -21,11 +22,16 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
     current.timer = setTimeout(() => {
       if (press !== current || video.paused || video.ended) return;
       current.active = true;
-      changeRate(2, true, false);
+      onHoldChange?.(true);
+      changeRate(2, !onHoldChange, false);
     }, 300);
   };
   const move = event => {
     if (press?.id === event.pointerId && (Math.abs(event.clientX - press.x) > 12 || Math.abs(event.clientY - press.y) > 12)) finish(event);
+  };
+  const onPause = () => {
+    if (video.ended || shouldKeepOnPause?.()) return;
+    finish();
   };
   const hidden = () => { if (ownerDocument.hidden) finish(); };
   const contextMenu = event => event.preventDefault();
@@ -33,7 +39,7 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
     if (Date.now() < ignoreClickUntil) { event.preventDefault(); event.stopPropagation(); }
   };
   video.addEventListener('pointerdown', down);
-  video.addEventListener('pause', finish);
+  video.addEventListener('pause', onPause);
   video.addEventListener('contextmenu', contextMenu);
   video.addEventListener('click', click, true);
   video.addEventListener('dblclick', click, true);
@@ -44,7 +50,7 @@ export function bindTouchHoldSpeed(video, changeRate, preferredRate) {
   ownerDocument.addEventListener('visibilitychange', hidden);
   return () => {
     video.removeEventListener('pointerdown', down);
-    video.removeEventListener('pause', finish);
+    video.removeEventListener('pause', onPause);
     video.removeEventListener('contextmenu', contextMenu);
     video.removeEventListener('click', click, true);
     video.removeEventListener('dblclick', click, true);

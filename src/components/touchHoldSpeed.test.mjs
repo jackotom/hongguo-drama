@@ -51,3 +51,51 @@ test('取消、失焦及卸载恢复速度，旧计时器不会再次启动', t 
   send('pointerdown'); cleanup(); t.mock.timers.tick(500);
   assert.equal(video.playbackRate, 1.5);
 });
+
+test('跨集切集或剧集自然结束触发 pause 时保持长按 2 倍速，松手后再恢复偏好', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ownerDocument = new EventTarget();
+  ownerDocument.defaultView = new EventTarget();
+  ownerDocument.hidden = false;
+  const video = new EventTarget();
+  Object.assign(video, { ownerDocument, paused: false, ended: false, playbackRate: 1.25 });
+  const holdStates = [];
+  let transitioning = false;
+  const cleanup = bindTouchHoldSpeed(
+    video,
+    rate => { video.playbackRate = rate; },
+    () => 1.25,
+    active => holdStates.push(active),
+    () => transitioning,
+  );
+  t.after(cleanup);
+  const send = (type, props = {}, target = video) => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0, clientX: 20, clientY: 20 }, props);
+    target.dispatchEvent(event);
+  };
+
+  send('pointerdown');
+  t.mock.timers.tick(300);
+  assert.equal(video.playbackRate, 2);
+  assert.equal(holdStates.at(-1), true);
+
+  // Episode ends naturally (fires pause with ended=true) -> must stay in 2x hold.
+  video.ended = true;
+  video.dispatchEvent(new Event('pause'));
+  assert.equal(video.playbackRate, 2);
+  assert.equal(holdStates.at(-1), true);
+
+  // Transitioning to next episode (fires pause with transitioning=true) -> must stay in 2x hold.
+  video.ended = false;
+  transitioning = true;
+  video.dispatchEvent(new Event('pause'));
+  assert.equal(video.playbackRate, 2);
+  assert.equal(holdStates.at(-1), true);
+
+  // Releasing finger restores preferred rate cleanly.
+  transitioning = false;
+  send('pointerup', {}, ownerDocument.defaultView);
+  assert.equal(video.playbackRate, 1.25);
+  assert.equal(holdStates.at(-1), false);
+});
