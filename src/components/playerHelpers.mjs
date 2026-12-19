@@ -102,3 +102,40 @@ export const compatPrefetchKey = (seriesId, vid, vidIndex, quality) => JSON.stri
   Number(vidIndex),
   quality || 'auto',
 ]);
+
+// 本地进度每 5 秒（高倍速时最快 2.5 秒）刷新一次；云端账号同步保持 15 秒周期，避免高频上报。
+export const LOCAL_SAVE_INTERVAL_MS = 5000;
+export const FAST_RATE_SAVE_INTERVAL_MS = 2500;
+export const LOCAL_SAVE_MIN_DELTA_SECONDS = 3;
+export const FAST_RATE_SAVE_DELTA_SECONDS = 5;
+export const CLOUD_SYNC_INTERVAL_MS = 15000;
+export const SEEK_SAVE_DEBOUNCE_MS = 400;
+
+export const shouldPersistPlaybackPosition = ({
+  force = false,
+  fromTimer = false,
+  seconds,
+  lastSavedSeconds = 0,
+  now = Date.now(),
+  lastSavedAt = 0,
+}) => {
+  if (!Number.isFinite(seconds) || seconds < 0) return false;
+  if (force) return true;
+  const delta = Math.abs(seconds - lastSavedSeconds);
+  if (fromTimer) return delta >= LOCAL_SAVE_MIN_DELTA_SECONDS;
+  const elapsed = now - lastSavedAt;
+  return (elapsed >= LOCAL_SAVE_INTERVAL_MS && delta >= LOCAL_SAVE_MIN_DELTA_SECONDS)
+    || (elapsed >= FAST_RATE_SAVE_INTERVAL_MS && delta >= FAST_RATE_SAVE_DELTA_SECONDS);
+};
+
+export const shouldSyncCloudProgress = ({
+  force = false,
+  seconds,
+  lastReported,
+  now = Date.now(),
+  lastSyncAt = 0,
+}) => {
+  if (lastReported === seconds) return false;
+  if (force) return true;
+  return !lastSyncAt || (now - lastSyncAt >= CLOUD_SYNC_INTERVAL_MS);
+};

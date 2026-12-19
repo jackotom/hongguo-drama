@@ -274,7 +274,7 @@ Object.assign(api, {
   savePlaybackPosition: guarded(async (id, index, seconds, metadata) => {
     const series = seriesFor(id); if (!series) throw new Error('剧集未登记');
     state.playback[id] = history.recordPlayback(state.playback[id], series, Number(index), Number(seconds), Date.now(), metadata);
-    save(); emit('onWatchHistoryUpdated'); return success();
+    save(); emit('onWatchHistoryUpdated', { playbackUpdated: true, seriesId: String(id) }); return success();
   }),
   getWatchHistory: async () => {
     const rows = history.listHistory(state.series, state.playback), seen = new Set(rows.map(row => row.series_id));

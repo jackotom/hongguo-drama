@@ -42,6 +42,10 @@ import {
   activeSoftwareStreamExtension,
   prefetchKey,
   compatPrefetchKey,
+  LOCAL_SAVE_INTERVAL_MS,
+  SEEK_SAVE_DEBOUNCE_MS,
+  shouldPersistPlaybackPosition,
+  shouldSyncCloudProgress,
 } from './playerHelpers.mjs';
 
 // Other providers must revalidate access online. Only reuse a receipt for the
@@ -284,6 +288,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const storageDirtyRef = useRef(true);
   const lastActiveRef = useRef(active);
   const lastSavedRef = useRef(0);
+  const lastSavedAtRef = useRef(0);
+  const seekSaveTimerRef = useRef(null);
   const stateRef = useRef({ currentIndex, autoNext, activeSeriesId });
   stateRef.current = { currentIndex, autoNext, activeSeriesId, waitingFor, downloadQuality, onlineQuality, qualityLoading, detail, bgCompatTranscode, softwareDecode, cacheNext, autoNextSeason };
   const selectedSeriesRef = useRef('');
@@ -339,20 +345,37 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   }, []);
 
   // 只有收到当前片源的 metadata 后才保存，避免旧元素的 pause 覆盖新集断点。
-  const persistPosition = useCallback((force = false, ended = false) => {
+  const persistPosition = useCallback((force = false, ended = false, options = {}) => {
     const media = loadedMediaRef.current;
     if (!media?.played || media.version !== mediaVersion.current) return;
     // SoftwareVideo destroys the element's currentTime accessor on unmount; a later
     // persist would read the native media-free clock and overwrite the real position.
     if (media.element.__softwareDestroyed) return;
     const seconds = media.element.currentTime;
-    if (!Number.isFinite(seconds) || seconds < 0) return;
-    if (!force && Math.abs(seconds - lastSavedRef.current) < 3) return;
+    const now = Date.now();
+    if (!shouldPersistPlaybackPosition({
+      force,
+      fromTimer: options?.fromTimer === true,
+      seconds,
+      lastSavedSeconds: lastSavedRef.current,
+      now,
+      lastSavedAt: lastSavedAtRef.current,
+    })) return;
+    clearTimeout(seekSaveTimerRef.current);
+    seekSaveTimerRef.current = null;
     lastSavedRef.current = seconds;
+    lastSavedAtRef.current = now;
     const metadata = { duration: media.element.duration, ended: ended || media.element.ended === true };
-    if (media.syncId && media.lastReported !== seconds) {
+    if (media.syncId && shouldSyncCloudProgress({
+      force,
+      seconds,
+      lastReported: media.lastReported,
+      now,
+      lastSyncAt: media.lastSyncAt,
+    })) {
       metadata.syncId = media.syncId;
       media.lastReported = seconds;
+      if (seconds > 0) media.lastSyncAt = now;
     }
     const onlineSync = media.online && window.electronAPI.setProgressSync;
     if (onlineSync && media.syncId) media.pendingSync = null;
@@ -364,6 +387,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         request.then(syncId => {
           if (!syncId || media.pendingSync !== snapshot) return;
           media.pendingSync = null;
+          media.lastReported = snapshot.seconds;
+          media.lastSyncAt = Date.now();
           window.electronAPI.savePlaybackPosition(snapshot.seriesId, snapshot.vidIndex, snapshot.seconds, {
             duration: snapshot.duration, ended: snapshot.ended, syncId, syncOnly: true,
           }).catch(() => {});
@@ -376,6 +401,18 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     }
     window.electronAPI.savePlaybackPosition(media.seriesId, media.vidIndex, seconds, metadata).catch(() => {});
   }, []);
+
+  const scheduleSeekPersist = useCallback((event) => {
+    const v = event?.currentTarget || videoRef.current;
+    const media = loadedMediaRef.current;
+    if (!v || !media?.played || media.version !== mediaVersion.current || media.element !== v || v.seeking) return;
+    if (!Number.isFinite(v.currentTime) || v.currentTime < 0 || Math.abs(v.currentTime - lastSavedRef.current) < 0.5) return;
+    clearTimeout(seekSaveTimerRef.current);
+    seekSaveTimerRef.current = setTimeout(() => {
+      seekSaveTimerRef.current = null;
+      persistPosition(true);
+    }, SEEK_SAVE_DEBOUNCE_MS);
+  }, [persistPosition]);
 
   useEffect(() => window.electronAPI.onWatchHistoryUpdated?.(payload => {
     const media = loadedMediaRef.current;
@@ -497,7 +534,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     setHardwareDecodeFailure(null);
     setCompatError('');
     setPlaybackError('');
+    clearTimeout(seekSaveTimerRef.current);
+    seekSaveTimerRef.current = null;
     lastSavedRef.current = 0;
+    lastSavedAtRef.current = 0;
   }, [persistPosition, holdVideoFrame, releaseOnline, cancelCompat, releasePrefetch]);
 
   const stopPlayback = (message = '播放已停止，可重试本集继续观看') => {
@@ -519,6 +559,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     releasePrefetch();
     releaseCompatPrefetch();
     clearTimeout(decodeTimer.current);
+    clearTimeout(seekSaveTimerRef.current);
+    seekSaveTimerRef.current = null;
     clearTimeout(toastTimer.current);
     clearTimeout(rateNoticeTimer.current);
   }, [persistPosition, releaseOnline, cancelCompat, releasePrefetch, releaseCompatPrefetch]);
@@ -697,8 +739,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   }, [refreshOnlineCacheInfo]);
 
   useEffect(() => {
-    const off = ['onDownloadCompleted', 'onDownloadQueueChanged', 'onMergeCompleted', 'onWatchHistoryUpdated']
+    const off = ['onDownloadCompleted', 'onDownloadQueueChanged', 'onMergeCompleted']
       .map(name => window.electronAPI[name]?.(() => { storageDirtyRef.current = true; }));
+    off.push(window.electronAPI.onWatchHistoryUpdated?.(payload => {
+      if (!payload?.playbackUpdated) storageDirtyRef.current = true;
+    }));
     return () => off.forEach(unsubscribe => unsubscribe?.());
   }, []);
 
@@ -1009,8 +1054,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         };
       });
     };
-    const unsubscribe = ['onDownloadTaskAdded', 'onDownloadCompleted', 'onDownloadFailed', 'onDownloadStopped', 'onDownloadQueueChanged', 'onWatchHistoryUpdated']
+    const unsubscribe = ['onDownloadTaskAdded', 'onDownloadCompleted', 'onDownloadFailed', 'onDownloadStopped', 'onDownloadQueueChanged']
       .map(name => window.electronAPI[name]?.(() => { dirty = true; }));
+    unsubscribe.push(window.electronAPI.onWatchHistoryUpdated?.(payload => {
+      if (!payload?.playbackUpdated) dirty = true;
+    }));
     unsubscribe.push(window.electronAPI.onDownloadProgress?.(data => {
       if (!data?.id) return;
       progressPatches.set(data.id, data.progress);
@@ -1772,6 +1820,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       handleEnded();
       return;
     }
+    // 悬浮窗播放时主窗口定时器可能被 Chromium 后台节流，借由视频自身的 timeupdate 维持本地进度刷新。
+    persistPosition(false);
     if (cacheNext === false || prefetchRejectedRef.current) return;
     const targets = prefetchCandidates(currentIndex);
     const desired = new Set(targets.map(episode => prefetchKey(activeSeriesId, episode.vid, onlineQuality)));
@@ -1928,14 +1978,21 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     }
   }, [findNext, goToEpisode, showToast, autoDelete, episodes, refreshCacheInfo, loadDetail, persistPosition, holdVideoFrame, resetPlayback, releaseOnline]);
 
-  // 离开页面、暂停和关闭窗口强制保存最后一秒。
+  // 离开页面、隐藏窗口、暂停和关闭窗口强制保存最后一秒。
   useEffect(() => {
-    const timer = setInterval(persistPosition, 15000);
+    const timer = setInterval(() => persistPosition(false, false, { fromTimer: true }), LOCAL_SAVE_INTERVAL_MS);
     const save = () => persistPosition(true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') persistPosition(true);
+    };
     window.addEventListener('beforeunload', save);
+    document.addEventListener?.('visibilitychange', onVisibilityChange);
     return () => {
       clearInterval(timer);
+      clearTimeout(seekSaveTimerRef.current);
+      seekSaveTimerRef.current = null;
       window.removeEventListener('beforeunload', save);
+      document.removeEventListener?.('visibilitychange', onVisibilityChange);
       save();
     };
   }, [persistPosition]);
@@ -1982,15 +2039,28 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     const skip = seriesSkipSettingsRef.current.seriesId === seriesId
       ? seriesSkipSettingsRef.current.value
       : readSeriesSkipSettings(seriesId);
+    const previous = loadedMediaRef.current;
+    const sameLoadedMedia = Boolean(
+      previous
+      && previous.element === v
+      && String(previous.seriesId) === seriesId
+      && previous.vidIndex === currentIndex
+      && previous.version === mediaVersion.current
+    );
     const media = {
       element: v,
       seriesId: activeSeriesId,
       vidIndex: currentIndex,
       version: mediaVersion.current,
-      played: false,
-      outroTriggered: false,
+      played: Boolean(sameLoadedMedia && previous.played),
+      outroTriggered: Boolean(sameLoadedMedia && previous.outroTriggered),
       skip,
       online: !!isOnlinePlaying || !!onlineQualityRef.current?.diskCompat,
+      ...(sameLoadedMedia ? {
+        syncId: previous.syncId,
+        lastReported: previous.lastReported,
+        lastSyncAt: previous.lastSyncAt,
+      } : {}),
     };
     loadedMediaRef.current = media;
     if (media.online) requestMediaSync(media);
@@ -2196,8 +2266,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (!d || version !== selectionVersion.current) return;
       const saved = requestedIndex && !resume ? null : await window.electronAPI.getPlaybackPosition(sid);
       if (version !== selectionVersion.current) return;
-      const wantedIndex = requestedIndex || saved?.vid_index;
-      const selected = d.episodes.find(e => e.vid_index === wantedIndex && !e.locked) || d.episodes.find(e => !e.locked);
+      const wantedIndex = resume && saved?.vid_index ? saved.vid_index : (requestedIndex || saved?.vid_index);
+      const selected = d.episodes.find(e => e.vid_index === wantedIndex && !e.locked)
+        || (requestedIndex && requestedIndex !== wantedIndex ? d.episodes.find(e => e.vid_index === requestedIndex && !e.locked) : null)
+        || d.episodes.find(e => !e.locked);
       setCurrentIndex(selected?.vid_index || 1);
       pendingSeekRef.current = selected?.vid_index === saved?.vid_index ? saved.currentTime || 0 : 0;
       if (autoplay && selected && !usableLocal(selected, String(sid))) {
@@ -2802,6 +2874,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             }}
             onLoadedMetadata={handleMetadata}
             onTimeUpdate={prepareNextEpisode}
+            onSeeked={scheduleSeekPersist}
             onPlay={(event) => {
               onPlaybackPausedChange?.(false);
               const media = loadedMediaRef.current;

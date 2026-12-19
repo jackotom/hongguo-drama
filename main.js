@@ -3621,6 +3621,7 @@ ipcMain.handle('save-playback-position', async (event, seriesId, vidIndex, curre
       store.updatePlayback(map => {
         map[sid] = watchHistory.recordPlayback(map[sid], series, Number(vidIndex), Number(currentTime), Date.now(), metadata);
       });
+      sendToRenderer('watch-history-updated', { playbackUpdated: true, seriesId: sid });
     }
     if (metadata?.syncId && watchHistory.sourceOf(sid) === 'hongguo' && getCurrentSettings().pure_watch_mode !== true) {
       accountController.reportProgress(metadata.syncId, series, Number(vidIndex), Number(currentTime), metadata.duration)
