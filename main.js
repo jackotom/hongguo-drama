@@ -967,6 +967,8 @@ function verifyDownloadDecode(file, cancelToken = null) {
   });
 }
 
+const lastProbedDownloadMedia = new Map();
+
 async function verifyDownloadQuality(file, quality, existing = false, verifyDecode = false, cancelToken = null, expectedDuration = 0) {
   quality = normalizeDownloadQuality(quality);
   const ffprobe = resolveFfmpeg('ffprobe');
@@ -984,6 +986,7 @@ async function verifyDownloadQuality(file, quality, existing = false, verifyDeco
     throw new Error(`${prefix}仅 ${info.duration.toFixed(1)} 秒，短于片源声明的 ${declared.toFixed(1)} 秒，未完成下载`);
   }
   if (verifyDecode) await verifyDownloadDecode(file, cancelToken);
+  lastProbedDownloadMedia.set(file, { codec: String(info.codec || '').trim(), duration: info.duration });
   return `${Math.min(info.w, info.h)}p`;
 }
 
@@ -1037,12 +1040,13 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     };
     const unifyCodecAndPublish = async (sourceFile, expectedDuration = 0, { checkSource, strictQuality = false } = {}) => {
       const checkQuality = strictQuality || !allowLowerQuality ? quality : 'auto';
+      lastProbedDownloadMedia.delete(sourceFile);
       const actualQuality = await verifyDownloadQuality(sourceFile, checkQuality, false, true, source.token, expectedDuration);
       if (!strictQuality) notifyQuality(Number.parseInt(actualQuality, 10));
-      const ffprobe = targetCodec !== 'auto' ? resolveFfmpeg('ffprobe') : null;
-      const probed = ffprobe ? await probeVideoInfo(ffprobe, sourceFile, undefined, false).catch(() => null) : null;
+      const probed = lastProbedDownloadMedia.get(sourceFile);
+      lastProbedDownloadMedia.delete(sourceFile);
       const actualCodec = String(probed?.codec || '').trim();
-      if (!actualCodec || downloadCodecMatches(actualCodec, targetCodec)) {
+      if (targetCodec === 'auto' || !actualCodec || downloadCodecMatches(actualCodec, targetCodec)) {
         await checkSource?.();
         source.token.throwIfRequested();
         checkCustomAccess(vid);
@@ -1072,8 +1076,10 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
           onPhase: phase => onTranscodeProgress(0, phase),
           reserveOutput: temporary.reserveTranscoded,
         });
+        lastProbedDownloadMedia.delete(temporary.transcoded);
         const unifiedQuality = await verifyDownloadQuality(temporary.transcoded, checkQuality, false, true, source.token, expectedDuration);
-        const unifiedInfo = ffprobe ? await probeVideoInfo(ffprobe, temporary.transcoded, undefined, false).catch(() => null) : null;
+        const unifiedInfo = lastProbedDownloadMedia.get(temporary.transcoded);
+        lastProbedDownloadMedia.delete(temporary.transcoded);
         if (unifiedInfo?.codec && !downloadCodecMatches(unifiedInfo.codec, targetCodec)) {
           throw new Error(`统一编码校验失败：实际编码为 ${unifiedInfo.codec}，未达到 ${downloadCodecLabel(targetCodec)}`);
         }
