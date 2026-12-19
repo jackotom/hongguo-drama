@@ -14,6 +14,7 @@ const formatTime = seconds => {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
 };
 const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{t(children)}</svg>;
+const RATE_PRESETS = [4, 3, 2, 1.5, 1.25, 1, 0.75, 0.5];
 
 export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = false, mousePassthroughKey = 'CommandOrControl+Shift+T', onToggleMousePassthrough, portraitFitted = false, onFitPortraitWindow, onSaveScreenshot, onSendDanmaku }) {
   useLanguage();
@@ -27,6 +28,10 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const [clock, setClock] = useState(() => formatClock());
   const [menuOpen, setMenuOpen] = useState(false);
   const [danmakuOpen, setDanmakuOpen] = useState(false);
+  const [rateMenuOpen, setRateMenuOpen] = useState(false);
+  const rateMenuRef = useRef(null);
+  const rateButtonRef = useRef(null);
+  const [rateMenuHeight, setRateMenuHeight] = useState(320);
   const [skipDraft, setSkipDraft] = useState(() => ({
     intro: String(seriesSkip.intro),
     outro: String(seriesSkip.outro),
@@ -129,6 +134,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     setDanmakuOpen(false);
     setDanmakuFocused(false);
     setSelectionPanel(null);
+    setRateMenuOpen(false);
     setControlsHidden(true);
     const stageDocument = stageRef.current?.ownerDocument || document;
     if (controlsRef.current?.contains(stageDocument.activeElement)) stageDocument.activeElement.blur?.();
@@ -142,7 +148,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     let pauseTimer;
     let dragging = false;
     const hide = () => {
-      if (holdSpeedActive || (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !selectionPanel && !episodesOpen && !dragging && !controlsRef.current?.querySelector(':focus-visible'))) {
+      if (holdSpeedActive || (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !selectionPanel && !rateMenuOpen && !episodesOpen && !dragging && !controlsRef.current?.querySelector(':focus-visible'))) {
         // Clear pointer focus so the next playback key cannot highlight a hidden button.
         if (controlsRef.current?.contains(stageDocument.activeElement)) stageDocument.activeElement.blur();
         setControlsHidden(true);
@@ -155,7 +161,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
         setControlsHidden(true);
         return;
       }
-      if (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !selectionPanel && !episodesOpen && !dragging) {
+      if (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !selectionPanel && !rateMenuOpen && !episodesOpen && !dragging) {
         // Fullscreen and source changes keep the deadline set by actual user activity.
         if (!idleDeadlineRef.current) idleDeadlineRef.current = Date.now() + controlsIdleMs;
         timer = setTimeout(hide, Math.max(0, idleDeadlineRef.current - Date.now()));
@@ -175,7 +181,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       if (event.type === 'keyup' && navigationKeysRef.current.delete(physicalKey)) return;
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
       if (event.key === 'Tab') { reveal(); return; }
-      if (menuOpen || danmakuOpen || selectionPanel || ignoresPlaybackShortcut(event.target, event.key)) return;
+      if (menuOpen || danmakuOpen || selectionPanel || rateMenuOpen || ignoresPlaybackShortcut(event.target, event.key)) return;
       const key = shortcutKey(event);
       const action = key && SHORTCUT_ACTIONS.find(item => shortcuts[item.id] === key);
       if (!action) return;
@@ -223,7 +229,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     if (holdSpeedActive) {
       idleDeadlineRef.current = 0;
       setControlsHidden(true);
-    } else if (menuOpen || danmakuOpen || danmakuFocused || selectionPanel || (!continuing && !available)) reveal();
+    } else if (menuOpen || danmakuOpen || danmakuFocused || selectionPanel || rateMenuOpen || (!continuing && !available)) reveal();
     else if (!continuing && media.paused && !(media.ended && autoContinue)) {
       // A native pause can precede ended; explicit key/click pauses already reveal immediately.
       const explicitPlayKey = Date.now() - explicitPlayKeyAtRef.current <= 1000;
@@ -252,7 +258,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       stageWindow.removeEventListener('pointercancel', stopDrag);
       stageWindow.removeEventListener('blur', onBlur);
     };
-  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, danmakuFocused, selectionPanel, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
+  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, danmakuFocused, selectionPanel, rateMenuOpen, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
 
   useEffect(() => {
     if (mobile || floating || portrait || !onSendDanmaku) {
@@ -265,6 +271,8 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     setDanmakuOpen(false);
     setDanmakuFocused(false);
     setSelectionPanel(null);
+    setRateMenuOpen(false);
+    setRateMenuOpen(false);
     const video = videoRef.current;
     if (!video) return;
     const sync = (event) => {
@@ -386,8 +394,42 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     };
   }, [selectionPanel, expanded, floating, stageRef]);
 
+  useEffect(() => {
+    if (!rateMenuOpen) return;
+    const stageDocument = stageRef.current?.ownerDocument || document;
+    const stageWindow = stageDocument.defaultView || window;
+    const selected = rateMenuRef.current?.querySelector('[aria-pressed="true"]') || rateMenuRef.current?.querySelector('.player-rate-item');
+    selected?.focus({ preventScroll: true });
+    selected?.scrollIntoView({ block: 'nearest' });
+    const measure = () => {
+      const stage = stageRef.current?.getBoundingClientRect?.();
+      const controls = controlsRef.current?.getBoundingClientRect?.();
+      if (stage && controls) setRateMenuHeight(Math.max(80, Math.min(360, controls.top - stage.top - 16)));
+    };
+    const outside = event => { if (!rateMenuRef.current?.contains(event.target)) setRateMenuOpen(false); };
+    const escape = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation();
+      setRateMenuOpen(false); rateButtonRef.current?.focus();
+    };
+    measure();
+    const Observer = stageWindow.ResizeObserver;
+    const observer = typeof Observer === 'function' ? new Observer(measure) : null;
+    if (stageRef.current) observer?.observe(stageRef.current);
+    if (controlsRef.current) observer?.observe(controlsRef.current);
+    stageDocument.addEventListener('pointerdown', outside);
+    stageDocument.addEventListener('keydown', escape);
+    stageWindow.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      stageDocument.removeEventListener('pointerdown', outside);
+      stageDocument.removeEventListener('keydown', escape);
+      stageWindow.removeEventListener('resize', measure);
+    };
+  }, [rateMenuOpen, expanded, floating, stageRef]);
+
   const toggleSelection = panel => {
-    setMenuOpen(false); setDanmakuOpen(false);
+    setMenuOpen(false); setDanmakuOpen(false); setRateMenuOpen(false);
     setSelectionPanel(open => open === panel ? null : panel);
   };
 
@@ -458,7 +500,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <button type="button" data-player-menu className={`danmaku-icon-button ${danmaku.enabled ? 'danmaku-enabled' : ''}`} aria-label={t(`${danmaku.enabled ? '关闭' : '开启'}${danmaku.sourceKind === 'official' ? '时间轴弹幕' : '本集评论'}`)} aria-pressed={danmaku.enabled}
             title={t(danmaku.supported ? (danmaku.sourceKind === 'official' ? '按视频时间展示时间轴弹幕' : '依次展示本集评论，与视频时间无对应') : '仅红果来源的当前集支持弹幕')} disabled={!danmaku.supported} onClick={danmaku.toggle}><span className="danmaku-symbol" aria-hidden="true">{t("弹")}<span className="danmaku-state-mark" /></span></button>
           <button type="button" data-player-menu className="danmaku-icon-button" ref={danmakuButtonRef} aria-label={t("弹幕设置")} title={t("弹幕来源与显示设置")} aria-haspopup="dialog" aria-expanded={danmakuOpen}
-            onClick={() => { setMenuOpen(false); setSelectionPanel(null); setDanmakuOpen(open => !open); }}>
+            onClick={() => { setMenuOpen(false); setSelectionPanel(null); setRateMenuOpen(false); setDanmakuOpen(open => !open); }}>
             <span className="danmaku-symbol" aria-hidden="true">{t("弹")}<span className="danmaku-settings-mark"><SettingsIcon size={10} /></span></span>
           </button>
           {danmakuOpen && <DanmakuSettings danmaku={danmaku} onClose={closeDanmaku} panelRef={danmakuPanelRef} maxHeight={danmakuHeight} />}
@@ -560,9 +602,40 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
         </button>
         {mobile ? <select data-player-menu className="player-controls-rate" aria-label={t("播放速度")} value={rate} onChange={event => { idleDeadlineRef.current = Date.now() + controlsIdleMs; event.currentTarget.blur(); onRateChange(Number(event.target.value)); }}>
           {Array.from({ length: 16 }, (_, index) => (index + 1) / 4).map(value => <option key={value} value={value}>{t(value)}×</option>)}
-        </select> : <button type="button" data-player-control className="player-controls-rate" aria-label={t("增加播放速度")} title={t(`播放速度 ${rate}×，点击增加 0.25 倍，4 倍后回到 1 倍`)} onClick={() => onRateChange(rate >= 4 ? 1 : Math.min(4, rate + 0.25))}>{t(rate)}×</button>}
+        </select> : <span className="player-rate-anchor" data-player-menu ref={rateMenuRef}>
+          <button type="button" ref={rateButtonRef} data-player-control className="player-controls-rate"
+            aria-label={t("倍速选择")} aria-haspopup="dialog" aria-expanded={rateMenuOpen}
+            title={t('倍速选择（当前 {0}×）', [t(rate)])}
+            onClick={() => { setMenuOpen(false); setDanmakuOpen(false); setSelectionPanel(null); setRateMenuOpen(open => !open); }}>
+            {t(rate)}×
+          </button>
+          {rateMenuOpen && <div className="player-controls-popover player-rate-popover" role="dialog" aria-label={t("倍速面板")} style={{ maxHeight: rateMenuHeight }}>
+            <div className="player-rate-list" role="group" aria-label={t("常用倍速")}>
+              {RATE_PRESETS.map(value => {
+                const selected = Math.abs(Number(rate) - value) < 0.001;
+                return <button type="button" key={value} className="player-rate-item"
+                  aria-label={t('选择 {0} 倍速', [t(value)])} aria-pressed={selected}
+                  onClick={() => {
+                    setRateMenuOpen(false);
+                    rateButtonRef.current?.focus();
+                    if (!selected) onRateChange(value);
+                  }}>
+                  <span>{t(value)}×</span>
+                  <span className="player-rate-check" aria-hidden="true">{selected ? '✓' : ''}</span>
+                </button>;
+              })}
+            </div>
+            <div className="player-rate-stepper" role="group" aria-label={t("微调倍速")}>
+              <button type="button" aria-label={t("减慢 0.25 倍")} disabled={Number(rate) <= 0.25}
+                onClick={() => onRateChange(Math.max(0.25, Math.round((Number(rate) - 0.25) * 100) / 100))}>−</button>
+              <span>{t(rate)}×</span>
+              <button type="button" aria-label={t("加快 0.25 倍")} disabled={Number(rate) >= 4}
+                onClick={() => onRateChange(Math.min(4, Math.round((Number(rate) + 0.25) * 100) / 100))}>+</button>
+            </div>
+          </div>}
+        </span>}
         <div className="player-controls-options" data-player-menu ref={menuRef}>
-          <button type="button" ref={menuButtonRef} aria-label={t("更多播放选项")} title={t("更多播放选项")} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => { setDanmakuOpen(false); setSelectionPanel(null); setMenuOpen(open => !open); }}>
+          <button type="button" ref={menuButtonRef} aria-label={t("更多播放选项")} title={t("更多播放选项")} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => { setDanmakuOpen(false); setSelectionPanel(null); setRateMenuOpen(false); setMenuOpen(open => !open); }}>
             <Icon><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></Icon>
           </button>
           {menuOpen && <div className="player-controls-menu" style={{ maxHeight: menuHeight }} role="dialog" aria-label={t("播放选项")}>

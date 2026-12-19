@@ -252,5 +252,7 @@
   "显卡增强已停止（{0}）；已恢复原画": "GPU enhancement stopped ({0}); restored original video",
   "新版 v{0} 已下载，点击重启并安装": "Version v{0} downloaded; click to restart and install",
   "正在下载新版 v{0}（{1}%）": "Downloading v{0} ({1}%)",
-  "发现新版本 v{0}，点击下载更新": "New version v{0} available; click to download"
+  "发现新版本 v{0}，点击下载更新": "New version v{0} available; click to download",
+  "倍速选择（当前 {0}×）": "Playback speed ({0}x)",
+  "选择 {0} 倍速": "Set speed to {0}x"
 }
