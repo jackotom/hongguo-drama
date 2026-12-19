@@ -2955,8 +2955,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setNextSeasonPrompt(null)}>{t('暂不播放')}</button>
           </div>
         </div>}
-        {!canPlay && (
-          <div className={`player-placeholder${holdingFrame && !playbackError ? ' player-placeholder-over-frame' : ''}`} style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+        {!canPlay && (() => {
+          const activeOnlineLoading = !playbackError && onlineProgress && onlineProgress.vid && (!current || current.vid === onlineProgress.vid);
+          const compactLoading = activeOnlineLoading || (!playbackError && mobile && localFileUrl && !localUrl);
+          return (
+          <div className={`player-placeholder${holdingFrame && !playbackError ? ' player-placeholder-over-frame' : ''}${compactLoading ? ' player-placeholder-loading' : ''}`} style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
             {t(playbackError ? (
               <><Film size={34} /><p role="alert">{t(playbackError)}</p><div className="player-placeholder-actions">
                 <button className="btn btn-primary" onClick={retryUserPlayback}>{t(current?.status === 'completed' ? '重试本集' : '重试本集（在线播放）')}</button>
@@ -2964,11 +2967,14 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
                 {current?.vid && <button className="btn btn-outline" onClick={() => startOnlinePlay(currentIndex, undefined, true)}>{t("重新连接片源")}</button>}
                 {!mobile && current?.vid && !current.locked && (decodeFailed || current?.status === 'completed') && !fallbackRef.current?.submitting && <button className="btn btn-outline" onClick={() => startCompatPlay(currentIndex, true, true)}>{t("转码后播放")}</button>}
               </div></>
-            ) : immersive && onlineProgress && onlineProgress.vid && (!current || current.vid === onlineProgress.vid) ? null
-            : onlineProgress && onlineProgress.vid && (!current || current.vid === onlineProgress.vid) ? (
-              <>
-                <RefreshCw size={30} className="spin" />
-                <p>{t(onlineProgress.phase === 'preparing' ? '正在连接片源…' : onlineProgress.phase === 'queued' ? '等待其他视频转换完成…' : onlineProgress.phase === 'transcoding' ? '正在转换为可播放格式…' : onlineProgress.phase === 'decrypting' ? '正在准备播放…' : '正在缓冲在线播放…')}</p>
+            ) : immersive && activeOnlineLoading ? null
+            : activeOnlineLoading ? (
+              <div className="player-loading-indicator player-loading-card" role="status">
+                <div className="player-loading-head">
+                  <RefreshCw size={15} className="spin" />
+                  <p>{t(onlineProgress.phase === 'preparing' ? '正在连接片源…' : onlineProgress.phase === 'queued' ? '等待其他视频转换完成…' : onlineProgress.phase === 'transcoding' ? '正在转换为可播放格式…' : onlineProgress.phase === 'decrypting' ? '正在准备播放…' : '正在缓冲在线播放…')}</p>
+                  <button type="button" className="player-loading-cancel" onClick={() => stopPlayback()}>{t("取消播放")}</button>
+                </div>
                 {!['preparing', 'queued'].includes(onlineProgress.phase) && <div className="player-wait-bar">
                   <div className="player-wait-fill" style={{ width: `${onlineProgress.percent || 0}%` }} />
                 </div>}
@@ -2978,10 +2984,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
                   {onlineProgress.bytesPerSecond > 0 && onlineProgress.phase === 'downloading' ? ` · ${(onlineProgress.bytesPerSecond / 1048576).toFixed(1)} MB/s` : ''}
                   {t(' · 不写入下载目录')}
                 </span>
-                <button className="btn btn-outline" onClick={() => stopPlayback()}>{t("取消播放")}</button>
-              </>
+              </div>
             ) : mobile && localFileUrl && !localUrl ? (
-              <><RefreshCw size={30} className="spin" /><p>{t("正在读取本机视频…")}</p></>
+              <div className="player-loading-indicator" role="status"><RefreshCw size={15} className="spin" /><p>{t("正在读取本机视频…")}</p></div>
             ) : waitingFor != null ? (
               <>
                 <RefreshCw size={30} className="spin" />
@@ -3030,12 +3035,15 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               </>
             ))}
           </div>
-        )}
+          );
+        })()}
 
         {!immersive && canPlay && holdingFrame && frameWaiting && !mediaBuffering && !compatProgress && !decodeFailed && (
-          <div className="compat-overlay" role="status">
-            <Film size={26} />
-            <p>{t(softwareStream && videoRef.current?.paused ? '已暂停，继续播放后显示新画面' : '正在等待新画面…')}</p>
+          <div className="player-loading-indicator player-loading-floating player-loading-card" role="status">
+            <div className="player-loading-head">
+              <Film size={16} />
+              <p>{t(softwareStream && videoRef.current?.paused ? '已暂停，继续播放后显示新画面' : '正在等待新画面…')}</p>
+            </div>
             <div className="player-placeholder-actions">
               {softwareStream && videoRef.current?.paused && <button className="btn btn-primary"
                 onClick={() => videoRef.current?.play().catch(() => showToast('暂时无法播放，请重试本集'))}>{t("继续播放")}</button>}
@@ -3046,9 +3054,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         )}
 
         {!immersive && canPlay && mediaBuffering && !compatProgress && (
-          <div className="compat-overlay" role="status">
-            <RefreshCw size={26} className="spin" /><p>{t("正在加载视频…")}</p>
-            <button className="btn btn-outline" onClick={() => stopPlayback()}>{t("取消播放")}</button>
+          <div className="player-loading-indicator player-loading-floating" role="status">
+            <RefreshCw size={15} className="spin" />
+            <p>{t("正在加载视频…")}</p>
+            <button type="button" className="player-loading-cancel" onClick={() => stopPlayback()}>{t("取消播放")}</button>
           </div>
         )}
 

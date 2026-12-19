@@ -395,6 +395,115 @@
 
 .player-transition-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; z-index: 2; }
 .player-placeholder.player-placeholder-over-frame { background: rgba(0, 0, 0, .25); }
+.player-placeholder.player-placeholder-loading,
+.player-placeholder.player-placeholder-over-frame.player-placeholder-loading {
+  background: transparent;
+  pointer-events: none;
+}
+
+.player-loading-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: min(320px, calc(100% - 32px));
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  /* Keep no backdrop-filter over <video> to preserve DirectComposition hardware overlays / Auto HDR. */
+  background: linear-gradient(180deg, rgba(22, 24, 28, 0.72), rgba(14, 15, 19, 0.64));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: rgba(242, 244, 248, 0.92);
+  pointer-events: auto;
+  animation: player-loading-fade-in 0.14s ease-out both;
+}
+
+.player-loading-floating {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+}
+
+.player-loading-card {
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+
+.player-loading-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.player-loading-indicator > svg,
+.player-loading-head > svg {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.player-loading-indicator p {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: rgba(245, 246, 248, 0.94);
+}
+
+.player-loading-indicator .player-wait-bar {
+  width: min(200px, 100%);
+  height: 3px;
+}
+
+.player-loading-indicator .player-placeholder-sub {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(214, 218, 226, 0.76);
+}
+
+.player-loading-cancel {
+  margin-left: 2px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(240, 242, 246, 0.88);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.player-loading-cancel:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #fff;
+}
+
+.player-loading-card .player-placeholder-actions {
+  margin-top: 2px;
+  gap: 6px;
+}
+
+.player-loading-card .player-placeholder-actions .btn {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 12px;
+}
+
+@keyframes player-loading-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-loading-indicator { animation: none; }
+}
 
 .player-placeholder {
   width: 100%;
