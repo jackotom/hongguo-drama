@@ -642,21 +642,21 @@ function DownloadManager({ onNavigate, active = true }) {
           <Zap size={15} />
           {t(failedCount > 0 ? `重试失败 (${failedCount})` : '重试失败')}
         </button>
-        <label
-          className={`dm-codec-toggle ${downloadCodec !== 'auto' ? 'is-on' : ''}`}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={downloadCodec !== 'auto'}
+          aria-label={t("下载编码统一")}
+          disabled={codecSaving}
+          className={`btn btn-outline dm-codec-toggle ${downloadCodec !== 'auto' ? 'is-on' : ''}`}
+          onClick={() => toggleDownloadCodec(downloadCodec === 'auto')}
           title={t(downloadCodec !== 'auto'
             ? '已开启下载编码统一：个别编码不一致的分集会自动补转，便于无损合并；关闭后直接下载原编码不转码'
             : '已关闭下载编码统一：直接下载片源原编码，不额外转码（下载更快）；如需全集无损合并可重新开启')}
         >
-          <input
-            type="checkbox"
-            aria-label={t("下载编码统一")}
-            checked={downloadCodec !== 'auto'}
-            disabled={codecSaving}
-            onChange={(e) => toggleDownloadCodec(e.target.checked)}
-          />
+          <span className="dm-codec-dot" aria-hidden="true" />
           <span>{t("编码统一")}</span>
-        </label>
+        </button>
         <details className="dm-more-actions" ref={moreActionsRef}><summary>{t("更多操作")}</summary><div className="dm-more-menu" onClick={event => { const button = event.target.closest('button'); if (button && !button.disabled) moreActionsRef.current.open = false; }}>
         <button
           className="btn btn-outline"

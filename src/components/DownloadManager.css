@@ -49,23 +49,9 @@
 .dm-codec-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
+  gap: 7px;
   font-size: 13px;
   font-weight: 500;
-  cursor: pointer;
-  user-select: none;
-  transition: background .15s ease, border-color .15s ease, color .15s ease;
-}
-
-.dm-codec-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 .dm-codec-toggle.is-on {
@@ -74,15 +60,18 @@
   color: var(--accent-text);
 }
 
-.dm-codec-toggle input {
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
+.dm-codec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  opacity: .55;
+  transition: background .15s ease, opacity .15s ease;
 }
 
-.dm-codec-toggle:has(input:disabled) {
-  opacity: .6;
-  cursor: not-allowed;
+.dm-codec-toggle.is-on .dm-codec-dot {
+  background: var(--accent);
+  opacity: 1;
 }
 
 /* 「去下载」推到最右侧（该行放不下时自然换行） */
