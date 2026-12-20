@@ -72,10 +72,11 @@ async function fetchWithRedirects(sessionFetch, initialUrl, {
     timer.unref?.();
     let res;
     try {
+      // Electron session.fetch throws "Redirect was cancelled" on 302 when redirect is 'manual'.
       res = await sessionFetch(currentUrl, {
         method: 'GET',
         headers,
-        redirect: 'manual',
+        redirect: 'follow',
         signal: hopController.signal,
       });
     } catch (err) {
@@ -102,6 +103,14 @@ async function fetchWithRedirects(sessionFetch, initialUrl, {
       const err = new Error(`HTTP ${res.status}`);
       err.status = res.status;
       throw err;
+    }
+    if (res.url) {
+      try {
+        assertAllowedRedirectUrl(res.url);
+      } catch (err) {
+        try { await res.body?.cancel?.(); } catch {}
+        throw err;
+      }
     }
     return res;
   }

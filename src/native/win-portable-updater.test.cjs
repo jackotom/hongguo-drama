@@ -242,6 +242,32 @@ test('createWinPortableUpdater uses sessionFetch (system proxy path), follows tr
     const blocked = await evilUpdater.download('10.0.6');
     assert.equal(blocked.success, false);
     assert.match(blocked.error, /不受信任域名/);
+
+    // Final followed URL on untrusted host must also be blocked, and redirect:'follow' must be used
+    const evilFollowed = createWinPortableUpdater({
+      axios: { get: async () => { throw new Error('unused'); } },
+      sessionFetch: async (_url, opts) => {
+        if (opts?.redirect === 'manual') throw new Error('Redirect was cancelled');
+        return {
+          ok: true,
+          status: 200,
+          url: 'https://evil.example.com/payload.exe',
+          headers: new Headers(),
+          body: { cancel: async () => {} },
+          text: async () => '{}',
+        };
+      },
+      currentVersion: '10.0.5',
+      isEnabled: () => true,
+      installBlocker: () => '',
+      emit: () => {},
+      env: { PORTABLE_EXECUTABLE_FILE: exePath },
+      pid: 2224,
+      platform: 'win32',
+    });
+    const blockedFollow = await evilFollowed.download('10.0.6');
+    assert.equal(blockedFollow.success, false);
+    assert.match(blockedFollow.error, /不受信任域名/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

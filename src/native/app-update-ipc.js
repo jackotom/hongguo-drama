@@ -165,7 +165,7 @@ function registerAppUpdateIpc({
       return { enabled: false, release: null };
     }
     if (!updateRequest) {
-      const fetchViaSession = async (url, headers) => {
+      const fetchViaSession = async (url, headers, { redirect = 'manual' } = {}) => {
         const ses = getDefaultSession?.();
         if (!ses || typeof ses.fetch !== 'function') return null;
         await syncSessionProxy(ses);
@@ -173,7 +173,7 @@ function registerAppUpdateIpc({
         const timer = setTimeout(() => controller.abort(), 10000);
         timer.unref?.();
         try {
-          const res = await ses.fetch(url, { method: 'GET', headers, redirect: 'manual', signal: controller.signal });
+          const res = await ses.fetch(url, { method: 'GET', headers, redirect, signal: controller.signal });
           return res;
         } finally {
           clearTimeout(timer);
@@ -192,7 +192,8 @@ function registerAppUpdateIpc({
               if (text.length <= 1024 * 1024) return { data: JSON.parse(text) };
             }
           } catch {}
-          const webRes = await fetchViaSession(webUrl, webHeaders);
+          // Electron session.fetch throws "Redirect was cancelled" on 302 when redirect is 'manual'.
+          const webRes = await fetchViaSession(webUrl, webHeaders, { redirect: 'follow' });
           if (!webRes) throw new Error('Session fetch unavailable');
           if (webRes.status === 302) {
             const loc = webRes.headers?.get?.('location') || '';
@@ -201,6 +202,10 @@ function registerAppUpdateIpc({
             return { data: { tag_name: tag[1] } };
           }
           if (webRes.ok) {
+            if (webRes.url && webRes.url !== webUrl
+              && !/^https:\/\/github\.com\/jackotom\/hongguo-drama\/releases\/tag\/v?\d+\.\d+(?:\.\d+)?$/.test(webRes.url)) {
+              throw new Error('Unexpected update redirect');
+            }
             const text = await webRes.text();
             if (text.length <= 1024 * 1024) return { data: JSON.parse(text) };
           }

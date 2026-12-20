@@ -263,6 +263,5 @@
   "已删除云端观看记录《{0}》": "Deleted cloud watch history for \"{0}\"",
   "已删除 {0} 条云端观看记录": "Deleted {0} cloud watch history records",
   "已选 {0} / {1} 部": "Selected {0} / {1}",
-  "删除所选 ({0})": "Delete Selected ({0})",
-  "选择 {0}": "Select {0}"
+  "删除所选 ({0})": "Delete Selected ({0})"
 }

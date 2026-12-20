@@ -82,5 +82,25 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
   assert.equal((await lateFallback).enabled,false,'disabled setting must suppress late fallback results');
   vm.runInContext("appUpdateInstaller = {getState:()=>({status:'installing'}),cancel:()=>{throw Error('must not cancel installation')}}",context);
   assert.equal((await ipc('cancel-app-update')).success,false,'cannot cancel once installation starts');
+  settings.app_updates_enabled = true;
+  const sessionCalls = [];
+  electron.session.defaultSession.fetch = async (url, options) => {
+    sessionCalls.push({ url, options });
+    if (url.startsWith('https://api.github.com/')) {
+      return { ok: false, status: 403, text: async () => '{"message":"API rate limit exceeded"}' };
+    }
+    if (options.redirect === 'manual') throw new Error('Redirect was cancelled');
+    return { ok: true, status: 200, url: 'https://github.com/jackotom/hongguo-drama/releases/tag/v2.1', text: async () => JSON.stringify({ tag_name: 'v2.1' }) };
+  };
+  result = await ipc('check-app-update');
+  assert.equal(result.release?.version, '2.1', 'session.fetch fallback must follow 302 redirect when API returns 403');
+  assert.equal(sessionCalls[0].options.redirect, 'manual');
+  assert.equal(sessionCalls[1].options.redirect, 'follow');
+  electron.session.defaultSession.fetch = async (url) => {
+    if (url.startsWith('https://api.github.com/')) return { ok: false, status: 403, text: async () => '' };
+    return { ok: true, status: 200, url: 'https://evil.invalid/releases/tag/v2.1', text: async () => JSON.stringify({ tag_name: 'v2.1' }) };
+  };
+  assert.equal((await ipc('check-app-update')).release, null, 'session.fetch fallback must reject untrusted final redirect URL');
+  delete electron.session.defaultSession.fetch;
   console.log('PASS update IPC: opt-out, persisted preference, versions, stable releases, fixed GitHub destination, timeout and late-response suppression');
 })().catch(e=>{console.error(e);process.exitCode=1});
