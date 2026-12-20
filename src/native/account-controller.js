@@ -245,6 +245,7 @@ function createAccountController({
       return current.uploadLocalHistory(String(accountId || ''), items);
     }));
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
+  ipcMain.handle('delete-account-history', async (_event, seriesIds) => action(current => current.deleteHistory(seriesIds)));
   // 官方「我的 → 收藏」：读的是账号云端书架，不是本机收藏列表。
   ipcMain.handle('get-account-favorites', async () => action(current => current.favorites()));
   ipcMain.handle('get-account-folder-favorites', async (_event, folderId, folderName) => action(current => (

@@ -2013,5 +2013,14 @@
   "分": " pts",
   "人评": " ratings",
   "正在加载剧评…": "Loading reviews...",
-  "暂无可显示的公开剧评": "No public reviews available"
+  "暂无可显示的公开剧评": "No public reviews available",
+  "管理记录": "Manage History",
+  "完成管理": "Done",
+  "全选当前": "Select All",
+  "正在删除…": "Deleting...",
+  "删除云端观看记录失败，请重试": "Failed to delete cloud watch history. Please try again.",
+  "请选择要删除的云端观看记录": "Please select cloud watch history records to delete.",
+  "部分或全部云端观看记录未确认删除，请刷新后重试": "Deletion of some or all cloud watch history records could not be confirmed. Refresh and try again.",
+  "删除云端观看记录结果未确认，请刷新后重试": "Could not confirm cloud watch history deletion. Refresh and try again.",
+  "删除云端观看记录后无法核对结果，请刷新重试": "Unable to verify cloud watch history after deletion. Refresh and try again."
 }

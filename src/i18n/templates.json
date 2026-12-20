@@ -257,5 +257,12 @@
   "选择 {0} 倍速": "Set speed to {0}x",
   "已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载": "Switched device fingerprint to {0} and cleared restricted cache; retry playback or download now",
   "已切换设备指纹为 {0}，正在重试": "Switched device fingerprint to {0}; retrying",
-  "收藏 {0}": "Saved {0}"
+  "收藏 {0}": "Saved {0}",
+  "确定删除红果云端观看记录《{0}》吗？删除后将同步从官方 App 观看历史中移除。": "Delete cloud watch history for \"{0}\"? It will also be removed from the official Hongguo App history.",
+  "确定删除选中的 {0} 条红果云端观看记录吗？删除后将同步从官方 App 观看历史中移除。": "Delete {0} selected cloud watch history records? They will also be removed from the official Hongguo App history.",
+  "已删除云端观看记录《{0}》": "Deleted cloud watch history for \"{0}\"",
+  "已删除 {0} 条云端观看记录": "Deleted {0} cloud watch history records",
+  "已选 {0} / {1} 部": "Selected {0} / {1}",
+  "删除所选 ({0})": "Delete Selected ({0})",
+  "选择 {0}": "Select {0}"
 }

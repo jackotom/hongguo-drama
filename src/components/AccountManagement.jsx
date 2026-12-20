@@ -36,6 +36,9 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const [progress, setProgress] = useState(null);
   const [rows, setRows] = useState([]);
   const [query, setQuery] = useState('');
+  const [managingHistory, setManagingHistory] = useState(false);
+  const [selectedHistoryIds, setSelectedHistoryIds] = useState([]);
+  const [deletingHistory, setDeletingHistory] = useState(false);
   const [qr, setQr] = useState(null);
   const [loginMode, setLoginMode] = useState('qr');
   const [regions, setRegions] = useState(DEFAULT_LOGIN_REGIONS);
@@ -76,6 +79,9 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const mfaPollTimer = useRef(null);
   const cooldownTimer = useRef(null);
   const visibleRows = rows.filter(row => !query.trim() || row.series_title.includes(query.trim()));
+  const selectedHistorySet = new Set(selectedHistoryIds);
+  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every(row => selectedHistorySet.has(row.series_id));
+  const supportsDeleteHistory = Boolean(window.electronAPI?.deleteAccountHistory);
   const currentRegion = regions.find(item => item.code === regionCode) || regions[0] || DEFAULT_LOGIN_REGIONS[0];
   let phoneDigits = phone.replace(/[\s\-().]/g, '');
   if (phoneDigits.startsWith(`+${currentRegion.code}`)) phoneDigits = phoneDigits.slice(currentRegion.code.length + 1);
@@ -94,7 +100,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const result = await window.electronAPI.getAccountHistory?.({ refresh });
       if (version !== historyRequest.current) return;
       if (!result?.success) throw new Error(result?.error || 'APP 观看记录加载失败');
-      setRows(result.signedIn ? result.results || [] : []);
+      const nextRows = result.signedIn ? result.results || [] : [];
+      setRows(nextRows);
+      const validIds = new Set(nextRows.map(row => row.series_id));
+      setSelectedHistoryIds(prev => prev.filter(id => validIds.has(id)));
+      if (!nextRows.length) setManagingHistory(false);
       if (result.warning) setStatus(`已读取 APP 记录；${result.warning}`);
     } catch (failure) {
       if (version === historyRequest.current) setError(failure.message || 'APP 观看记录加载失败，请重试');
@@ -265,6 +275,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         messagesRequest.current++;
         unreadRequest.current++;
         setRows([]);
+        setManagingHistory(false);
+        setSelectedHistoryIds([]);
         setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
         setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
         setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
@@ -572,10 +584,61 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const result = await window.electronAPI.logoutAccount?.();
       if (!result?.success) throw new Error(result?.error || '退出账号失败');
       historyRequest.current++;
-      setAccount(null); setRows([]); setQuery('');
+      setAccount(null); setRows([]); setQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
       setStatus(result.warning || '已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }
+  };
+
+  const toggleHistorySelection = seriesId => {
+    setSelectedHistoryIds(prev => (
+      prev.includes(seriesId) ? prev.filter(id => id !== seriesId) : [...prev, seriesId]
+    ));
+  };
+
+  const toggleSelectAllVisibleHistory = () => {
+    const visibleIds = visibleRows.map(row => row.series_id);
+    if (!visibleIds.length) return;
+    setSelectedHistoryIds(prev => {
+      const next = new Set(prev);
+      if (visibleIds.every(id => next.has(id))) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return [...next];
+    });
+  };
+
+  const deleteHistoryItems = async (seriesIds, singleTitle = '') => {
+    const ids = [...new Set((Array.isArray(seriesIds) ? seriesIds : [seriesIds]).filter(Boolean))];
+    if (!ids.length || busy || deletingHistory || !window.electronAPI?.deleteAccountHistory) return;
+    const confirmText = ids.length === 1 && singleTitle
+      ? t('确定删除红果云端观看记录《{0}》吗？删除后将同步从官方 App 观看历史中移除。', [singleTitle])
+      : t('确定删除选中的 {0} 条红果云端观看记录吗？删除后将同步从官方 App 观看历史中移除。', [ids.length]);
+    if (typeof window.confirm === 'function' && !window.confirm(confirmText)) return;
+    setDeletingHistory(true);
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const result = await window.electronAPI.deleteAccountHistory(ids);
+      if (Array.isArray(result?.results)) {
+        setRows(result.results);
+        const validIds = new Set(result.results.map(row => row.series_id));
+        setSelectedHistoryIds(prev => prev.filter(id => validIds.has(id) && !ids.includes(id)));
+        if (!result.results.length) setManagingHistory(false);
+      }
+      if (!result?.success) throw new Error(result?.error || '删除云端观看记录失败，请重试');
+      setStatus(ids.length === 1 && singleTitle
+        ? t('已删除云端观看记录《{0}》', [singleTitle])
+        : t('已删除 {0} 条云端观看记录', [result.deleted || ids.length]));
+    } catch (failure) {
+      setError(failure.message || '删除云端观看记录失败，请重试');
+    } finally {
+      setDeletingHistory(false);
+      setBusy(false);
+    }
   };
 
   const open = async row => {
@@ -789,14 +852,50 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         <section id="account-history-panel" role="tabpanel" hidden={section !== 'history'} className="account-panel">
           <div className="account-history-heading">
             <h3>{t("观看记录")}</h3>
-            <label>{t("搜索")}<input className="input-field" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+            <div className="account-history-tools">
+              <label>{t("搜索")}<input className="input-field" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+              {account && rows.length > 0 && supportsDeleteHistory && (
+                <button type="button" className={`btn btn-sm ${managingHistory ? 'btn-primary' : 'btn-outline'}`}
+                  disabled={busy || historyLoading || deletingHistory}
+                  onClick={() => { setManagingHistory(value => { if (value) setSelectedHistoryIds([]); return !value; }); }}>
+                  {t(managingHistory ? '完成管理' : '管理记录')}
+                </button>
+              )}
+            </div>
           </div>
+          {managingHistory && account && rows.length > 0 && supportsDeleteHistory && (
+            <div className="account-history-batch-bar">
+              <span className="account-history-batch-info">{t("已选 {0} / {1} 部", [selectedHistoryIds.length, rows.length])}</span>
+              <div className="account-history-batch-actions">
+                <button type="button" className="btn btn-outline btn-sm" disabled={busy || deletingHistory || !visibleRows.length}
+                  onClick={toggleSelectAllVisibleHistory}>
+                  {t(allVisibleSelected ? '取消全选' : '全选当前')}
+                </button>
+                <button type="button" className="btn btn-outline btn-sm official-favorite-remove"
+                  disabled={busy || deletingHistory || !selectedHistoryIds.length}
+                  onClick={() => deleteHistoryItems(selectedHistoryIds)}>
+                  {t(deletingHistory ? '正在删除…' : '删除所选 ({0})', [selectedHistoryIds.length])}
+                </button>
+              </div>
+            </div>
+          )}
           {!account ? <div className="account-history-empty">{t("请先登录红果账号查看 APP 观看记录。")}</div>
             : historyLoading && !rows.length ? <div className="account-history-empty" role="status">{t("正在读取 APP 观看记录…")}</div>
             : !rows.length ? <div className="account-history-empty">{t("APP 还没有观看记录。")}</div>
             : !visibleRows.length ? <div className="account-history-empty">{t("没有匹配的 APP 记录。")}</div>
-            : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id}>
-              <button type="button" disabled={busy} onClick={() => open(row)} aria-label={t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
+            : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id} className="account-history-item">
+              {managingHistory && supportsDeleteHistory && (
+                <label className="account-history-check">
+                  <input type="checkbox" checked={selectedHistorySet.has(row.series_id)} disabled={busy || deletingHistory}
+                    aria-label={t("选择 {0}", [row.series_title])}
+                    onChange={() => toggleHistorySelection(row.series_id)} />
+                </label>
+              )}
+              <button type="button" className="account-history-open" disabled={busy || deletingHistory}
+                onClick={() => (managingHistory && supportsDeleteHistory ? toggleHistorySelection(row.series_id) : open(row))}
+                aria-label={managingHistory && supportsDeleteHistory
+                  ? t("选择 {0}", [row.series_title])
+                  : t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
                 <span className="account-history-cover">
                   {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
                   <Play size={18} />
@@ -806,8 +905,15 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                   <small>{t("看到第 ")}{row.vid_index || '?'}{t(" 集")}{row.total ? t(' / 共 {0} 集', [row.total]) : ''} · {Math.floor((row.currentTime || 0) / 60)}:{String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}</small>
                   <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
                 </span>
-                <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>
+                {!managingHistory && <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>}
               </button>
+              {!managingHistory && supportsDeleteHistory && (
+                <button type="button" className="btn btn-outline btn-sm account-history-delete-btn official-favorite-remove"
+                  disabled={busy || deletingHistory}
+                  onClick={() => deleteHistoryItems([row.series_id], row.series_title)}>
+                  {t("删除记录")}
+                </button>
+              )}
             </li>)}</ul>}
         </section>
 

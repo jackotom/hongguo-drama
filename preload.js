@@ -242,6 +242,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelAccountSmsLogin: () => ipcRenderer.invoke('cancel-account-sms-login'),
   logoutAccount: () => ipcRenderer.invoke('logout-account'),
   getAccountHistory: (options) => ipcRenderer.invoke('get-account-history', options),
+  deleteAccountHistory: (seriesIds) => ipcRenderer.invoke('delete-account-history', seriesIds),
   getAccountFavorites: () => ipcRenderer.invoke('get-account-favorites'),
   getAccountFolderFavorites: (folderId, folderName) => ipcRenderer.invoke('get-account-folder-favorites', folderId, folderName),
   setAccountFavorite: (seriesId, favorite) => ipcRenderer.invoke('set-account-favorite', seriesId, favorite),

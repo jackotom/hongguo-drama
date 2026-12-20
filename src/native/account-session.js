@@ -442,12 +442,47 @@ function parseStoredProfile(value) {
 
 const CLOUD_PROGRESS_LIMIT = 50;
 
+function isDeletedHistoryRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return row.is_delete === true
+    || row.is_delete === 1
+    || row.is_delete === '1'
+    || row.is_deleted === true
+    || row.is_deleted === 1
+    || row.is_deleted === '1'
+    || Number(row.delete_status) === 1;
+}
+
+function historyDeletePayload(entries, updateTimeMs = Date.now()) {
+  const list = Array.isArray(entries) ? entries : [entries];
+  const nowMs = Math.max(0, Math.floor(Number(updateTimeMs) || Date.now()));
+  const serialized = [];
+  const seen = new Set();
+  for (const item of list) {
+    const sid = String(
+      item && typeof item === 'object' ? (item.series_id ?? item.book_id ?? '') : (item ?? ''),
+    ).trim();
+    if (!/^\d{1,30}$/.test(sid) || !/[1-9]/.test(sid) || seen.has(sid)) continue;
+    seen.add(sid);
+    const vidRaw = String(item && typeof item === 'object' ? (item.episode_id ?? item.vid ?? '') : '').trim();
+    const vid = /^\d{1,30}$/.test(vidRaw) && /[1-9]/.test(vidRaw) ? vidRaw : '0';
+    const vidIndex = Math.max(0, Math.floor(Number(item?.vid_index) || 0));
+    const playMs = Math.max(0, Math.round((Number(item?.currentTime) || 0) * 1000));
+    const readMs = Math.max(0, Math.floor(Number(item?.updatedAt) || nowMs));
+    serialized.push(
+      `{"book_id":${sid},"book_type":2,"vid":${vid},"vid_index":${vidIndex},"current_play_position":${playMs},"player_accumulate_total_time":${playMs},"read_timestamp_ms":${readMs},"update_timestamp_ms":${nowMs},"is_delete":true,"use_soft_delete":true}`,
+    );
+  }
+  if (!serialized.length) throw new Error('请选择要删除的云端观看记录');
+  return `{"update_datas":[${serialized.join(',')}]}`;
+}
+
 function parseHistoryPayload(payload, { limit = 50 } = {}) {
   const data = responseData(payload);
   const rows = data.data_list;
   if (!Array.isArray(rows)) throw new Error('APP 观看记录格式已变化');
   const parsed = rows.map(row => {
-    if (row?.is_delete) return null;
+    if (isDeletedHistoryRow(row)) return null;
     const seriesId = String(row?.book_id_str || row?.book_id || row?.series_id || '').trim();
     const episodeId = String(row?.vid || row?.item_id || '').trim();
     if (!/^\d{1,30}$/.test(seriesId) || !/^\d{1,30}$/.test(episodeId)) return null;
@@ -1546,17 +1581,39 @@ function createAccountService({
       if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
       if (token !== generation || credentials !== current) return { success: true, signedIn: false, account: null, results: [] };
       const complete = historyResult.status === 'fulfilled' && progressResult.status === 'fulfilled';
-      const bySeries = new Map((historyResult.value?.rows || []).map(row => [row.series_id, row]));
-      for (const row of progressResult.value?.rows || []) {
+      const historyRows = historyResult.status === 'fulfilled' ? (historyResult.value?.rows || []) : [];
+      const progressRows = progressResult.status === 'fulfilled' ? (progressResult.value?.rows || []) : [];
+      const bySeries = new Map(historyRows.map(row => [row.series_id, row]));
+      const cloudProgressUpdatedAt = new Map(historyRows.map(row => [row.series_id, row.updatedAt || 0]));
+      for (const row of progressRows) {
+        const prevUpdated = cloudProgressUpdatedAt.get(row.series_id) || 0;
+        if ((row.updatedAt || 0) >= prevUpdated) {
+          cloudProgressUpdatedAt.set(row.series_id, row.updatedAt || 0);
+        }
         const old = bySeries.get(row.series_id);
-        if (!old || row.updatedAt >= old.updatedAt) {
-          bySeries.set(row.series_id, { ...row, series_title: old?.series_title || row.series_title,
-            cover: old?.cover || row.cover, total: row.total || old?.total || 0 });
+        if (historyResult.status === 'fulfilled') {
+          // 官方 App 删除观看记录时仅移除 read_history，read_progress 仍可能残留旧进度。
+          // 观看历史接口正常返回时，仅用 read_progress 更新仍在历史列表里的剧集进度，不复活已删记录。
+          if (old && row.updatedAt >= old.updatedAt) {
+            bySeries.set(row.series_id, {
+              ...row,
+              series_title: old.series_title || row.series_title,
+              cover: old.cover || row.cover,
+              total: row.total || old.total || 0,
+            });
+          }
+        } else if (!old || row.updatedAt >= old.updatedAt) {
+          bySeries.set(row.series_id, {
+            ...row,
+            series_title: old?.series_title || row.series_title,
+            cover: old?.cover || row.cover,
+            total: row.total || old?.total || 0,
+          });
         }
       }
       if (retry && complete && syncId && !uploading && Object.keys(current.pending).length) {
         for (const [id, entry] of Object.entries(current.pending)) {
-          if (bySeries.get(id)?.updatedAt >= entry.read_timestamp_ms) delete current.pending[id];
+          if ((cloudProgressUpdatedAt.get(id) || 0) >= entry.read_timestamp_ms) delete current.pending[id];
           else queued.add(id);
         }
         persistProgress();
@@ -1579,6 +1636,77 @@ function createAccountService({
       if (!current || !profile) return { success: true, signedIn: false, account: null, results: [] };
       if (!historyLoaded || refresh) return this.refreshHistory(refresh);
       return publicAccount({ results: history.map(row => ({ ...row })) });
+    },
+
+    async deleteHistory(seriesIds) {
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return { success: false, signedIn: false, error: '请先登录红果账号' };
+      const rawIds = Array.isArray(seriesIds) ? seriesIds : [seriesIds];
+      const ids = [...new Set(rawIds
+        .map(item => String(item && typeof item === 'object' ? (item.series_id ?? item.book_id ?? '') : (item ?? '')).trim())
+        .filter(id => /^\d{1,30}$/.test(id) && /[1-9]/.test(id)))].slice(0, 50);
+      if (!ids.length) throw new Error('请选择要删除的云端观看记录');
+      const token = generation;
+      if (!historyLoaded) {
+        try { await this.refreshHistory(); } catch {}
+        if (token !== generation || credentials !== current) {
+          return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新记录' };
+        }
+      }
+      const cachedById = new Map(history.map(row => [row.series_id, row]));
+      const entries = ids.map(id => cachedById.get(id) || { series_id: id });
+      const payload = historyDeletePayload(entries, now());
+      let writeError = null;
+      try {
+        responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/read_history/update/v1/', {}, { payload }));
+      } catch (error) {
+        writeError = error;
+      }
+      if (token !== generation || credentials !== current) {
+        return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新记录' };
+      }
+      if (!writeError && current.pending) {
+        let pendingChanged = false;
+        for (const id of ids) {
+          if (Object.prototype.hasOwnProperty.call(current.pending, id)) {
+            delete current.pending[id];
+            queued.delete(id);
+            pendingChanged = true;
+          }
+        }
+        if (pendingChanged) {
+          try { persistProgress(); } catch {}
+        }
+      }
+      let after;
+      try {
+        after = await this.refreshHistory();
+      } catch (error) {
+        return { success: false, signedIn: true, confirmed: false, error: safeMessage(writeError || error, '删除云端观看记录后无法核对结果，请刷新重试') };
+      }
+      if (token !== generation || credentials !== current) {
+        return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新记录' };
+      }
+      const remainingSet = new Set((after.results || []).map(row => row.series_id));
+      const remainingIds = ids.filter(id => remainingSet.has(id));
+      const deletedIds = ids.filter(id => !remainingSet.has(id));
+      const historyReadable = !after.warning || !after.warning.includes('观看历史暂时无法读取');
+      const confirmed = !writeError && historyReadable && remainingIds.length === 0;
+      return {
+        ...after,
+        success: confirmed,
+        confirmed,
+        deleted: deletedIds.length,
+        deletedIds,
+        remainingIds,
+        ...(confirmed ? {} : {
+          success: false,
+          error: safeMessage(writeError, remainingIds.length > 0
+            ? '部分或全部云端观看记录未确认删除，请刷新后重试'
+            : '删除云端观看记录结果未确认，请刷新后重试'),
+        }),
+      };
     },
 
     /**
@@ -2146,5 +2274,5 @@ function createAccountService({
 module.exports = {
   createAccountService, secureSessionStore, parseQr, parsePassportProfile, parseHistory, parseFavorites,
   parseBookshelfFolders, parseBookshelfFolderItem, mergeFavorites,
-  favoriteUpdatePayload, folderMovePayload, folderRemovePayload, safeMessage,
+  favoriteUpdatePayload, folderMovePayload, folderRemovePayload, historyDeletePayload, safeMessage,
 };

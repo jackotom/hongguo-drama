@@ -72,8 +72,12 @@
 .account-page-status { margin-top: 16px; }
 .account-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--border); }
 .account-history-heading h3 { margin: 0; font-size: 16px; }
+.account-history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .account-history-heading label { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 13px; }
 .account-history-heading .input-field { width: min(38vw, 240px); }
+.account-history-batch-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); font-size: 13px; }
+.account-history-batch-info { color: var(--text-secondary); }
+.account-history-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* 观看记录与官方收藏夹并排：各自成列、各自滚动，避免收藏被几十条观看记录顶到很下面。
    minmax(0, 1fr) 两列等宽，内容再长也不会把某一列撑宽。 */
 .account-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-items: start; }
@@ -94,6 +98,12 @@
 .account-history-list { list-style: none; padding: 0; margin: 14px 0 0; }
 .account-history-list li { border-top: 1px solid var(--border); }
 .account-history-list li:first-child { border-top: 0; }
+.account-history-item { display: flex; align-items: center; gap: 8px; }
+.account-history-check { display: inline-flex; align-items: center; justify-content: center; padding: 6px 4px 6px 8px; cursor: pointer; }
+.account-history-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.account-history-list button.account-history-open { flex: 1 1 auto; min-width: 0; }
+.account-history-list button.account-history-delete-btn { width: auto; flex: 0 0 auto; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; white-space: nowrap; }
+.account-history-list button.account-history-delete-btn:hover { background: var(--bg-hover); }
 .account-history-list button { width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); text-align: left; }
 .account-history-list button:hover { background: var(--bg-inset); }
 .account-history-list button:disabled { opacity: .6; }

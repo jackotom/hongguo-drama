@@ -451,6 +451,7 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
 const ACCOUNT_API_ALLOWLIST = [
     '/reading/user/info/v1/',
     '/reading/bookapi/read_history/list/v1/',
+    '/reading/bookapi/read_history/update/v1/',
     '/reading/bookapi/read_progress/list/v1/',
     '/reading/bookapi/read_progress/upload/v1/',
     '/reading/bookapi/multi-detail/v1/',
