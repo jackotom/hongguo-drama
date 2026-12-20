@@ -125,6 +125,9 @@ test('createWinPortableUpdater downloads, verifies SHA-256 + PE header, and spaw
     assert.equal(spawned?.opts?.env?.HG_OLD_PID, '43210');
     assert.ok(fs.existsSync(spawned.args.at(-1)));
     assert.match(buildWindowsReplaceScript(), /Move-Item -LiteralPath \$target -Destination \$backup/);
+    assert.match(buildWindowsReplaceScript(), /Remove-Item Env:PORTABLE_EXECUTABLE_FILE/);
+    assert.match(buildWindowsReplaceScript(), /Start-Process -FilePath \$target -WorkingDirectory \$targetDir/);
+    assert.equal(spawned?.opts?.windowsHide, true);
     await new Promise((r) => setImmediate(r));
     assert.equal(quitCalled, true);
     assert.ok(states.includes('downloaded'));

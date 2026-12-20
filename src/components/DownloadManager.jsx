@@ -79,6 +79,9 @@ function DownloadManager({ onNavigate, active = true }) {
   const [orderVersion, setOrderVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [cooldownNow, setCooldownNow] = useState(() => Date.now());
+  const [downloadCodec, setDownloadCodec] = useState('h264');
+  const [lastUnifiedCodec, setLastUnifiedCodec] = useState('h264');
+  const [codecSaving, setCodecSaving] = useState(false);
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const mergeRequestRef = useRef(false);
@@ -88,6 +91,44 @@ function DownloadManager({ onNavigate, active = true }) {
   const requests = useRef({ tasks: 0, queue: 0, series: 0, merges: 0 });
   const taskIndex = useRef(new Map());
   const downloadedSeries = useRef(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncCodec = (settings) => {
+      if (cancelled || !settings || typeof settings !== 'object') return;
+      const codec = ['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264';
+      setDownloadCodec(codec);
+      if (codec !== 'auto') setLastUnifiedCodec(codec);
+    };
+    window.electronAPI?.getSettings?.().then(syncCodec).catch(() => {});
+    const onSettings = (event) => syncCodec(event?.detail);
+    window.addEventListener('hongguo-playback-settings', onSettings);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hongguo-playback-settings', onSettings);
+    };
+  }, [active]);
+
+  const toggleDownloadCodec = async (checked) => {
+    if (codecSaving || !window.electronAPI?.saveSettings) return;
+    const previous = downloadCodec;
+    const next = checked ? (lastUnifiedCodec === 'hevc' ? 'hevc' : 'h264') : 'auto';
+    setDownloadCodec(next);
+    setCodecSaving(true);
+    try {
+      const res = await window.electronAPI.saveSettings({ download_codec: next });
+      if (!res?.success) throw new Error(res?.error || '编码统一设置保存失败');
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { download_codec: next } }));
+      showToast(next === 'auto'
+        ? '已关闭编码统一：直接下载片源原编码，不再转码'
+        : `已开启编码统一（${next === 'hevc' ? 'HEVC' : 'H.264'}）：便于全集无损合并`);
+    } catch (error) {
+      setDownloadCodec(previous);
+      showToast(error?.message || '编码统一设置保存失败');
+    } finally {
+      setCodecSaving(false);
+    }
+  };
 
   useEffect(() => {
     const menu = moreActionsRef.current;
@@ -601,6 +642,21 @@ function DownloadManager({ onNavigate, active = true }) {
           <Zap size={15} />
           {t(failedCount > 0 ? `重试失败 (${failedCount})` : '重试失败')}
         </button>
+        <label
+          className={`dm-codec-toggle ${downloadCodec !== 'auto' ? 'is-on' : ''}`}
+          title={t(downloadCodec !== 'auto'
+            ? '已开启下载编码统一：个别编码不一致的分集会自动补转，便于无损合并；关闭后直接下载原编码不转码'
+            : '已关闭下载编码统一：直接下载片源原编码，不额外转码（下载更快）；如需全集无损合并可重新开启')}
+        >
+          <input
+            type="checkbox"
+            aria-label={t("下载编码统一")}
+            checked={downloadCodec !== 'auto'}
+            disabled={codecSaving}
+            onChange={(e) => toggleDownloadCodec(e.target.checked)}
+          />
+          <span>{t("编码统一")}</span>
+        </label>
         <details className="dm-more-actions" ref={moreActionsRef}><summary>{t("更多操作")}</summary><div className="dm-more-menu" onClick={event => { const button = event.target.closest('button'); if (button && !button.disabled) moreActionsRef.current.open = false; }}>
         <button
           className="btn btn-outline"

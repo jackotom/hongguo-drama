@@ -2000,5 +2000,18 @@
   "搜索观看记录": "Search watch history",
   "清空搜索": "Clear search",
   "没有找到匹配的观看记录": "No matching watch history",
-  "暂无待观看的续作或新集": "No pending sequels or new episodes"
+  "暂无待观看的续作或新集": "No pending sequels or new episodes",
+  "编码统一": "Unify codec",
+  "编码统一设置保存失败": "Failed to save download codec setting",
+  "已关闭编码统一：直接下载片源原编码，不再转码": "Codec unification off: downloading original streams directly without transcoding",
+  "已开启下载编码统一：个别编码不一致的分集会自动补转，便于无损合并；关闭后直接下载原编码不转码": "Codec unification is on: mismatched episodes are transcoded for lossless merging; turn off to download original streams directly",
+  "已关闭下载编码统一：直接下载片源原编码，不额外转码（下载更快）；如需全集无损合并可重新开启": "Codec unification is off: downloading original streams directly without transcoding (faster); turn back on for lossless merging",
+  "查看评分与剧评": "View rating and reviews",
+  "点击查看评分与剧评": "Click to view rating and reviews",
+  "剧集详情与剧评": "Series details and reviews",
+  "剧集信息与评论切换": "Switch between series details and comments",
+  "分": " pts",
+  "人评": " ratings",
+  "正在加载剧评…": "Loading reviews...",
+  "暂无可显示的公开剧评": "No public reviews available"
 }

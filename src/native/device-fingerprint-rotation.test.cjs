@@ -4,7 +4,11 @@ const playbackDevice = require('./playback-device');
 const { createSpareDevicePool } = require('./app-race-source');
 
 test('playbackDevice rotates across multiple Android device profiles', () => {
-  assert.ok(playbackDevice.DEVICE_PROFILES.length >= 4);
+  assert.ok(playbackDevice.DEVICE_PROFILES.length >= 26);
+  const ids = new Set(playbackDevice.DEVICE_PROFILES.map(p => p.id));
+  const models = new Set(playbackDevice.DEVICE_PROFILES.map(p => p.device_model));
+  assert.equal(ids.size, playbackDevice.DEVICE_PROFILES.length);
+  assert.equal(models.size, playbackDevice.DEVICE_PROFILES.length);
   const first = playbackDevice.getCurrentDeviceProfile();
   const second = playbackDevice.rotateDeviceProfile();
   assert.notEqual(second.id, first.id);

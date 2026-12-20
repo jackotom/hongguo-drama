@@ -91,6 +91,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [autoTransitioning, setAutoTransitioning] = useState(false);
   const [holdSpeedActive, setHoldSpeedActive] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState('comments');
   const [stageMode, setStageMode] = useState(false);
   const [lockSeries, setLockSeries] = useState(readSeriesLock);
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -162,6 +163,20 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     ? commentReviews.items.filter(item => item && typeof item.content === 'string')
     : [];
   const commentTotal = Number.isFinite(commentReviews?.total) ? commentReviews.total : commentItems.length;
+  const seriesReviews = publicDetails?.reviews;
+  const seriesReviewItems = Array.isArray(seriesReviews?.items)
+    ? seriesReviews.items.filter(item => item && typeof item.content === 'string')
+    : [];
+  const seriesReviewTotal = Number.isFinite(seriesReviews?.total) ? seriesReviews.total : seriesReviewItems.length;
+  const seriesRating = Number.isFinite(publicDetails?.rating) && publicDetails.rating > 0
+    ? publicDetails.rating
+    : (Number.isFinite(selected?.score) && selected.score > 0 ? selected.score : null);
+  const seriesRatingCount = Number.isFinite(publicDetails?.rating_count) && publicDetails.rating_count > 0
+    ? publicDetails.rating_count
+    : null;
+  const seriesFavoriteCount = Number.isFinite(publicDetails?.favorite_count) && publicDetails.favorite_count > 0
+    ? publicDetails.favorite_count
+    : null;
   const episodeLiked = !!episodeId && !!library.items.find(item => item.id === selected?.series_id)?.liked_episode_ids?.includes(episodeId);
   const selectedLikeCount = [selected?.episode_like_count, selected?.like_count, selected?.series_like_count, selected?.digg_count]
     .find(v => Number.isFinite(v) && v >= 0);
@@ -787,7 +802,16 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const playbackMeta = playing && totalEpisodes > 0
     ? t('第 {0} 集 / 共 {1} 集', [episodeIndex, totalEpisodes])
     : selectedTags;
-  const selectedIntro = selected?.intro || selected?.series_intro || selected?.description || '';
+  const selectedIntro = publicDetails?.description || selected?.intro || selected?.series_intro || selected?.description || '';
+
+  const openDrawer = useCallback((nextTab = 'comments') => {
+    if (!selected) return;
+    setSearchOpen(false);
+    setDrawerTab(nextTab);
+    setCommentsOpen(true);
+    revealChrome();
+    if (!publicLoading && (publicError || !publicDetails)) setCommentRetry(value => value + 1);
+  }, [publicDetails, publicError, publicLoading, revealChrome, selected]);
 
   const handleVideoContextMenu = (event) => {
     if (!playing || !selected) return;
@@ -820,7 +844,18 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         <div className="immersive-brand">
           <Sparkles size={18} />
           <span>
-            <strong>{selected?.series_title || t('沉浸刷剧')}</strong>
+            {selected ? (
+              <button
+                type="button"
+                className="immersive-title-trigger"
+                title={t('查看评分与剧评')}
+                onClick={() => openDrawer('details')}
+              >
+                <strong>{selected.series_title}</strong>
+              </button>
+            ) : (
+              <strong>{t('沉浸刷剧')}</strong>
+            )}
             {playing && <small>{t('第 {0} 集', [episodeIndex])}</small>}
           </span>
         </div>
@@ -913,10 +948,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         <button type="button" className={episodeLiked ? 'active' : ''} aria-label={t(episodeLiked ? '已点赞' : '点赞')} title={t(episodeLiked ? '已点赞' : '点赞')} aria-pressed={episodeLiked} disabled={!episodeId} onClick={toggleLike}>
           <Heart size={22} />{likeCount > 0 && <small>{formatCount(likeCount)}</small>}
         </button>
-        <button type="button" aria-label={t('评论')} title={t('评论')} onClick={() => {
-          setCommentsOpen(true);
-          if (!publicLoading && (publicError || !publicDetails)) setCommentRetry(value => value + 1);
-        }}>
+        <button type="button" aria-label={t('评论')} title={t('评论')} onClick={() => openDrawer('comments')}>
           <MessageSquare size={22} />{commentTotal > 0 && <small>{formatCount(commentTotal)}</small>}
         </button>
         <button type="button" aria-label={t('下载')} onClick={downloadCurrent} disabled={!playing || resolving} title={playing ? t('下载当前集') : t('播放后可下载当前集')}>
@@ -951,7 +983,14 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       {playing && selected && <footer className="immersive-bottom">
         <div>
           <p className="immersive-title-row">
-            <strong>{selected.series_title}</strong>
+            <button
+              type="button"
+              className="immersive-title-trigger"
+              title={t('点击查看评分与剧评')}
+              onClick={() => openDrawer('details')}
+            >
+              <strong>{selected.series_title}</strong>
+            </button>
             <span>{tab === 'ranking' && selected.series_id !== pinnedItem?.series_id ? t('榜单第 {0} 名', [index + 1]) : t('第 {0} / {1} 部', [index + 1, visibleItems.length])}</span>
           </p>
           {playbackMeta && <p className="immersive-tags">{playbackMeta}</p>}
@@ -968,11 +1007,82 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       {notice && <div className="immersive-notice" role="status">{t(notice)}</div>}
     </div>
 
-    {commentsOpen && selected && <aside className="immersive-comments" aria-label={t('评论')}>
+    {commentsOpen && selected && <aside className="immersive-comments" aria-label={t(drawerTab === 'details' ? '剧集详情与剧评' : '评论')}>
       <div className="immersive-comments-head">
-        <strong>{t('评论')}{commentTotal > 0 ? ` · ${formatCount(commentTotal)}` : ''}</strong>
+        <div className="immersive-drawer-tabs" role="tablist" aria-label={t('剧集信息与评论切换')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={drawerTab === 'details'}
+            className={drawerTab === 'details' ? 'active' : ''}
+            onClick={() => setDrawerTab('details')}
+          >
+            {t('剧集详情')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={drawerTab === 'comments'}
+            className={drawerTab === 'comments' ? 'active' : ''}
+            onClick={() => setDrawerTab('comments')}
+          >
+            {t('评论')}{commentTotal > 0 ? ` · ${formatCount(commentTotal)}` : ''}
+          </button>
+        </div>
         <button type="button" aria-label={t('关闭')} onClick={() => setCommentsOpen(false)}><X size={18} /></button>
       </div>
+      {drawerTab === 'details' ? (
+        <div className="immersive-comment-list immersive-details-panel" aria-busy={publicLoading}>
+          <div className="immersive-detail-hero">
+            {selected.cover && <img className="immersive-detail-cover" src={selected.cover} alt="" referrerPolicy="no-referrer" />}
+            <div className="immersive-detail-summary">
+              <h3>{selected.series_title}</h3>
+              <div className="immersive-detail-metrics">
+                {seriesRating != null && (
+                  <span className="immersive-detail-score">
+                    <strong>{seriesRating}</strong>
+                    <small>{t('分')}{seriesRatingCount ? ` · ${formatCount(seriesRatingCount)}${t('人评')}` : ''}</small>
+                  </span>
+                )}
+                {totalEpisodes > 0 && <span className="immersive-detail-chip">{t('{0} 集', [totalEpisodes])}</span>}
+                {seriesFavoriteCount != null && <span className="immersive-detail-chip">{t('收藏 {0}', [formatCount(seriesFavoriteCount)])}</span>}
+              </div>
+              {!!selected.tags?.length && (
+                <div className="immersive-detail-tags">
+                  {selected.tags.slice(0, 6).map(tag => <span key={tag}>{tag}</span>)}
+                </div>
+              )}
+            </div>
+          </div>
+          {selectedIntro && <p className="immersive-detail-intro">{selectedIntro}</p>}
+          <div className="immersive-detail-section-head">
+            <strong>{t('剧评')}{seriesReviewTotal > 0 ? ` · ${formatCount(seriesReviewTotal)}` : ''}</strong>
+          </div>
+          {publicLoading && !seriesReviewItems.length && <p className="immersive-comment-status" role="status">{t('正在加载剧评…')}</p>}
+          {!publicLoading && publicError && <div className="immersive-comment-status" role="alert">
+            <span>{t(publicError)}</span>
+            <button type="button" onClick={() => setCommentRetry(value => value + 1)}>{t('重试')}</button>
+          </div>}
+          {!publicLoading && !publicError && !seriesReviewItems.length && <p className="immersive-comment-status">{t('暂无可显示的公开剧评')}</p>}
+          {seriesReviewItems.map((item, itemIndex) => {
+            const author = typeof item.author === 'string' && item.author.trim() ? item.author.trim() : t('公开用户');
+            const likes = Number.isFinite(item.likes) ? item.likes : Number.isFinite(item.like_count) ? item.like_count : null;
+            const rating = Number.isFinite(item.rating) && item.rating > 0 ? item.rating : null;
+            return <article className="immersive-comment" key={`review:${item.created_at || ''}:${itemIndex}`}>
+              <span className="immersive-comment-avatar" aria-hidden="true">{author.slice(0, 1)}</span>
+              <div>
+                <div className="immersive-comment-meta">
+                  <strong>{author}{rating != null ? ` · ${rating}${t('分')}` : ''}</strong>
+                  {likes != null && <span><Heart size={14} />{formatCount(likes)}</span>}
+                </div>
+                <p>{item.content}</p>
+                <small>{formatCommentDate(item.created_at)}{item.reply_count > 0 ? ` · ${t('回复 {0}', [item.reply_count])}` : ''}</small>
+              </div>
+            </article>;
+          })}
+        </div>
+      ) : (
+      <>
       <div className="immersive-comment-list" aria-busy={publicLoading}>
         {publicLoading && !commentItems.length && <p className="immersive-comment-status" role="status">{t('正在加载评论…')}</p>}
         {!publicLoading && publicError && <div className="immersive-comment-status" role="alert">
@@ -1004,6 +1114,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
           {t(commentSending ? '发送中…' : '发送')}
         </button>
       </form>
+      </>
+      )}
     </aside>}
   </section>;
 }
