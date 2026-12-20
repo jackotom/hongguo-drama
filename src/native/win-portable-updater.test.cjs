@@ -142,3 +142,107 @@ test('assertAllowedRedirect rejects untrusted hosts and non-https protocols', ()
   assert.throws(() => assertAllowedRedirect({ protocol: 'http:', hostname: 'github.com' }));
   assert.throws(() => assertAllowedRedirect({ protocol: 'https:', hostname: 'evil.example.com' }));
 });
+
+test('createWinPortableUpdater uses sessionFetch (system proxy path), follows trusted redirects, and blocks untrusted redirects', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-portable-session-'));
+  try {
+    const exePath = path.join(dir, 'Hongguo.exe');
+    fs.writeFileSync(exePath, Buffer.from('MZold'));
+    const newBytes = Buffer.from('MZ' + 'session-fetch-ok'.repeat(16));
+    const expectedHash = crypto.createHash('sha256').update(newBytes).digest('hex');
+
+    const seenUrls = [];
+    const sessionFetch = async (url) => {
+      seenUrls.push(url);
+      if (url.includes('/releases/tags/v10.0.6')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({
+            tag_name: 'v10.0.6',
+            assets: [
+              { name: '红果短剧-10.0.6-便携版-win-x64.exe', size: newBytes.length, browser_download_url: 'https://github.com/jackotom/hongguo-drama/releases/download/v10.0.6/portable.exe' },
+              { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/jackotom/hongguo-drama/releases/download/v10.0.6/SHA256SUMS.txt' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('SHA256SUMS.txt')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => `${expectedHash}  红果短剧-10.0.6-便携版-win-x64.exe\n`,
+        };
+      }
+      if (url.startsWith('https://github.com/') && url.endsWith('/portable.exe')) {
+        return {
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: 'https://objects.githubusercontent.com/github-production-release-asset/portable.exe' }),
+          body: { cancel: async () => {} },
+        };
+      }
+      if (url.startsWith('https://objects.githubusercontent.com/')) {
+        let sent = false;
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-length': String(newBytes.length) }),
+          body: {
+            getReader: () => ({
+              read: async () => {
+                if (sent) return { done: true, value: undefined };
+                sent = true;
+                return { done: false, value: new Uint8Array(newBytes) };
+              },
+              cancel: async () => {},
+            }),
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const updater = createWinPortableUpdater({
+      axios: { get: async () => { throw new Error('axios should not be called when sessionFetch is provided'); } },
+      sessionFetch,
+      currentVersion: '10.0.5',
+      isEnabled: () => true,
+      installBlocker: () => '',
+      emit: () => {},
+      env: { PORTABLE_EXECUTABLE_FILE: exePath },
+      pid: 2222,
+      platform: 'win32',
+    });
+
+    const result = await updater.download('10.0.6');
+    assert.equal(result.success, true);
+    assert.equal(result.state.status, 'downloaded');
+    assert.equal(seenUrls.some(u => u.startsWith('https://objects.githubusercontent.com/')), true);
+
+    // Untrusted redirect must be blocked
+    const evilUpdater = createWinPortableUpdater({
+      axios: { get: async () => { throw new Error('unused'); } },
+      sessionFetch: async () => ({
+        ok: false,
+        status: 302,
+        headers: new Headers({ location: 'https://evil.example.com/payload.exe' }),
+        body: { cancel: async () => {} },
+      }),
+      currentVersion: '10.0.5',
+      isEnabled: () => true,
+      installBlocker: () => '',
+      emit: () => {},
+      env: { PORTABLE_EXECUTABLE_FILE: exePath },
+      pid: 2223,
+      platform: 'win32',
+    });
+    const blocked = await evilUpdater.download('10.0.6');
+    assert.equal(blocked.success, false);
+    assert.match(blocked.error, /不受信任域名/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

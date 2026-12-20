@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { once } = require('node:events');
 const { spawn } = require('node:child_process');
 const { availableRelease } = require('./app-update');
 
@@ -20,6 +21,91 @@ function assertAllowedRedirect(options) {
   if (protocol !== 'https:' || !ALLOWED_DOWNLOAD_HOSTS.has(host)) {
     throw safeError('更新下载地址跳转到不受信任域名，已取消下载。');
   }
+}
+
+function assertAllowedRedirectUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ''));
+  } catch {
+    throw safeError('更新下载地址跳转到不受信任域名，已取消下载。');
+  }
+  assertAllowedRedirect({ protocol: parsed.protocol, hostname: parsed.hostname });
+  return parsed.toString();
+}
+
+function classifyPortableError(error) {
+  if (typeof error?.userMessage === 'string' && error.userMessage) return error.userMessage;
+  const code = String(error?.code || error?.cause?.code || '').toUpperCase();
+  const msg = String(error?.message || '');
+  if (['EACCES', 'EPERM', 'EROFS'].includes(code)) {
+    return '便携版所在目录没有写入权限，请移动到可写目录后重试，或前往发布页手动更新。';
+  }
+  if (['ECONNABORTED', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(code)
+    || /timeout|timed out|ERR_TIMED_OUT/i.test(msg)) {
+    return '便携版更新下载超时，请检查网络或代理设置后重试。';
+  }
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)
+    || /ERR_PROXY|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_TUNNEL|fetch failed/i.test(msg)) {
+    return '便携版更新连接失败，请检查网络或代理设置后重试。';
+  }
+  return '便携版更新下载或校验失败，请检查网络或目录写入权限后重试。';
+}
+
+async function fetchWithRedirects(sessionFetch, initialUrl, {
+  headers = {},
+  signal,
+  timeoutMs = 15000,
+  maxRedirects = 5,
+} = {}) {
+  let currentUrl = assertAllowedRedirectUrl(initialUrl);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const hopController = new AbortController();
+    let timedOut = false;
+    const onAbort = () => hopController.abort();
+    if (signal?.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      hopController.abort();
+    }, timeoutMs);
+    timer.unref?.();
+    let res;
+    try {
+      res = await sessionFetch(currentUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: hopController.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (signal?.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
+      if (timedOut) throw Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT', cause: err });
+      throw err;
+    }
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers?.get?.('location');
+      try { await res.body?.cancel?.(); } catch {}
+      if (!location) throw new Error(`HTTP ${res.status} without location`);
+      if (hop >= maxRedirects) throw safeError('更新下载地址跳转次数过多，已取消下载。');
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = assertAllowedRedirectUrl(nextUrl);
+      continue;
+    }
+    if (!res.ok) {
+      try { await res.body?.cancel?.(); } catch {}
+      const err = new Error(`HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return res;
+  }
+  throw safeError('更新下载地址跳转次数过多，已取消下载。');
 }
 
 function safeError(userMessage) {
@@ -180,6 +266,7 @@ function buildWindowsReplaceScript() {
 
 function createWinPortableUpdater({
   axios,
+  sessionFetch = null,
   currentVersion,
   isEnabled,
   installBlocker,
@@ -246,43 +333,81 @@ function createWinPortableUpdater({
     operation = (async () => {
       let partPath = '';
       try {
+        const resolveSessionFetch = () => (typeof sessionFetch === 'function' ? sessionFetch : null);
+        const activeFetch = resolveSessionFetch();
         const tag = `v${String(expectedVersion || '').replace(/^v/i, '')}`;
-        const releaseReqOpts = {
-          timeout: 15000,
-          maxRedirects: 5,
-          beforeRedirect: assertAllowedRedirect,
-          signal: controller.signal,
-          headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-        };
-        let releaseRes;
-        try {
-          releaseRes = await axios.get(`${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, releaseReqOpts);
-        } catch (err) {
-          if (err?.response?.status === 404 || err?.status === 404) {
-            releaseRes = await axios.get(RELEASE_LATEST_API, releaseReqOpts);
-          } else {
-            throw err;
+        const releaseHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Portable-Updater' };
+        let releaseData;
+        if (activeFetch) {
+          let releaseRes;
+          try {
+            releaseRes = await fetchWithRedirects(activeFetch, `${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, {
+              headers: releaseHeaders,
+              signal: controller.signal,
+              timeoutMs: 15000,
+            });
+          } catch (err) {
+            if (err?.status === 404) {
+              releaseRes = await fetchWithRedirects(activeFetch, RELEASE_LATEST_API, {
+                headers: releaseHeaders,
+                signal: controller.signal,
+                timeoutMs: 15000,
+              });
+            } else {
+              throw err;
+            }
           }
+          releaseData = JSON.parse(await releaseRes.text());
+        } else {
+          const releaseReqOpts = {
+            timeout: 15000,
+            maxRedirects: 5,
+            beforeRedirect: assertAllowedRedirect,
+            signal: controller.signal,
+            headers: releaseHeaders,
+          };
+          let releaseRes;
+          try {
+            releaseRes = await axios.get(`${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, releaseReqOpts);
+          } catch (err) {
+            if (err?.response?.status === 404 || err?.status === 404) {
+              releaseRes = await axios.get(RELEASE_LATEST_API, releaseReqOpts);
+            } else {
+              throw err;
+            }
+          }
+          releaseData = releaseRes?.data;
         }
         if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        const release = availableRelease(releaseRes?.data, currentVersion);
+        const release = availableRelease(releaseData, currentVersion);
         if (!release || release.version !== expectedVersion) {
           throw safeError('新版信息已变化，请重新检查更新。');
         }
-        const { exeAsset, checksumAsset } = selectPortableAsset(releaseRes?.data?.assets);
+        const { exeAsset, checksumAsset } = selectPortableAsset(releaseData?.assets);
         if (!exeAsset || !checksumAsset) {
           throw safeError('发布页未找到对应的 Windows 便携版或校验文件，请前往发布页手动下载。');
         }
-        const checksumRes = await axios.get(checksumAsset.browser_download_url, {
-          timeout: 15000,
-          maxRedirects: 5,
-          beforeRedirect: assertAllowedRedirect,
-          responseType: 'text',
-          signal: controller.signal,
-          headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-        });
+        let checksumText = '';
+        if (activeFetch) {
+          const checksumRes = await fetchWithRedirects(activeFetch, checksumAsset.browser_download_url, {
+            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+            signal: controller.signal,
+            timeoutMs: 15000,
+          });
+          checksumText = await checksumRes.text();
+        } else {
+          const checksumRes = await axios.get(checksumAsset.browser_download_url, {
+            timeout: 15000,
+            maxRedirects: 5,
+            beforeRedirect: assertAllowedRedirect,
+            responseType: 'text',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+          });
+          checksumText = checksumRes?.data;
+        }
         if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        const expectedHash = parseSha256ForAsset(checksumRes?.data, exeAsset.name);
+        const expectedHash = parseSha256ForAsset(checksumText, exeAsset.name);
         if (!expectedHash) {
           throw safeError('未在校验清单中找到便携版摘要，已取消下载。');
         }
@@ -299,37 +424,94 @@ function createWinPortableUpdater({
         cleanupFile(readyPath);
 
         update({ status: 'downloading', percent: 0 });
-        const streamRes = await axios.get(exeAsset.browser_download_url, {
-          timeout: 60000,
-          maxRedirects: 5,
-          beforeRedirect: assertAllowedRedirect,
-          responseType: 'stream',
-          signal: controller.signal,
-          headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-        });
-        const total = Number(streamRes?.headers?.['content-length']) || Number(exeAsset.size) || 0;
         const hash = crypto.createHash('sha256');
         let received = 0;
 
-        await new Promise((resolve, reject) => {
-          const writer = fs.createWriteStream(partPath);
-          const onError = (err) => {
-            writer.destroy();
-            reject(err);
-          };
-          streamRes.data.on('data', (chunk) => {
-            hash.update(chunk);
-            received += chunk.length;
-            if (total > 0 && request === generation && isEnabled()) {
-              const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
-              if (percent !== state.percent) update({ percent });
-            }
+        if (activeFetch) {
+          const downloadRes = await fetchWithRedirects(activeFetch, exeAsset.browser_download_url, {
+            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+            signal: controller.signal,
+            timeoutMs: 30000,
           });
-          streamRes.data.on('error', onError);
-          writer.on('error', onError);
-          writer.on('finish', resolve);
-          streamRes.data.pipe(writer);
-        });
+          const total = Number(downloadRes.headers?.get?.('content-length')) || Number(exeAsset.size) || 0;
+          const writer = fs.createWriteStream(partPath);
+          const writerDone = new Promise((resolve, reject) => {
+            writer.on('error', reject);
+            writer.on('finish', resolve);
+          });
+          const reader = downloadRes.body?.getReader?.();
+          if (!reader) {
+            writer.destroy();
+            throw new Error('Empty response body');
+          }
+          let idleTimer = null;
+          let timedOut = false;
+          const resetIdle = () => {
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+              timedOut = true;
+              reader.cancel().catch(() => {});
+            }, 60000);
+            idleTimer.unref?.();
+          };
+          try {
+            resetIdle();
+            while (true) {
+              if (controller.signal.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
+              const { done, value } = await reader.read();
+              if (timedOut) throw Object.assign(new Error('Download timed out'), { code: 'ETIMEDOUT' });
+              if (done) break;
+              resetIdle();
+              const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+              hash.update(buf);
+              received += buf.length;
+              if (!writer.write(buf)) await once(writer, 'drain');
+              if (total > 0 && request === generation && isEnabled()) {
+                const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
+                if (percent !== state.percent) update({ percent });
+              }
+            }
+            writer.end();
+            await writerDone;
+          } catch (err) {
+            writer.destroy();
+            try { await reader.cancel(); } catch {}
+            writerDone.catch(() => {});
+            throw err;
+          } finally {
+            clearTimeout(idleTimer);
+          }
+        } else {
+          const streamRes = await axios.get(exeAsset.browser_download_url, {
+            timeout: 60000,
+            maxRedirects: 5,
+            beforeRedirect: assertAllowedRedirect,
+            responseType: 'stream',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+          });
+          const total = Number(streamRes?.headers?.['content-length']) || Number(exeAsset.size) || 0;
+
+          await new Promise((resolve, reject) => {
+            const writer = fs.createWriteStream(partPath);
+            const onError = (err) => {
+              writer.destroy();
+              reject(err);
+            };
+            streamRes.data.on('data', (chunk) => {
+              hash.update(chunk);
+              received += chunk.length;
+              if (total > 0 && request === generation && isEnabled()) {
+                const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
+                if (percent !== state.percent) update({ percent });
+              }
+            });
+            streamRes.data.on('error', onError);
+            writer.on('error', onError);
+            writer.on('finish', resolve);
+            streamRes.data.pipe(writer);
+          });
+        }
 
         if (request !== generation || !isEnabled()) {
           cleanupFile(partPath);
@@ -352,9 +534,7 @@ function createWinPortableUpdater({
         if (request !== generation || !isEnabled() || error?.code === 'ERR_CANCELED') {
           return fail('更新已取消。');
         }
-        const message = typeof error?.userMessage === 'string' && error.userMessage
-          ? error.userMessage
-          : '便携版更新下载或校验失败，请检查网络或目录写入权限后重试。';
+        const message = classifyPortableError(error);
         update({ status: 'error', error: message });
         return fail(message);
       }

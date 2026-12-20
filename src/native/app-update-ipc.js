@@ -13,6 +13,7 @@ function registerAppUpdateIpc({
   getPortableConfig = () => portableConfig,
   proc = process,
   getMainWindow,
+  getDefaultSession = () => null,
   getCurrentSettings,
   getProxyStartupFallback,
   matchesProxyAuth,
@@ -59,6 +60,19 @@ function registerAppUpdateIpc({
     return getAppUpdateInstallerRef()?.getState() || { ...appUpdateSupport(), status: 'idle', version: null, percent: 0, error: '' };
   }
 
+  function getSessionFetch() {
+    const ses = getDefaultSession?.();
+    if (ses && typeof ses.fetch === 'function') {
+      return (url, options) => ses.fetch(url, options);
+    }
+    return null;
+  }
+
+  async function syncSessionProxy(targetSession) {
+    if (!targetSession) return;
+    await applyProxyToSession(proxyManager.desired || resolveProxyConfig(getCurrentSettings()), [targetSession]);
+  }
+
   function getAppUpdateInstaller() {
     let installer = getAppUpdateInstallerRef();
     if (!installer) {
@@ -66,6 +80,7 @@ function registerAppUpdateIpc({
         const { createWinPortableUpdater } = require('./win-portable-updater');
         installer = createWinPortableUpdater({
           axios,
+          sessionFetch: getSessionFetch(),
           currentVersion: APP_VERSION,
           isEnabled: () => !IS_PREVIEW && getCurrentSettings().app_updates_enabled !== false,
           installBlocker: getInstallBlocker,
@@ -117,9 +132,9 @@ function registerAppUpdateIpc({
     try {
       const request = getUpdateDownloadGeneration();
       const installer = getAppUpdateInstaller();
-      const netSession = getAppUpdaterRef()?.netSession;
-      if (netSession && !['checking', 'downloading', 'downloaded', 'installing'].includes(installer.getState().status)) {
-        await applyProxyToSession(proxyManager.desired || resolveProxyConfig(getCurrentSettings()), [netSession]);
+      const targetSession = isWinPortableSelfReplace() ? getDefaultSession?.() : getAppUpdaterRef()?.netSession;
+      if (targetSession && !['checking', 'downloading', 'downloaded', 'installing'].includes(installer.getState().status)) {
+        await syncSessionProxy(targetSession);
       }
       if (request !== getUpdateDownloadGeneration()) return { success: false, error: '更新已取消。', state: installer.getState() };
       return await installer.download(release.version);
@@ -150,20 +165,64 @@ function registerAppUpdateIpc({
       return { enabled: false, release: null };
     }
     if (!updateRequest) {
-      updateRequest = axios.get('https://api.github.com/repos/jackotom/hongguo-drama/releases/latest', {
-        timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Update-Check' },
-      }).catch(() => axios.get('https://github.com/jackotom/hongguo-drama/releases/latest', {
-        // GitHub's public release endpoint does not consume the anonymous API quota.
-        timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
-        headers: { Accept: 'application/json', 'User-Agent': 'Hongguo-Drama-Update-Check' },
-        validateStatus: status => status === 200 || status === 302,
-      }).then(response => {
-        if (response.status !== 302) return response;
-        const tag = /^https:\/\/github\.com\/jackotom\/hongguo-drama\/releases\/tag\/(v?\d+\.\d+(?:\.\d+)?)$/.exec(response.headers.location || '');
-        if (!tag) throw new Error('Unexpected update redirect');
-        return { data: { tag_name: tag[1] } };
-      })).then(response => ({ release: availableRelease(response.data, APP_VERSION), error: '' }))
+      const fetchViaSession = async (url, headers) => {
+        const ses = getDefaultSession?.();
+        if (!ses || typeof ses.fetch !== 'function') return null;
+        await syncSessionProxy(ses);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        timer.unref?.();
+        try {
+          const res = await ses.fetch(url, { method: 'GET', headers, redirect: 'manual', signal: controller.signal });
+          return res;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const checkLatest = async () => {
+        const apiUrl = 'https://api.github.com/repos/jackotom/hongguo-drama/releases/latest';
+        const webUrl = 'https://github.com/jackotom/hongguo-drama/releases/latest';
+        const apiHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Update-Check' };
+        const webHeaders = { Accept: 'application/json', 'User-Agent': 'Hongguo-Drama-Update-Check' };
+        if (getSessionFetch()) {
+          try {
+            const apiRes = await fetchViaSession(apiUrl, apiHeaders);
+            if (apiRes && apiRes.ok) {
+              const text = await apiRes.text();
+              if (text.length <= 1024 * 1024) return { data: JSON.parse(text) };
+            }
+          } catch {}
+          const webRes = await fetchViaSession(webUrl, webHeaders);
+          if (!webRes) throw new Error('Session fetch unavailable');
+          if (webRes.status === 302) {
+            const loc = webRes.headers?.get?.('location') || '';
+            const tag = /^https:\/\/github\.com\/jackotom\/hongguo-drama\/releases\/tag\/(v?\d+\.\d+(?:\.\d+)?)$/.exec(loc);
+            if (!tag) throw new Error('Unexpected update redirect');
+            return { data: { tag_name: tag[1] } };
+          }
+          if (webRes.ok) {
+            const text = await webRes.text();
+            if (text.length <= 1024 * 1024) return { data: JSON.parse(text) };
+          }
+          throw new Error(`Unexpected status ${webRes.status}`);
+        }
+        return axios.get(apiUrl, {
+          timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
+          headers: apiHeaders,
+        }).catch(() => axios.get(webUrl, {
+          // GitHub's public release endpoint does not consume the anonymous API quota.
+          timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
+          headers: webHeaders,
+          validateStatus: status => status === 200 || status === 302,
+        }).then(response => {
+          if (response.status !== 302) return response;
+          const tag = /^https:\/\/github\.com\/jackotom\/hongguo-drama\/releases\/tag\/(v?\d+\.\d+(?:\.\d+)?)$/.exec(response.headers.location || '');
+          if (!tag) throw new Error('Unexpected update redirect');
+          return { data: { tag_name: tag[1] } };
+        }));
+      };
+      updateRequest = checkLatest()
+        .then(response => ({ release: availableRelease(response.data, APP_VERSION), error: '' }))
         .catch(() => ({ release: null, error: '暂时无法检查更新，请检查网络后重试。' }))
         .finally(() => { updateRequest = null; });
     }

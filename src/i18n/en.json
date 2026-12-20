@@ -1989,7 +1989,7 @@
   "统一 H.264（推荐，支持全集无损合并与广泛兼容）": "Unified H.264 (Recommended — enables lossless merge & broad compatibility)",
   "统一 HEVC（H.265，体积更小，支持全集无损合并）": "Unified HEVC (H.265 — smaller size, enables lossless merge)",
   "自动（保持片源原编码，不额外转码）": "Auto (Keep original source codec without transcoding)",
-  "默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。": "Unified H.264 by default: prefers direct streams in the target codec and only transcodes mismatched episodes locally so all episodes share one codec for lossless merging.",
+  "默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。Windows/Linux 内置组件默认仅含 H.264 编码器，如选「统一 HEVC」遇非 HEVC 片源需切换为统一 H.264 或关闭编码统一。": "Unified H.264 by default: prefers direct streams in the target codec and only transcodes mismatched episodes locally so all episodes share one codec for lossless merging. Built-in Windows/Linux FFmpeg only bundles H.264 encoders, so switch to Unified H.264 or turn off codec unification if non-HEVC episodes are encountered under Unified HEVC.",
   "下载编码设置无效，请选择统一 H.264、统一 HEVC 或自动": "Invalid download codec setting; choose Unified H.264, Unified HEVC, or Auto",
   "最大并发编码数": "Max Concurrent Encodes",
   " 个同时编码": " concurrent encodes",

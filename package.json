@@ -1,6 +1,6 @@
 {
   "name": "hongguo-downloader",
-  "version": "10.0.5",
+  "version": "10.0.6",
   "description": "红果短剧播放与下载",
   "main": "main.js",
   "license": "GPL-3.0",
@@ -78,7 +78,7 @@
       "build/icon.png",
       "build/sdk-playback/**/*"
     ],
-    "artifactName": "hongguo-downloader-10.0.5-${os}-${arch}.${ext}",
+    "artifactName": "hongguo-downloader-10.0.6-${os}-${arch}.${ext}",
     "win": {
       "files": [
         "build/sdk-playback/win32-${arch}/hongguo-sdk-playback.exe"
@@ -125,7 +125,7 @@
       ]
     },
     "portable": {
-      "artifactName": "${productName}-10.0.5-便携版.${ext}"
+      "artifactName": "${productName}-10.0.6-便携版.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -133,7 +133,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "红果短剧下载器",
-      "artifactName": "hongguo-downloader-10.0.5-win-x64-setup.${ext}"
+      "artifactName": "hongguo-downloader-10.0.6-win-x64-setup.${ext}"
     },
     "mac": {
       "files": [
@@ -251,7 +251,7 @@
         }
       ],
       "syncDesktopName": true,
-      "artifactName": "hongguo-downloader-10.0.5-linux-x64.${ext}",
+      "artifactName": "hongguo-downloader-10.0.6-linux-x64.${ext}",
       "extraFiles": [
         {
           "from": "build/linux-AppRun.sh",
@@ -262,7 +262,7 @@
     "appImage": {
       "executableArgs": []
     },
-    "buildVersion": "10.0.6"
+    "buildVersion": "10.0.7"
   },
   "engines": {
     "node": ">=22.12"

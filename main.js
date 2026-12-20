@@ -1273,6 +1273,15 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         const decodedPath = temporary.output;
         try {
           if (playInfo.codec === 'bytevc2') {
+            if (targetCodec === 'hevc' && typeof downloadCodec.hasHevcEncoder === 'function') {
+              const hevcSupported = await downloadCodec.hasHevcEncoder(resolveFfmpeg('ffmpeg'), { cancelToken: source.token });
+              if (!hevcSupported) {
+                throw Object.assign(
+                  new Error('当前内置转码组件不含 HEVC（H.265）编码器，无法将 ByteVC2 片源转为 HEVC；请在设置或下载管理中切换为「统一 H.264」或关闭「编码统一」'),
+                  { code: 'DOWNLOAD_CODEC_UNSUPPORTED' },
+                );
+              }
+            }
             const notice = task.qualityNotice;
             let conversionMeta;
             const progress = (seconds, phase = 'transcoding', meta = conversionMeta) => {
@@ -6520,6 +6529,7 @@ const appUpdateIpc = registerAppUpdateIpc({
   getPortableConfig: () => portableConfig,
   proc: process,
   getMainWindow: () => mainWindow,
+  getDefaultSession: () => session.defaultSession,
   getCurrentSettings,
   getProxyStartupFallback: () => proxyStartupFallback,
   matchesProxyAuth, proxyManager, resolveProxyConfig, applyProxyToSession, sendToRenderer,

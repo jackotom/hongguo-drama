@@ -514,7 +514,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   useEffect(() => {
     if (!active) return undefined;
     const onKey = event => {
-      if (event.defaultPrevented || event.repeat || commentsOpen || searchOpen || resolving
+      if (event.defaultPrevented || event.repeat || searchOpen || resolving
         || event.metaKey || event.ctrlKey || event.altKey
         || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')
         || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -525,7 +525,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [active, commentsOpen, navigate, resolving, revealChrome, searchOpen]);
+  }, [active, navigate, resolving, revealChrome, searchOpen]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -542,7 +542,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [active, commentsOpen, searchOpen, stageMode]);
 
   const onWheel = useCallback(event => {
-    if (!active || commentsOpen || searchOpen || resolving
+    if (!active || searchOpen || resolving
       || event.target?.closest?.('.player-controls, .immersive-comments, .immersive-search-panel, button, input, select, textarea, a')) return;
     const now = Date.now();
     const action = wheelFeedAction({
@@ -559,7 +559,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     revealChrome();
     lastWheelAt.current = action.lastNavigationAt;
     navigate(event.deltaY > 0 ? 1 : -1);
-  }, [active, commentsOpen, navigate, resolving, revealChrome]);
+  }, [active, navigate, resolving, revealChrome, searchOpen]);
   useEffect(() => {
     const node = feedRef.current;
     if (!active || !node) return undefined;
@@ -806,12 +806,17 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
 
   const openDrawer = useCallback((nextTab = 'comments') => {
     if (!selected) return;
+    if (commentsOpen && drawerTab === nextTab) {
+      setCommentsOpen(false);
+      revealChrome();
+      return;
+    }
     setSearchOpen(false);
     setDrawerTab(nextTab);
     setCommentsOpen(true);
     revealChrome();
     if (!publicLoading && (publicError || !publicDetails)) setCommentRetry(value => value + 1);
-  }, [publicDetails, publicError, publicLoading, revealChrome, selected]);
+  }, [commentsOpen, drawerTab, publicDetails, publicError, publicLoading, revealChrome, selected]);
 
   const handleVideoContextMenu = (event) => {
     if (!playing || !selected) return;

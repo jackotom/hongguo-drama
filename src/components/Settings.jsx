@@ -683,7 +683,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             <option value="hevc">{t("统一 HEVC（H.265，体积更小，支持全集无损合并）")}</option>
             <option value="auto">{t("自动（保持片源原编码，不额外转码）")}</option>
           </select>
-          <p className="settings-hint" id="default-download-codec-hint">{t("默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。")}</p>
+          <p className="settings-hint" id="default-download-codec-hint">{t("默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。Windows/Linux 内置组件默认仅含 H.264 编码器，如选「统一 HEVC」遇非 HEVC 片源需切换为统一 H.264 或关闭编码统一。")}</p>
         </div>
 
         <div className="settings-group">
