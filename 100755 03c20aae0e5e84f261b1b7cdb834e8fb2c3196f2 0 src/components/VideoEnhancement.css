@@ -1,8 +1,0 @@
-.video-enhancement-filter { position: absolute; width: 0; height: 0; pointer-events: none; }
-.video-enhancement-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; visibility: hidden; z-index: 1; }
-.player-stage[data-picture-mode="width"] .video-enhancement-canvas { inset: auto; top: 50%; left: 0; width: 100%; height: auto; max-height: none; transform: translateY(-50%); }
-.video-enhancement-settings { border-top: 1px solid var(--popover-border-subtle, var(--border)); margin-top: 12px; padding-top: 12px; }
-.video-enhancement-strength input { width: 100%; min-width: 0; }
-.video-enhancement-strength output { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--popover-text-secondary, var(--text-secondary)); }
-.video-enhancement-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--popover-text-secondary, var(--text-secondary)); }
-.video-enhancement-note.enhancement-error { color: var(--popover-accent-text, var(--text-primary)); }
