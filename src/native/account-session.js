@@ -166,7 +166,7 @@ function parseFavorites(payload) {
     const video = row?.video_data && typeof row.video_data === 'object' ? row.video_data : row;
     const seriesId = pickField(video, ['series_id']) || pickField(row, ['series_id', 'book_id']);
     const title = pickField(row, ['series_title']) || pickField(video, ['title']) || pickField(row, ['book_name']);
-    if (!/^\d{1,30}$/.test(seriesId) || !title) return null;
+    if (!/^\d{1,30}$/.test(seriesId) || !/[1-9]/.test(seriesId) || !title) return null;
     const cover = cleanCover(pickField(row, ['series_cover_url']) || pickField(video, ['cover', 'cover_url', 'thumb_url']) || pickField(row, ['thumb_url']));
     const rawCount = Number(video?.episode_cnt ?? video?.episode_count ?? row?.episode_cnt ?? 0);
     const intro = cleanText(pickField(row, ['series_intro']) || pickField(video, ['video_desc']) || pickField(row, ['abstract']));
@@ -251,7 +251,7 @@ function parseBookshelfFolderItem(row, folder) {
   const seriesId = pickField(videoData, ['series_id_str', 'series_id', 'book_id_str', 'book_id'])
     || pickField(video, ['series_id_str', 'series_id', 'book_id_str', 'book_id'])
     || pickField(row, ['series_id_str', 'series_id', 'book_id_str', 'book_id']);
-  if (!/^\d{1,30}$/.test(seriesId)) return null;
+  if (!/^\d{1,30}$/.test(seriesId) || !/[1-9]/.test(seriesId)) return null;
   const title = pickField(row, ['series_title', 'book_name', 'title'])
     || pickField(video, ['series_title', 'book_name', 'title'])
     || pickField(videoData, ['title', 'book_name', 'series_title']);
@@ -485,7 +485,7 @@ function parseHistoryPayload(payload, { limit = 50 } = {}) {
     if (isDeletedHistoryRow(row)) return null;
     const seriesId = String(row?.book_id_str || row?.book_id || row?.series_id || '').trim();
     const episodeId = String(row?.vid || row?.item_id || '').trim();
-    if (!/^\d{1,30}$/.test(seriesId) || !/^\d{1,30}$/.test(episodeId)) return null;
+    if (!/^\d{1,30}$/.test(seriesId) || !/[1-9]/.test(seriesId) || !/^\d{1,30}$/.test(episodeId)) return null;
     const index = Number(row?.vid_index);
     const seconds = value => Math.max(0, (Number(value) || 0) / 1000);
     const rawTime = Number(row?.read_timestamp_ms || row?.last_watch_time) || 0;
@@ -607,6 +607,7 @@ function createAccountService({
   let credentials = null;
   let profile = null;
   let history = [];
+  let fullHistory = [];
   let historyLoaded = false;
   let restorePromise = null;
   let generation = 0;
@@ -659,7 +660,8 @@ function createAccountService({
       // Serialize writes and keep only the newest checkpoint for each series.
       for (const id of queued) {
         queued.delete(id);
-        const entry = credentials.pending[id];
+        const entry = credentials?.pending?.[id];
+        if (!entry) continue;
         const { seriesTitle, ...book } = entry;
         const result = await accountJson(credentials, '/reading/bookapi/read_progress/upload/v1/', {}, {
           payload: { books: [book], write_mode: 1 }, session, signal: controller.signal,
@@ -787,6 +789,79 @@ function createAccountService({
     }, { limit: Infinity }));
     const [historyResult, progressResult] = await Promise.allSettled([records, progress]);
     return { historyResult, progressResult };
+  }
+
+  async function loadHistorySnapshot(current, token, { retry = false } = {}) {
+    const { historyResult, progressResult } = await fetchCloudHistorySnapshot(current);
+    if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
+    if (token !== generation || credentials !== current) {
+      return {
+        stale: true,
+        response: { success: true, signedIn: false, account: null, results: [] },
+        historyReadable: false,
+        historyComplete: false,
+        cloudHistoryRows: [],
+      };
+    }
+    const complete = historyResult.status === 'fulfilled' && progressResult.status === 'fulfilled';
+    const historyReadable = historyResult.status === 'fulfilled';
+    const historyRows = historyReadable ? (historyResult.value?.rows || []) : [];
+    const historyComplete = historyReadable && historyResult.value?.hasMore !== true;
+    const progressRows = progressResult.status === 'fulfilled' ? (progressResult.value?.rows || []) : [];
+    const bySeries = new Map(historyRows.map(row => [row.series_id, row]));
+    const cloudProgressUpdatedAt = new Map(historyRows.map(row => [row.series_id, row.updatedAt || 0]));
+    for (const row of progressRows) {
+      const prevUpdated = cloudProgressUpdatedAt.get(row.series_id) || 0;
+      if ((row.updatedAt || 0) >= prevUpdated) {
+        cloudProgressUpdatedAt.set(row.series_id, row.updatedAt || 0);
+      }
+      const old = bySeries.get(row.series_id);
+      if (historyReadable) {
+        // 官方 App 删除观看记录时仅移除 read_history，read_progress 仍可能残留旧进度。
+        // 观看历史接口正常返回时，仅用 read_progress 更新仍在历史列表里的剧集进度，不复活已删记录。
+        if (old && row.updatedAt >= old.updatedAt) {
+          bySeries.set(row.series_id, {
+            ...row,
+            series_title: old.series_title || row.series_title,
+            cover: old.cover || row.cover,
+            total: row.total || old.total || 0,
+          });
+        }
+      } else if (!old || row.updatedAt >= old.updatedAt) {
+        bySeries.set(row.series_id, {
+          ...row,
+          series_title: old?.series_title || row.series_title,
+          cover: old?.cover || row.cover,
+          total: row.total || old?.total || 0,
+        });
+      }
+    }
+    if (retry && complete && syncId && !uploading && Object.keys(current.pending).length) {
+      for (const [id, entry] of Object.entries(current.pending)) {
+        if ((cloudProgressUpdatedAt.get(id) || 0) >= entry.read_timestamp_ms) delete current.pending[id];
+        else queued.add(id);
+      }
+      persistProgress();
+      void uploadProgress();
+    }
+    const allRows = [...bySeries.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(row => ({
+        ...row,
+        series_title: row.series_title || `剧集 ${row.series_id}`,
+      }));
+    fullHistory = allRows;
+    history = allRows.slice(0, 50);
+    historyLoaded = complete;
+    const warning = progressResult.status === 'rejected' ? '播放进度暂时无法读取' :
+      !historyReadable ? '观看历史暂时无法读取' : '';
+    return {
+      stale: false,
+      response: publicAccount({ results: history.map(row => ({ ...row })), warning }),
+      historyReadable,
+      historyComplete,
+      cloudHistoryRows: historyRows,
+    };
   }
 
   async function readFolderDetail(current, token, folder, { deadline, maxPages = 500 } = {}) {
@@ -1370,6 +1445,7 @@ function createAccountService({
       resetProgress();
       profile = null;
       history = [];
+      fullHistory = [];
       historyLoaded = false;
       login = null;
       smsSession = null;
@@ -1576,58 +1652,8 @@ function createAccountService({
       await ensureRestored();
       const current = credentials;
       if (!current || !profile) return { success: true, signedIn: false, account: null, results: [] };
-      const token = generation;
-      const { historyResult, progressResult } = await fetchCloudHistorySnapshot(current);
-      if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
-      if (token !== generation || credentials !== current) return { success: true, signedIn: false, account: null, results: [] };
-      const complete = historyResult.status === 'fulfilled' && progressResult.status === 'fulfilled';
-      const historyRows = historyResult.status === 'fulfilled' ? (historyResult.value?.rows || []) : [];
-      const progressRows = progressResult.status === 'fulfilled' ? (progressResult.value?.rows || []) : [];
-      const bySeries = new Map(historyRows.map(row => [row.series_id, row]));
-      const cloudProgressUpdatedAt = new Map(historyRows.map(row => [row.series_id, row.updatedAt || 0]));
-      for (const row of progressRows) {
-        const prevUpdated = cloudProgressUpdatedAt.get(row.series_id) || 0;
-        if ((row.updatedAt || 0) >= prevUpdated) {
-          cloudProgressUpdatedAt.set(row.series_id, row.updatedAt || 0);
-        }
-        const old = bySeries.get(row.series_id);
-        if (historyResult.status === 'fulfilled') {
-          // 官方 App 删除观看记录时仅移除 read_history，read_progress 仍可能残留旧进度。
-          // 观看历史接口正常返回时，仅用 read_progress 更新仍在历史列表里的剧集进度，不复活已删记录。
-          if (old && row.updatedAt >= old.updatedAt) {
-            bySeries.set(row.series_id, {
-              ...row,
-              series_title: old.series_title || row.series_title,
-              cover: old.cover || row.cover,
-              total: row.total || old.total || 0,
-            });
-          }
-        } else if (!old || row.updatedAt >= old.updatedAt) {
-          bySeries.set(row.series_id, {
-            ...row,
-            series_title: old?.series_title || row.series_title,
-            cover: old?.cover || row.cover,
-            total: row.total || old?.total || 0,
-          });
-        }
-      }
-      if (retry && complete && syncId && !uploading && Object.keys(current.pending).length) {
-        for (const [id, entry] of Object.entries(current.pending)) {
-          if ((cloudProgressUpdatedAt.get(id) || 0) >= entry.read_timestamp_ms) delete current.pending[id];
-          else queued.add(id);
-        }
-        persistProgress();
-        void uploadProgress();
-      }
-      const rows = [...bySeries.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
-      history = rows.map(row => ({
-        ...row,
-        series_title: row.series_title || `剧集 ${row.series_id}`,
-      }));
-      historyLoaded = complete;
-      const warning = progressResult.status === 'rejected' ? '播放进度暂时无法读取' :
-        historyResult.status === 'rejected' ? '观看历史暂时无法读取' : '';
-      return publicAccount({ results: history.map(row => ({ ...row })), warning });
+      const snapshot = await loadHistorySnapshot(current, generation, { retry });
+      return snapshot.response;
     },
 
     async history({ refresh = false } = {}) {
@@ -1654,7 +1680,7 @@ function createAccountService({
           return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新记录' };
         }
       }
-      const cachedById = new Map(history.map(row => [row.series_id, row]));
+      const cachedById = new Map(fullHistory.map(row => [row.series_id, row]));
       const entries = ids.map(id => cachedById.get(id) || { series_id: id });
       const payload = historyDeletePayload(entries, now());
       let writeError = null;
@@ -1679,20 +1705,29 @@ function createAccountService({
           try { persistProgress(); } catch {}
         }
       }
-      let after;
+      let snapshot;
       try {
-        after = await this.refreshHistory();
+        snapshot = await loadHistorySnapshot(current, token);
       } catch (error) {
         return { success: false, signedIn: true, confirmed: false, error: safeMessage(writeError || error, '删除云端观看记录后无法核对结果，请刷新重试') };
       }
-      if (token !== generation || credentials !== current) {
+      if (snapshot.stale || token !== generation || credentials !== current) {
         return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新记录' };
       }
-      const remainingSet = new Set((after.results || []).map(row => row.series_id));
-      const remainingIds = ids.filter(id => remainingSet.has(id));
-      const deletedIds = ids.filter(id => !remainingSet.has(id));
-      const historyReadable = !after.warning || !after.warning.includes('观看历史暂时无法读取');
-      const confirmed = !writeError && historyReadable && remainingIds.length === 0;
+      const after = snapshot.response;
+      // 用未截断的完整云端 read_history 核对删除结果，不依赖界面截断后的前 50 条。
+      // 若仅读到部分记录（has_more=true 或 read_history 不可读），未在当前窗口出现的条目不能判为已删除。
+      const remainingSet = snapshot.historyReadable
+        ? new Set(snapshot.cloudHistoryRows.map(row => row.series_id))
+        : new Set();
+      const remainingIds = snapshot.historyReadable ? ids.filter(id => remainingSet.has(id)) : [];
+      const deletedIds = snapshot.historyComplete ? ids.filter(id => !remainingSet.has(id)) : [];
+      const confirmed = !writeError && snapshot.historyComplete && remainingIds.length === 0;
+      const fallbackError = remainingIds.length > 0
+        ? '部分或全部云端观看记录未确认删除，请刷新后重试'
+        : !snapshot.historyComplete
+          ? '仅读取到部分云端观看记录，未确认删除，请刷新后重试'
+          : '删除云端观看记录结果未确认，请刷新后重试';
       return {
         ...after,
         success: confirmed,
@@ -1702,9 +1737,7 @@ function createAccountService({
         remainingIds,
         ...(confirmed ? {} : {
           success: false,
-          error: safeMessage(writeError, remainingIds.length > 0
-            ? '部分或全部云端观看记录未确认删除，请刷新后重试'
-            : '删除云端观看记录结果未确认，请刷新后重试'),
+          error: safeMessage(writeError, fallbackError),
         }),
       };
     },
@@ -2266,7 +2299,7 @@ function createAccountService({
     },
 
     row(seriesId) {
-      return history.find(row => row.series_id === String(seriesId)) || null;
+      return fullHistory.find(row => row.series_id === String(seriesId)) || null;
     },
   };
 }

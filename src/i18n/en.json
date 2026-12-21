@@ -2026,5 +2026,6 @@
   "请选择要删除的云端观看记录": "Please select cloud watch history records to delete.",
   "部分或全部云端观看记录未确认删除，请刷新后重试": "Deletion of some or all cloud watch history records could not be confirmed. Refresh and try again.",
   "删除云端观看记录结果未确认，请刷新后重试": "Could not confirm cloud watch history deletion. Refresh and try again.",
+  "仅读取到部分云端观看记录，未确认删除，请刷新后重试": "Only partial cloud watch history was loaded; deletion could not be confirmed. Refresh and try again.",
   "删除云端观看记录后无法核对结果，请刷新重试": "Unable to verify cloud watch history after deletion. Refresh and try again."
 }

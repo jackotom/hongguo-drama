@@ -1363,3 +1363,108 @@ test('historyDeletePayload preserves 19-digit IDs and deleteHistory verifies rea
     assert.deepEqual(unconfirmed.remainingIds, ['7491234567890123458']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('deleteHistory verifies against untruncated cloud history (>50 rows) and rejects partial reads', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-history-delete-51-'));
+  try {
+    const makeRow = (idx) => ({
+      book_id: String(7491234567890120000n + BigInt(idx)),
+      book_name: `剧集 ${idx}`,
+      vid: String(7491234567890220000n + BigInt(idx)),
+      vid_index: 1,
+      current_play_position: 5000,
+      read_timestamp_ms: 1700000000000 - idx * 1000,
+    });
+    let cloudRows = Array.from({ length: 51 }, (_, idx) => makeRow(idx));
+    const target51 = cloudRows[50].book_id;
+    let actuallyDelete = false;
+    let historyHasMore = false;
+    let failHistoryRead = false;
+
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => 1700000010000,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url, req) => {
+        if (url.includes('/read_history/list/')) {
+          if (failHistoryRead) throw new Error('history temporarily unavailable');
+          return { code: 0, data: { data_list: cloudRows, has_more: historyHasMore } };
+        }
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/read_history/update/')) {
+          if (actuallyDelete) {
+            const text = Buffer.from(req.data).toString('utf8');
+            const ids = [...text.matchAll(/"book_id":(\d+)/g)].map(match => match[1]);
+            cloudRows = cloudRows.filter(row => !ids.includes(row.book_id));
+          }
+          return { code: 0, data: null };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+
+    // 1. 目标记录排在第 51 位（掉出界面前 50），服务端未真正删除：绝不能误报已删除
+    const stillThere = await service.deleteHistory([target51]);
+    assert.equal(stillThere.results.length, 50);
+    assert.equal(stillThere.success, false);
+    assert.equal(stillThere.confirmed, false);
+    assert.equal(stillThere.deleted, 0);
+    assert.deepEqual(stillThere.deletedIds, []);
+    assert.deepEqual(stillThere.remainingIds, [target51]);
+    assert.match(stillThere.error, /未确认删除/);
+
+    // 2. 服务端真正删除了第 51 条：完整历史中已消失，确认删除成功
+    actuallyDelete = true;
+    const confirmed = await service.deleteHistory([target51]);
+    assert.equal(confirmed.results.length, 50);
+    assert.equal(confirmed.success, true);
+    assert.equal(confirmed.confirmed, true);
+    assert.equal(confirmed.deleted, 1);
+    assert.deepEqual(confirmed.deletedIds, [target51]);
+    assert.deepEqual(confirmed.remainingIds, []);
+
+    // 3. 只读到部分云端记录（has_more=true）：即便目标不在当前页里，也必须返回未确认删除
+    historyHasMore = true;
+    const partialHasMore = await service.deleteHistory([cloudRows[0].book_id]);
+    assert.equal(partialHasMore.success, false);
+    assert.equal(partialHasMore.confirmed, false);
+    assert.equal(partialHasMore.deleted, 0);
+    assert.deepEqual(partialHasMore.deletedIds, []);
+    assert.match(partialHasMore.error, /未确认删除/);
+
+    // 4. read_history 接口失败（仅读到 read_progress）：必须返回未确认删除
+    historyHasMore = false;
+    failHistoryRead = true;
+    const historyUnavailable = await service.deleteHistory([cloudRows[0].book_id]);
+    assert.equal(historyUnavailable.success, false);
+    assert.equal(historyUnavailable.confirmed, false);
+    assert.equal(historyUnavailable.deleted, 0);
+    assert.deepEqual(historyUnavailable.deletedIds, []);
+    assert.match(historyUnavailable.error, /未确认删除/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('parsers reject all-zero series IDs so invalid rows cannot linger undeletable', () => {
+  const historyRows = parseHistory({
+    code: 0,
+    data: {
+      data_list: [
+        { book_id: '0', book_name: '坏记录', vid: '9001', vid_index: 1, read_timestamp_ms: 1700000000000 },
+        { book_id: '1001', book_name: '正常剧集', vid: '9002', vid_index: 1, read_timestamp_ms: 1700000000000 },
+      ],
+    },
+  });
+  assert.deepEqual(historyRows.map(row => row.series_id), ['1001']);
+
+  const favRows = parseFavorites({
+    code: 0,
+    data: {
+      video_shelf_info: [
+        { series_id: '0', series_title: '坏收藏' },
+        { series_id: '2001', series_title: '正常收藏' },
+      ],
+    },
+  });
+  assert.deepEqual(favRows.map(row => row.series_id), ['2001']);
+});

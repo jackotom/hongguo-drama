@@ -188,7 +188,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   };
 
   const cancelReservation = async item => {
-    if (!item?.series_id) return;
+    if (!item?.series_id || busy) return;
     setBusy(true); setError('');
     try {
       const isOnline = reservations.online;
@@ -584,7 +584,14 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const result = await window.electronAPI.logoutAccount?.();
       if (!result?.success) throw new Error(result?.error || '退出账号失败');
       historyRequest.current++;
-      setAccount(null); setRows([]); setQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
+      likesRequest.current++;
+      reservationsRequest.current++;
+      messagesRequest.current++;
+      unreadRequest.current++;
+      setAccount(null); setProgress(null); setRows([]); setQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
+      setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
+      setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
+      setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
       setStatus(result.warning || '已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }
@@ -617,16 +624,19 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       ? t('确定删除红果云端观看记录《{0}》吗？删除后将同步从官方 App 观看历史中移除。', [singleTitle])
       : t('确定删除选中的 {0} 条红果云端观看记录吗？删除后将同步从官方 App 观看历史中移除。', [ids.length]);
     if (typeof window.confirm === 'function' && !window.confirm(confirmText)) return;
+    const version = ++historyRequest.current;
     setDeletingHistory(true);
     setBusy(true);
     setError('');
     setStatus('');
     try {
       const result = await window.electronAPI.deleteAccountHistory(ids);
+      if (version !== historyRequest.current) return;
       if (Array.isArray(result?.results)) {
         setRows(result.results);
         const validIds = new Set(result.results.map(row => row.series_id));
-        setSelectedHistoryIds(prev => prev.filter(id => validIds.has(id) && !ids.includes(id)));
+        const confirmedDeleted = new Set(Array.isArray(result.deletedIds) ? result.deletedIds : []);
+        setSelectedHistoryIds(prev => prev.filter(id => validIds.has(id) && !confirmedDeleted.has(id)));
         if (!result.results.length) setManagingHistory(false);
       }
       if (!result?.success) throw new Error(result?.error || '删除云端观看记录失败，请重试');
@@ -634,7 +644,9 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         ? t('已删除云端观看记录《{0}》', [singleTitle])
         : t('已删除 {0} 条云端观看记录', [result.deleted || ids.length]));
     } catch (failure) {
-      setError(failure.message || '删除云端观看记录失败，请重试');
+      if (version === historyRequest.current) {
+        setError(failure.message || '删除云端观看记录失败，请重试');
+      }
     } finally {
       setDeletingHistory(false);
       setBusy(false);
