@@ -12,8 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://jaoktom.cv/"><img alt="Official Download Page" src="https://img.shields.io/badge/Official_Download_Page-jaoktom.cv-e5484d?style=for-the-badge"></a>
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="GitHub Release Assets" src="https://img.shields.io/badge/GitHub_Release_Assets-Latest-24292f?style=for-the-badge&logo=github"></a>
+  <a href="https://jaoktom.cv/"><img alt="Official Download Page (jaoktom.cv)" src="docs/assets/btn-download-site-en.svg" height="54"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="GitHub Release Assets" src="docs/assets/btn-download-github-en.svg" height="54"></a>
 </p>
 
 <p align="center">
@@ -40,22 +41,25 @@
 
 ## Download & Install
 
-<p>
-  <a href="https://jaoktom.cv/"><img alt="Go to Official Download Page" src="https://img.shields.io/badge/Go_to_Official_Download_Page-jaoktom.cv-e5484d?style=for-the-badge"></a>
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="Open GitHub Release Assets" src="https://img.shields.io/badge/Open_GitHub_Release_Assets-Latest-24292f?style=for-the-badge&logo=github"></a>
+<p align="center">
+  <a href="https://jaoktom.cv/"><img alt="Official Download Page (jaoktom.cv)" src="docs/assets/btn-download-site-en.svg" height="54"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="GitHub Release Assets" src="docs/assets/btn-download-github-en.svg" height="54"></a>
 </p>
 
-- **Official Download Page (Recommended):** [https://jaoktom.cv/](https://jaoktom.cv/) — fast CDN mirror with GitHub Release fallback.
-- **GitHub Release Assets:** [Latest Release Page](https://github.com/jackotom/hongguo-drama/releases/latest) · [All Releases & Changelogs](https://github.com/jackotom/hongguo-drama/releases) — includes all four-platform binaries and `SHA256SUMS.txt`.
+> [!IMPORTANT]
+> ### ⬇️ Where to Download
+> - **Recommended — Official Download Page:** **[https://jaoktom.cv/](https://jaoktom.cv/)** *(Fast CDN mirror + direct links for all 4 platforms)*
+> - **Backup — GitHub Release Assets:** **[Open Latest Release Assets](https://github.com/jackotom/hongguo-drama/releases/latest)** · [All Releases & Changelogs](https://github.com/jackotom/hongguo-drama/releases) *(Includes `SHA256SUMS.txt`)*
 
-All four-platform packages are built automatically via GitHub Actions (unsigned / unnotarized). Choose the matching package for your system:
+All four-platform packages are built automatically via GitHub Actions (unsigned / unnotarized). Click a link below for your platform:
 
-| Platform | Asset File Pattern | Notes |
+| Platform | Download Entry | Package Types & Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | `*-mac-arm64.dmg` · `*-mac-arm64.zip` | Cloud build (unsigned / unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | `*-mac-x64.dmg` · `*-mac-x64.zip` | Cloud build (unsigned / unnotarized); see First Launch below |
-| **Windows x64** | `*-win-x64-setup.exe` · `*-win-x64.exe` (Portable) · `*-win-x64.zip` (Portable) | Cloud build; unsigned EXE |
-| **Linux x64** | `*-linux-x64.AppImage` | Cloud build; mark executable before running |
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | **[Official Site](https://jaoktom.cv/)** · [GitHub Assets](https://github.com/jackotom/hongguo-drama/releases/latest) | `DMG` / `ZIP` (`mac-arm64`), unsigned; see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | **[Official Site](https://jaoktom.cv/)** · [GitHub Assets](https://github.com/jackotom/hongguo-drama/releases/latest) | `DMG` / `ZIP` (`mac-x64`), unsigned; see First Launch below |
+| **Windows x64** | **[Official Site](https://jaoktom.cv/)** · [GitHub Assets](https://github.com/jackotom/hongguo-drama/releases/latest) | `Installer` / `Portable EXE` / `Portable ZIP`, unsigned EXE |
+| **Linux x64** | **[Official Site](https://jaoktom.cv/)** · [GitHub Assets](https://github.com/jackotom/hongguo-drama/releases/latest) | `AppImage`, mark executable before running |
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 

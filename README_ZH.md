@@ -12,8 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://jaoktom.cv/"><img alt="进入官网下载" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-jaoktom.cv-e5484d?style=for-the-badge"></a>
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5_GitHub_%E9%99%84%E4%BB%B6%E9%A1%B5-Latest-24292f?style=for-the-badge&logo=github"></a>
+  <a href="https://jaoktom.cv/"><img alt="进入官网高速下载 (jaoktom.cv)" src="docs/assets/btn-download-site-zh.svg" height="54"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="docs/assets/btn-download-github-zh.svg" height="54"></a>
 </p>
 
 <p align="center">
@@ -40,22 +41,25 @@
 
 ## 下载与安装
 
-<p>
-  <a href="https://jaoktom.cv/"><img alt="进入官网下载" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-jaoktom.cv-e5484d?style=for-the-badge"></a>
-  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5_GitHub_%E9%99%84%E4%BB%B6%E9%A1%B5-Latest-24292f?style=for-the-badge&logo=github"></a>
+<p align="center">
+  <a href="https://jaoktom.cv/"><img alt="进入官网高速下载 (jaoktom.cv)" src="docs/assets/btn-download-site-zh.svg" height="54"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="docs/assets/btn-download-github-zh.svg" height="54"></a>
 </p>
 
-- **官网下载页（推荐）：** [https://jaoktom.cv/](https://jaoktom.cv/) — 提供国内镜像加速与 GitHub Release 备用入口。
-- **GitHub 附件页：** [最新 Release 附件页](https://github.com/jackotom/hongguo-drama/releases/latest) · [查看全部历史版本与更新日志](https://github.com/jackotom/hongguo-drama/releases) — 包含四平台完整安装包与 `SHA256SUMS.txt` 校验文件。
+> [!IMPORTANT]
+> ### ⬇️ 点击下方入口下载最新版
+> - **推荐 · 官网高速下载页：** **[https://jaoktom.cv/](https://jaoktom.cv/)** *（国内镜像加速 + 四平台一键选包）*
+> - **备用 · GitHub 最新附件页：** **[进入最新 Release 附件页](https://github.com/jackotom/hongguo-drama/releases/latest)** · [全部历史版本与更新日志](https://github.com/jackotom/hongguo-drama/releases) *（含 `SHA256SUMS.txt` 校验文件）*
 
-四平台安装包统一由 GitHub Actions 云端构建并直传发行页（Release 不主动附带源码包）。请按你的系统选择对应附件：
+四平台安装包统一由 GitHub Actions 云端构建并直传发行页（Release 不主动附带源码包）。点击对应入口下载：
 
-| 平台 | 附件文件名格式 | 说明 |
+| 平台 | 下载入口 | 安装包类型与说明 |
 |---|---|---|
-| **Apple 芯片 Mac**（M1–M4，macOS 13+） | `*-mac-arm64.dmg` · `*-mac-arm64.zip` | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Intel Mac**（x64，macOS 13+） | `*-mac-x64.dmg` · `*-mac-x64.zip` | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Windows x64** | `*-win-x64-setup.exe`（安装版） · `*-win-x64.exe`（便携 EXE） · `*-win-x64.zip`（便携 ZIP） | 云端构建；EXE 未签名 |
-| **Linux x64** | `*-linux-x64.AppImage` | 云端构建；赋予执行权限后运行 |
+| **Apple 芯片 Mac**（M1–M4，macOS 13+） | **[官网下载](https://jaoktom.cv/)** · [GitHub 附件](https://github.com/jackotom/hongguo-drama/releases/latest) | `DMG` / `ZIP`（`mac-arm64`），**未签名／未公证**，首次打开见下方指南 |
+| **Intel Mac**（x64，macOS 13+） | **[官网下载](https://jaoktom.cv/)** · [GitHub 附件](https://github.com/jackotom/hongguo-drama/releases/latest) | `DMG` / `ZIP`（`mac-x64`），**未签名／未公证**，首次打开见下方指南 |
+| **Windows x64** | **[官网下载](https://jaoktom.cv/)** · [GitHub 附件](https://github.com/jackotom/hongguo-drama/releases/latest) | `安装版` / `便携 EXE` / `便携 ZIP`，EXE 未签名 |
+| **Linux x64** | **[官网下载](https://jaoktom.cv/)** · [GitHub 附件](https://github.com/jackotom/hongguo-drama/releases/latest) | `AppImage`，赋予执行权限后运行 |
 
 上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
 
