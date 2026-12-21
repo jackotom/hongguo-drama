@@ -4,18 +4,23 @@
 
 <h1 align="center">红果短剧 · 桌面版</h1>
 
-<p align="center"><strong>一个桌面应用，完成找剧、播放、下载、整理与合并。</strong></p>
+<p align="center"><strong>一个桌面应用，完成找剧、沉浸刷剧、账号同步、多线程下载与整剧合并。</strong></p>
 
 <p align="center">
-  统一浏览红果、西饭与河马，支持 macOS、Windows 和 Linux。<br>
-  观看进度、收藏与下载记录保存在本机。
+  统一浏览红果、西饭、河马与自定义播放源，支持 macOS、Windows 和 Linux。<br>
+  本机 SQLite 持久化存储，可选红果账号云端同步观看进度与收藏夹。
+</p>
+
+<p align="center">
+  <a href="https://jaoktom.cv/"><img alt="进入官网下载" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-jaoktom.cv-e5484d?style=for-the-badge"></a>
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5_GitHub_%E9%99%84%E4%BB%B6%E9%A1%B5-Latest-24292f?style=for-the-badge&logo=github"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="最新公开版本" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
   <img alt="macOS 13 或更新版本" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
   <img alt="Apple 芯片 Mac、Intel Mac、Windows x64 与 Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
-  <img alt="数据和记录保存在本机" src="https://img.shields.io/badge/data-%E6%9C%AC%E6%9C%BA%E4%BF%9D%E5%AD%98-2f6f62?style=flat-square">
+  <img alt="本机 SQLite 与可选云端同步" src="https://img.shields.io/badge/data-%E6%9C%AC%E6%9C%BA_SQLite_%2B_%E5%8F%AF%E9%80%89%E4%BA%91%E5%90%8C%E6%AD%A5-2f6f62?style=flat-square">
   <a href="LICENSE"><img alt="GPL-3.0 许可证" src="https://img.shields.io/badge/license-GPL--3.0-555555?style=flat-square"></a>
 </p>
 
@@ -24,7 +29,7 @@
 </p>
 
 <p align="center">
-  <a href="#下载与安装"><strong>下载最新版</strong></a> ·
+  <a href="#下载与安装"><strong>下载与安装</strong></a> ·
   <a href="#核心功能">核心功能</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#功能一览">功能详情</a> ·
@@ -33,52 +38,35 @@
   <a href="https://github.com/jackotom/hongguo-drama/issues">反馈问题</a>
 </p>
 
-## 核心功能
-
-| 能力 | 你能得到什么 |
-|---|---|
-| **统一找剧** | 在同一个剧库中搜索红果、西饭和河马，浏览分类、榜单、链接解析结果与完整分集信息。 |
-| **连续观看** | 在线与本地播放共用观看进度，支持断点续播、自动连播、倍速、系统画中画和后续两集预取。 |
-| **下载与整理** | 选集、选择清晰度、失败重试、并发下载、剧库管理和整剧合并均在同一应用内完成。 |
-| **灵活窗口** | 支持横屏、竖屏、窗口置顶、小窗模式与系统画中画，便于专注观看或切到其他任务。 |
-
-## 免责声明
-
-本项目是由个人开发者独立维护的非官方客户端，仅供学习研究与个人技术交流，与红果短剧及其运营主体不存在隶属、合作、代言或官方授权关系。项目中提及的第三方名称与商标仅用于说明适配对象，不代表相关权利人的认可或背书。
-
-- **第三方接口与内容**：本项目通过红果及相关第三方接口获取内容，接口及相关服务由对应平台控制。视频、图片、文字等内容的著作权及其他权利归各自权利人所有；本项目的开源许可证仅适用于对应代码，不构成对任何第三方内容、服务或账号的使用授权。
-- **使用边界**：使用者应自行遵守适用法律法规、平台服务条款及权利人的授权要求，不得利用本项目绕过付费、访问权限或其他保护措施，也不得进行未经授权的内容下载、复制、传播、商业经营或其他侵权行为。“学习研究”不免除使用者应承担的相关义务与责任。
-- **服务与账号风险**：第三方接口可能随时变更、限制或停止服务，本项目不保证内容的准确性、完整性、可用性或持续维护。使用非官方客户端可能出现播放失败、数据同步异常或账号访问受限，请自行评估后使用。
-- **责任范围**：本项目按现状提供，不作额外保证。在适用法律允许的范围内，开发者不对因使用或无法使用本项目造成的损失承担责任；本声明不排除或限制依法不能免除的责任。
-- **权利反馈**：如权利人认为本项目涉及侵权或不当使用，请通过 [Issue](https://github.com/jackotom/hongguo-drama/issues) 提交相关说明和权属依据。维护者将在核实后及时处理，包括移除相关内容或停用相关功能。请勿在公开反馈中提交账号凭据或其他敏感信息。
-
 ## 下载与安装
 
-**当前正式版：9.8**（内部 `9.8.0`，桌面构建 `9.8.1`）。
+<p>
+  <a href="https://jaoktom.cv/"><img alt="进入官网下载" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5%E5%AE%98%E7%BD%91%E4%B8%8B%E8%BD%BD-jaoktom.cv-e5484d?style=for-the-badge"></a>
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="进入 GitHub 附件页" src="https://img.shields.io/badge/%E8%BF%9B%E5%85%A5_GitHub_%E9%99%84%E4%BB%B6%E9%A1%B5-Latest-24292f?style=for-the-badge&logo=github"></a>
+</p>
 
-本次更新内容（9.7 → 9.8）：
+- **官网下载页（推荐）：** [https://jaoktom.cv/](https://jaoktom.cv/) — 提供国内镜像加速与 GitHub Release 备用入口。
+- **GitHub 附件页：** [最新 Release 附件页](https://github.com/jackotom/hongguo-drama/releases/latest) · [查看全部历史版本与更新日志](https://github.com/jackotom/hongguo-drama/releases) — 包含四平台完整安装包与 `SHA256SUMS.txt` 校验文件。
 
-- **弹幕优先显示红果官方表情，不可用时回退系统 Emoji（[PR #250](https://github.com/jackotom/hongguo-drama/pull/250)，感谢 [@whuib](https://github.com/whuib)）**：时间轴弹幕和「本集评论」弹幕共用表情组件，对识别出的 53 个红果官方代码按需加载红果 CDN PNG（匿名跨域、不带来源），加载前或失败时无抖动回退系统 Emoji，并按官网 `16∶14` 比例预留占位宽度与连续表情轨道宽度。
-- **补齐缺失表情映射与输入防御**：补齐 `[KISS]`、`[求爆更]`、`[求关注]` 等缺项；官网 CDN 暂未收录的 `[马上有福]` 保留 `🐎` 回退，并加固 `danmakuLine` 对空值/非字符串输入的兼容。
-- 四平台（含未签名／未公证 macOS arm64 与 x64、Windows x64、Linux x64 AppImage）统一由 GitHub Actions 云端构建并直传发行页；Release 不主动附带源码包。
+四平台安装包统一由 GitHub Actions 云端构建并直传发行页（Release 不主动附带源码包）。请按你的系统选择对应附件：
 
-| 平台 | 9.8 正式附件 | 说明 |
+| 平台 | 附件文件名格式 | 说明 |
 |---|---|---|
-| **Apple 芯片 Mac**（M1–M4，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-arm64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Intel Mac**（x64，macOS 13+） | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-x64.zip) | 云端构建，**未签名／未公证**，首次打开见下方指南 |
-| **Windows x64** | [安装版](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64-setup.exe) · [便携 EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.exe) · [便携 ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.zip) | 云端构建；EXE 未签名 |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-linux-x64.AppImage) | 云端构建；赋予执行权限后运行 |
+| **Apple 芯片 Mac**（M1–M4，macOS 13+） | `*-mac-arm64.dmg` · `*-mac-arm64.zip` | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Intel Mac**（x64，macOS 13+） | `*-mac-x64.dmg` · `*-mac-x64.zip` | 云端构建，**未签名／未公证**，首次打开见下方指南 |
+| **Windows x64** | `*-win-x64-setup.exe`（安装版） · `*-win-x64.exe`（便携 EXE） · `*-win-x64.zip`（便携 ZIP） | 云端构建；EXE 未签名 |
+| **Linux x64** | `*-linux-x64.AppImage` | 云端构建；赋予执行权限后运行 |
 
-[9.8 发行页](https://github.com/jackotom/hongguo-drama/releases/tag/v9.8) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/SHA256SUMS.txt)。上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
+上游部分片源仍可能限流、404、仅预览、空响应或 CDN 超时，不保证所有内容永久可播。
 
 > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护；版本、兼容性与测试状态以该项目发布页为准，不计入本项目的四平台附件或验收。
 
 ### 首次启动与系统提示
 
 > [!WARNING]
-> **macOS 用户必看（v9.8 为未签名／未公证版）**
+> **macOS 用户必看（未签名／未公证版）**
 >
-> v9.8 的 **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
+> **Apple 芯片（arm64）** 与 **Intel 芯片（x64）** 安装包均为 GitHub Actions 云端构建的**未签名、未公证版本**。首次打开时 macOS 会提示 **「“红果短剧”已损坏，无法打开」** 或 **「无法验证开发者」**，这并不代表文件真的损坏。
 >
 > 1. 打开下载的 `.dmg`，将 **红果短剧.app** 拖入 **应用程序（Applications）**。
 > 2. 打开 **终端（Terminal）**，执行：
@@ -90,7 +78,28 @@
 | 平台 | 首次启动方式 |
 | --- | --- |
 | **Windows** | 安装版与便携版 EXE 均未签名；如遇 Microsoft Defender SmartScreen 蓝色拦截弹窗，点击 **「更多信息」→「仍要运行」** 即可。 |
-| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-9.8-linux-x64.AppImage && ./hongguo-downloader-9.8-linux-x64.AppImage` |
+| **Linux** | 给 AppImage 添加可执行权限后运行：`chmod +x hongguo-downloader-*-linux-x64.AppImage && ./hongguo-downloader-*-linux-x64.AppImage` |
+
+## 核心功能
+
+| 能力 | 你能得到什么 |
+|---|---|
+| **统一找剧与自定义源** | 在同一界面搜索红果、西饭与河马，支持分类、热播榜、搜索联想、分享链接解析、上下季检索，以及自定义播放源批量导入导出（含苹果 CMS V10 XML 与 HLS）。 |
+| **高清播放与沉浸刷剧** | 官方 App 多节点竞速取源、本地分块 LRU 流缓存、后续 2 集预取与后台 H.264 预转码、WebCodecs + WASM HEVC 双软解自动回退、0.25×–4× 倍速、按剧跳过片头片尾、红果官方 PNG 弹幕表情、关灯模式，以及沉浸刷剧 5 种画面铺放模式（含实时虚化氛围铺满）与右侧评分剧评面板。 |
+| **红果账号与云端同步** | 支持手机号短信登录、云端观看进度与观看记录同步（支持单条/批量删除）、官方收藏夹增删改与移动、我的点赞/预约/消息、发表评论/弹幕与关注创作者。 |
+| **多线程下载与合并** | 多线程分块 Range 并发下载与 CDN 故障切换、清晰度选择、编码统一开关、离线弹幕/评论 sidecar 导出、断链扫描重连，以及智能快速/H.264 兼容整剧 MP4 合并。 |
+| **灵活窗口与播放诊断** | 横竖屏布局、窗口置顶、透明度与鼠标穿透、隐身小窗、系统画中画、托盘最小化、播放防休眠、PNG 截图，以及一键播放诊断面板。 |
+| **多语言与快捷更新** | 自动跟随系统语言（支持简体中文、繁體中文、English），内置检查更新支持官网镜像与 GitHub Release 双入口。 |
+
+## 免责声明
+
+本项目是由个人开发者独立维护的非官方客户端，仅供学习研究与个人技术交流，与红果短剧及其运营主体不存在隶属、合作、代言或官方授权关系。项目中提及的第三方名称与商标仅用于说明适配对象，不代表相关权利人的认可或背书。
+
+- **第三方接口与内容**：本项目通过红果及相关第三方接口获取内容，接口及相关服务由对应平台控制。视频、图片、文字等内容的著作权及其他权利归各自权利人所有；本项目的开源许可证仅适用于对应代码，不构成对任何第三方内容、服务或账号的使用授权。
+- **使用边界**：使用者应自行遵守适用法律法规、平台服务条款及权利人的授权要求，不得利用本项目绕过付费、访问权限或其他保护措施，也不得进行未经授权的内容下载、复制、传播、商业经营或其他侵权行为。“学习研究”不免除使用者应承担的相关义务与责任。
+- **服务与账号风险**：第三方接口可能随时变更、限制或停止服务，本项目不保证内容的准确性、完整性、可用性或持续维护。使用非官方客户端可能出现播放失败、数据同步异常或账号访问受限，请自行评估后使用。
+- **责任范围**：本项目按现状提供，不作额外保证。在适用法律允许的范围内，开发者不对因使用或无法使用本项目造成的损失承担责任；本声明不排除或限制依法不能免除的责任。
+- **权利反馈**：如权利人认为本项目涉及侵权或不当使用，请通过 [Issue](https://github.com/jackotom/hongguo-drama/issues) 提交相关说明和权属依据。维护者将在核实后及时处理，包括移除相关内容或停用相关功能。请勿在公开反馈中提交账号凭据或其他敏感信息。
 
 ## 快速上手
 
@@ -225,7 +234,7 @@
 - **画质增强**：原画、可调锐化、Anime4K CNNx2M 2× 增强。Anime4K 面向动漫，支持不高于 1080p 的输入；真人画面可能偏平滑，不兼容或处理持续过慢时恢复原画，不改变下载文件。
 - **分享链接**：用户主动点击后读取分享链接；公开剧集可复制官方分享页链接。
 
-公开评论仅供阅读，弹幕通常只有公开网页首屏约 15 条，读完不会循环。当前不提供手机号登录、手机账号收藏／点赞／历史同步、弹幕发送或回复。
+公开评论与弹幕支持按需加载红果官方 PNG 表情（不可用时回退系统 Emoji）。登录红果账号后可使用云端观看进度、官方收藏夹、点赞、评论与弹幕互动功能。
 
 </details>
 
@@ -284,7 +293,7 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 
 ### 怎样在应用内更新？
 
-先手动安装一次最新版。之后，Mac 与 Windows 安装版发现新版时可点击下载，完成后再点击重启安装；Windows 便携版仍通过发行页手动下载。软件不会强制更新，也不会因为普通退出而自动安装已下载的版本。关闭提醒或自动检测后，旧版仍可继续使用；来源服务变化仍可能影响功能。
+在应用内收到更新提醒或进入「设置 → 检查更新」时，可直接通过官网镜像（[https://jaoktom.cv/](https://jaoktom.cv/)）或 GitHub Release 下载新版；macOS 未签名版与 Windows 安装版/便携版均支持应用内更新流程，也可以随时前往 [官网下载页](https://jaoktom.cv/) 或 [GitHub 最新附件页](https://github.com/jackotom/hongguo-drama/releases/latest) 手动下载替换。软件不会强制更新，也不会在普通退出时自动覆盖。
 
 ### Windows 下载新版后，为什么仍显示旧版本？
 
@@ -294,7 +303,7 @@ https://github.com/user-attachments/assets/b95f4f60-b57c-495f-a30e-62ac2b0bda11
 
 ### 自行构建也有签名和公证吗？
 
-源码默认 Mac 构建使用 ad-hoc 签名，不会自动使用开发者证书或提交公证。正式 Mac 包的 Developer ID 签名与公证是独立发行步骤；Windows 包当前未签名。无需为本应用全局关闭 Gatekeeper。
+源码默认 Mac 构建使用 ad-hoc 签名；当前四平台云端正式包均为未签名／未公证版本，首次打开请按上方「首次启动与系统提示」执行 `xattr -cr /Applications/红果短剧.app`（Windows 遇 SmartScreen 点「更多信息 → 仍要运行」）。无需为本应用全局关闭 Gatekeeper。
 
 ### 如何反馈问题？
 

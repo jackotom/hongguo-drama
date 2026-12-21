@@ -4,18 +4,23 @@
 
 <h1 align="center">Hongguo Drama · Desktop</h1>
 
-<p align="center"><strong>Discover, stream, track, download, and merge short dramas in one desktop app.</strong></p>
+<p align="center"><strong>Discover, stream, sync, download, and merge short dramas in one desktop app.</strong></p>
 
 <p align="center">
-  Unified browsing across Hongguo, Xifan, and Hema on macOS, Windows, and Linux.<br>
-  Watch history, favorites, and download records are stored locally.
+  Unified browsing across Hongguo, Xifan, Hema, and custom sources on macOS, Windows, and Linux.<br>
+  Immersive binge mode, multi-threaded downloads, optional Hongguo account sync, and local SQLite storage.
+</p>
+
+<p align="center">
+  <a href="https://jaoktom.cv/"><img alt="Official Download Page" src="https://img.shields.io/badge/Official_Download_Page-jaoktom.cv-e5484d?style=for-the-badge"></a>
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="GitHub Release Assets" src="https://img.shields.io/badge/GitHub_Release_Assets-Latest-24292f?style=for-the-badge&logo=github"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
   <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
   <img alt="macOS arm64 / x64 · Windows x64 · Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
-  <img alt="Local Storage" src="https://img.shields.io/badge/data-local_only-2f6f62?style=flat-square">
+  <img alt="Local SQLite + Optional Cloud Sync" src="https://img.shields.io/badge/storage-local_SQLite_%2B_optional_sync-2f6f62?style=flat-square">
   <a href="LICENSE"><img alt="GPL-3.0 License" src="https://img.shields.io/badge/license-GPL--3.0-555555?style=flat-square"></a>
 </p>
 
@@ -33,51 +38,31 @@
   <a href="https://github.com/jackotom/hongguo-drama/issues">Issues</a>
 </p>
 
-## Core Features
-
-| Capability | What You Get |
-|---|---|
-| **Unified Discovery** | Search Hongguo, Xifan, and Hema in one place; browse categories, charts, share-link parsing, and full episode lists. |
-| **Continuous Playback** | Shared progress across online and local playback with resume, auto-play next, 0.25x–4x speed, system Picture-in-Picture, and 2-episode prefetching. |
-| **Download & Merge** | Episode selection, quality selection, retry failed tasks, concurrent downloads, local library management, and full-series MP4 merging. |
-| **Flexible Windows** | Landscape/portrait layouts, always-on-top, stealth mini-window mode, and native Picture-in-Picture. |
-| **Multi-Language UI** | Automatically follows your system locale (Chinese for `zh*` locales, English for all other locales), with manual switching in Settings (Simplified Chinese, Traditional Chinese, English). |
-
-## Disclaimer
-
-This project is an unofficial desktop client independently maintained by an individual developer for learning, research, and personal technical exchange. It is not affiliated with, sponsored by, endorsed by, or officially authorized by Hongguo Drama or its operators. Third-party names and trademarks are referenced solely to describe compatibility.
-
-- **Third-Party APIs & Content**: Content is fetched from third-party interfaces controlled by their respective platforms. All copyrights to videos, images, and text belong to their respective owners. This project's open-source license applies only to its source code and grants no rights to third-party content, services, or accounts.
-- **Usage Boundaries**: Users must comply with applicable laws, platform terms of service, and rights holders' requirements. Do not use this app to bypass paywalls, access controls, or DRM, or for unauthorized redistribution or commercial use.
-- **Service & Account Risks**: Third-party endpoints may change, rate-limit, or stop working at any time. Availability and continuous maintenance are not guaranteed.
-- **Limitation of Liability**: Provided "as is" without warranty of any kind, to the extent permitted by applicable law.
-- **Rights Holder Feedback**: If you are a rights holder and believe this project infringes your rights, please open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with details and proof of ownership. Do not post credentials or sensitive personal data publicly.
-
 ## Download & Install
 
-**Current release: v9.8** (internal `9.8.0`, desktop build `9.8.1`).
+<p>
+  <a href="https://jaoktom.cv/"><img alt="Go to Official Download Page" src="https://img.shields.io/badge/Go_to_Official_Download_Page-jaoktom.cv-e5484d?style=for-the-badge"></a>
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="Open GitHub Release Assets" src="https://img.shields.io/badge/Open_GitHub_Release_Assets-Latest-24292f?style=for-the-badge&logo=github"></a>
+</p>
 
-Highlights in v9.8:
+- **Official Download Page (Recommended):** [https://jaoktom.cv/](https://jaoktom.cv/) — fast CDN mirror with GitHub Release fallback.
+- **GitHub Release Assets:** [Latest Release Page](https://github.com/jackotom/hongguo-drama/releases/latest) · [All Releases & Changelogs](https://github.com/jackotom/hongguo-drama/releases) — includes all four-platform binaries and `SHA256SUMS.txt`.
 
-- **Official Hongguo danmaku emojis with Emoji fallback (PR #250 by [@whuib](https://github.com/whuib)):** timeline danmaku and episode comment danmaku now render the 53 official Hongguo CDN PNG emojis on demand (anonymous CORS, no referrer), falling back seamlessly to system Emoji before load or on failure with fixed width placeholders and accurate multi-emoji lane width calculation.
-- **Completed missing emoji fallback mappings & input hardening:** added missing tokens such as `[KISS]`, `[求爆更]`, `[求关注]`, and `[马上有福]` (`🐎` fallback as official web CDN has no PNG for it), and hardened `danmakuLine` against empty or non-string inputs.
-- Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
+All four-platform packages are built automatically via GitHub Actions (unsigned / unnotarized). Choose the matching package for your system:
 
-| Platform | v9.8 Assets | Notes |
+| Platform | Asset File Pattern | Notes |
 |---|---|---|
-| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
-| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.zip) | Cloud build; unsigned EXE |
-| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-linux-x64.AppImage) | Cloud build; mark executable before running |
-
-[v9.8 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.8) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/SHA256SUMS.txt).
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | `*-mac-arm64.dmg` · `*-mac-arm64.zip` | Cloud build (unsigned / unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | `*-mac-x64.dmg` · `*-mac-x64.zip` | Cloud build (unsigned / unnotarized); see First Launch below |
+| **Windows x64** | `*-win-x64-setup.exe` · `*-win-x64.exe` (Portable) · `*-win-x64.zip` (Portable) | Cloud build; unsigned EXE |
+| **Linux x64** | `*-linux-x64.AppImage` | Cloud build; mark executable before running |
 
 > **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
 
 ### First Launch Tips
 
 > [!WARNING]
-> **macOS (v9.8 is unsigned / unnotarized)**
+> **macOS (unsigned / unnotarized builds)**
 >
 > macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
 > 1. Open the `.dmg` and drag the app into **Applications**.
@@ -90,7 +75,28 @@ Highlights in v9.8:
 | Platform | First Launch |
 |---|---|
 | **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
-| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.8-linux-x64.AppImage && ./hongguo-downloader-9.8-linux-x64.AppImage` |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-*-linux-x64.AppImage && ./hongguo-downloader-*-linux-x64.AppImage` |
+
+## Core Features
+
+| Capability | What You Get |
+|---|---|
+| **Unified Discovery & Custom Sources** | Search Hongguo, Xifan, and Hema in one place; browse categories, charts, search suggestions, share-link parsing, sequel/prequel lookup, and batch-import custom sources (including Apple CMS V10 XML & HLS). |
+| **Smooth Playback & Immersive Mode** | Multi-node edge racing, local chunked LRU stream cache, 2-episode prefetch & background H.264 pre-transcoding, WebCodecs + WASM HEVC dual soft-decode fallback, 0.25x–4x speed, per-drama skip intro/outro, official PNG danmaku emojis, lights-off mode, and 5 vertical fit modes (including ambient blur fill). |
+| **Account & Cloud Sync** | Optional Hongguo SMS login with cloud watch progress sync, official bookmark folders, likes/reservations/messages, cloud history management, and posting comments/danmaku. |
+| **Multi-Threaded Download & Merge** | Chunked Range concurrent downloads with CDN failover, quality selection, codec unification option, offline danmaku/comment sidecars, broken-link recovery, and smart fast / H.264-compatible full-series MP4 merging. |
+| **Flexible Windows & Diagnostics** | Landscape/portrait layouts, always-on-top, window opacity & click-through, stealth mini-window, system Picture-in-Picture, tray minimize, PNG screenshots, and one-click Playback Diagnostics. |
+| **Multi-Language & In-App Updates** | Auto-follows system locale (Simplified Chinese, Traditional Chinese, English) with manual switching in Settings, plus built-in update checks with mirror and GitHub Release downloads. |
+
+## Disclaimer
+
+This project is an unofficial desktop client independently maintained by an individual developer for learning, research, and personal technical exchange. It is not affiliated with, sponsored by, endorsed by, or officially authorized by Hongguo Drama or its operators. Third-party names and trademarks are referenced solely to describe compatibility.
+
+- **Third-Party APIs & Content**: Content is fetched from third-party interfaces controlled by their respective platforms. All copyrights to videos, images, and text belong to their respective owners. This project's open-source license applies only to its source code and grants no rights to third-party content, services, or accounts.
+- **Usage Boundaries**: Users must comply with applicable laws, platform terms of service, and rights holders' requirements. Do not use this app to bypass paywalls, access controls, or DRM, or for unauthorized redistribution or commercial use.
+- **Service & Account Risks**: Third-party endpoints may change, rate-limit, or stop working at any time. Availability and continuous maintenance are not guaranteed.
+- **Limitation of Liability**: Provided "as is" without warranty of any kind, to the extent permitted by applicable law.
+- **Rights Holder Feedback**: If you are a rights holder and believe this project infringes your rights, please open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with details and proof of ownership. Do not post credentials or sensitive personal data publicly.
 
 ## Quick Start
 
