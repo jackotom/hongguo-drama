@@ -1,0 +1,4 @@
+Hongguo Drama 9.8 (Release Target)
+Internal version: 9.8.0
+Desktop build: 9.8.1
+Platforms: macOS arm64 (unsigned), macOS x64 (unsigned), Windows x64, Linux x64 AppImage

@@ -1,0 +1,86 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DB_FILENAME, createSqliteStore } = require('./sqlite-store.js');
+
+test('createSqliteStore persists KV, progress, and pending sync queue with flush', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-'));
+  const store = createSqliteStore(dir);
+  try {
+    assert.equal(store.getStatus().healthy, true);
+
+    store.setKV('hevc_cache', { status: 'ok', reason: 'verified' });
+    assert.equal(store.getKV('hevc_cache').status, 'ok');
+
+    store.saveProgress('s100', { vid: 'v1', vidIndex: 3, position: 42.5, duration: 120 }, { synced: false });
+    assert.equal(store.getProgress('s100').position, 42.5);
+    assert.equal(store.listProgress(10).length, 1);
+
+    store.enqueuePending('favorite', 's100', { add: true });
+    store.enqueuePending('like', 'v1', { like: true });
+    assert.equal(store.getStatus().pendingCount, 2);
+
+    const handled = [];
+    const flushRes = await store.flushPending({
+      favorite: async (item) => { handled.push(`${item.kind}:${item.targetId}`); },
+      like: async () => { throw new Error('network down'); },
+    });
+    assert.deepEqual(flushRes, { total: 2, synced: 1, failed: 1 });
+    assert.deepEqual(handled, ['favorite:s100']);
+    const remaining = store.listPending();
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].attempts, 1);
+    assert.equal(remaining[0].lastError, 'network down');
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createSqliteStore self-heals a corrupted database file and keeps backup', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-corrupt-'));
+  const dbPath = path.join(dir, DB_FILENAME);
+  fs.writeFileSync(dbPath, 'THIS IS NOT A VALID SQLITE DATABASE FILE');
+
+  const store = createSqliteStore(dir);
+  try {
+    const status = store.getStatus();
+    assert.equal(status.repaired, true);
+    assert.equal(status.integrityOk, true);
+    assert.ok(status.backupPath && fs.existsSync(status.backupPath));
+
+    store.setKV('after_repair', { ok: true });
+    assert.deepEqual(store.getKV('after_repair'), { ok: true });
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createSqliteStore imports legacy data.json and data.playback.json without deleting originals', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-migrate-'));
+  const dataJson = path.join(dir, 'data.json');
+  const playbackJson = path.join(dir, 'data.playback.json');
+  fs.writeFileSync(dataJson, JSON.stringify({
+    settings: { max_concurrent: 3 },
+    tasks: [{ id: 't1', status: 'completed', savePath: '/tmp/a.mp4', hongguoInfo: { series_id: 's1', vid: 'v1', vid_index: 1 } }],
+  }));
+  fs.writeFileSync(playbackJson, JSON.stringify({
+    playback: { s1: { vid: 'v1', vidIndex: 1, position: 15, duration: 90 } },
+  }));
+
+  const store = createSqliteStore(dir);
+  try {
+    const res = store.importLegacyJsonIfEmpty();
+    assert.equal(res.imported, true);
+    assert.equal(store.getKV('settings_backup').max_concurrent, 3);
+    assert.equal(store.getProgress('s1').position, 15);
+    assert.ok(fs.existsSync(dataJson));
+    assert.ok(fs.existsSync(playbackJson));
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

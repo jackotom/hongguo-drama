@@ -1,0 +1,181 @@
+# Hongguo Drama: cloud-built unsigned macOS arm64 & Intel x64 candidates.
+name: macOS arm64 and x64 unsigned candidates
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full frozen source SHA (must match the dispatched ref)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            lipo_arch: arm64
+            runner: macos-15
+          - arch: x64
+            lipo_arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+
+      - name: Verify frozen source identity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$SOURCE_SHA" = "$DISPATCH_SHA"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Ensure pkg-config is available
+        run: |
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            brew install pkg-config
+          fi
+
+      - uses: actions/cache@v4
+        id: sdk-cache
+        with:
+          path: build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback
+          key: macos-${{ matrix.arch }}-sdk-playback-${{ hashFiles('scripts/build-sdk-playback-mac.sh', 'scripts/sdk-playback/resolve_cli.py', 'scripts/sdk-playback/vendor/**') }}
+
+      - name: Build macOS ${{ matrix.arch }} SDK playback helper
+        if: ${{ steps.sdk-cache.outputs.cache-hit != 'true' }}
+        run: PYTHON="$(command -v python3.11 || command -v python3)" sh scripts/build-sdk-playback-mac.sh "${{ matrix.arch }}"
+
+      - name: Verify SDK playback helper
+        run: |
+          chmod 755 "build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback"
+          lipo "build/sdk-playback/darwin-${{ matrix.arch }}/hongguo-sdk-playback" -verify_arch "${{ matrix.lipo_arch }}"
+
+      - uses: actions/cache@v4
+        id: media-cache
+        with:
+          path: |
+            build/ffmpeg/darwin-${{ matrix.arch }}
+            build/ffmpeg/LIBREMPEG-*
+          key: macos-${{ matrix.arch }}-media-${{ hashFiles('scripts/setup-ffmpeg-mac.js', 'scripts/build-ffmpeg-source-mac.sh', 'scripts/build-ffmpeg-source-mac-x64.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch') }}
+
+      - name: Build macOS ${{ matrix.arch }} FFmpeg and Librempeg
+        run: node scripts/setup-ffmpeg-mac.js "${{ matrix.arch }}"
+
+      - name: Install npm dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build React bundle and unsigned macOS ${{ matrix.arch }} packages
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run build:react
+          npx electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
+
+      - name: Stage and verify macOS ${{ matrix.arch }} outputs
+        env:
+          ARCH: ${{ matrix.arch }}
+          LIPO_ARCH: ${{ matrix.lipo_arch }}
+        run: |
+          version=$(node -p "require('./package.json').version.replace(/\.0$/, '')")
+          mkdir -p "dist/stage-$ARCH"
+          raw_dmg="dist/hongguo-downloader-$version-mac-$ARCH.dmg"
+          final_dmg="dist/stage-$ARCH/Hongguo-$version-mac-$ARCH.dmg"
+          raw_zip="dist/hongguo-downloader-$version-mac-$ARCH.zip"
+          final_zip="dist/stage-$ARCH/hongguo-downloader-$version-mac-$ARCH.zip"
+          test -f "$raw_dmg"
+          test -f "$raw_zip"
+          cp "$raw_dmg" "$final_dmg"
+          cp "$raw_zip" "$final_zip"
+          app_dir=$(find dist -maxdepth 2 -type d -name '*.app' | head -n 1)
+          test -d "$app_dir"
+          exec_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_dir/Contents/Info.plist")
+          lipo "$app_dir/Contents/MacOS/$exec_name" -verify_arch "$LIPO_ARCH"
+          test -x "$app_dir/Contents/Resources/bin/ffmpeg"
+          test -x "$app_dir/Contents/Resources/bin/ffprobe"
+          test -x "$app_dir/Contents/Resources/bin/librempeg"
+          test -x "$app_dir/Contents/Resources/app.asar.unpacked/build/sdk-playback/darwin-$ARCH/hongguo-sdk-playback"
+          for src in "build/ffmpeg/.source-build-$ARCH/artifacts/"*corresponding-source.tar.gz \
+                     "build/ffmpeg/.librempeg-build-$ARCH/artifacts/"*corresponding-source.tar.gz; do
+            [ -f "$src" ] && cp "$src" "dist/stage-$ARCH/"
+          done
+          printf '%s\n' "$GITHUB_SHA" > "dist/stage-$ARCH/SOURCE-SHA.txt"
+          (cd "dist/stage-$ARCH" && shasum -a 256 Hongguo-*.dmg hongguo-downloader-*.zip SOURCE-SHA.txt > "MACOS-$ARCH-SHA256SUMS.txt")
+          cat "dist/stage-$ARCH/MACOS-$ARCH-SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-candidate
+          path: dist/stage-${{ matrix.arch }}/
+
+  combine:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-candidate
+          path: macos-stage
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-x64-candidate
+          path: macos-stage
+
+      - name: Verify both macOS architectures and generate latest-mac.yml
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          test "$(cat macos-stage/SOURCE-SHA.txt)" = "$SOURCE_SHA"
+          (cd macos-stage && sha256sum -c MACOS-arm64-SHA256SUMS.txt && sha256sum -c MACOS-x64-SHA256SUMS.txt)
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const crypto = require("node:crypto");
+            const yaml = require("js-yaml");
+            const pkg = require("./package.json");
+            const pub = pkg.version.replace(/^(\d+\.\d+)\.0$/, "$1");
+            const files = ["arm64", "x64"].map(arch => {
+              const url = `hongguo-downloader-${pub}-mac-${arch}.zip`;
+              const buf = fs.readFileSync(path.join("macos-stage", url));
+              return { url, sha512: crypto.createHash("sha512").update(buf).digest("base64"), size: buf.length };
+            });
+            const meta = { version: pkg.version, files, path: files[0].url, sha512: files[0].sha512, releaseDate: new Date().toISOString() };
+            fs.writeFileSync("macos-stage/latest-mac.yml", yaml.dump(meta));
+          '
+          cat macos-stage/latest-mac.yml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-candidate
+          path: macos-stage/

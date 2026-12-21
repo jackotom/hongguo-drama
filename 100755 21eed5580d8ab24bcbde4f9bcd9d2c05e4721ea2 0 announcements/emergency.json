@@ -1,0 +1,6 @@
+{
+  "id": "emergency-v10-0-9-upgrade-20261221-01",
+  "title": "请升级至最新版 v10.0.9（支持官网镜像加速下载）",
+  "body": "v10.0.9 已发布，新增官网加速镜像下载入口，并修复了既往版本中的检查更新、分集获取与播放异常问题，建议尽快升级到最新版。\n\n【最新版下载方式（推荐官网镜像，速度更快）】\n请前往官网下载页按系统与芯片选择下载：\nhttps://jaoktom.cv/\n\n备用 GitHub 发布页：\nhttps://github.com/jackotom/hongguo-drama/releases/latest\n\n【苹果电脑（macOS）如果打不开软件、提示“已损坏”或“无法验证开发者”】\nv10.0.9 由 GitHub 云端直接构建，macOS 版本未进行签名与公证，请按以下步骤打开：\n1. 先将「红果短剧.app」拖入「应用程序（Applications）」文件夹；\n2. 打开系统自带的「终端（Terminal）」，复制并执行以下命令：\nxattr -cr /Applications/红果短剧.app\n3. 重新双击打开即可；若仍提示无法验证开发者，请打开「系统设置 → 隐私与安全性」，在底部点击「仍要打开」。",
+  "active": true
+}
