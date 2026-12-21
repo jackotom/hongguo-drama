@@ -68,6 +68,8 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
   response=Error('network timeout');assert.equal((await ipc('check-app-update')).release,null);
   assert.equal((await ipc('open-app-update')).success,true, 'failed checks must retain a fixed manual fallback');
   assert.equal(opened.at(-1),'https://github.com/jackotom/hongguo-drama/releases/latest');
+  assert.equal((await ipc('open-download-page')).success,true);
+  assert.equal(opened.at(-1),'https://jaoktom.cv/');
   let resolve;response=new Promise(r=>{resolve=r});const pending=ipc('check-app-update');
   await ipc('save-settings',{app_updates_enabled:false});resolve({tag_name:'v3.0'});
   assert.equal((await pending).enabled,false);assert.ok(events.some(([n,v])=>n==='app-update-preference'&&v===false));

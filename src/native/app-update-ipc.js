@@ -1,6 +1,7 @@
 /**
  * IPC handlers for in-app update checking, downloading, cancellation, and installation.
  */
+const { DOWNLOAD_PAGE_URL } = require('./app-update');
 function registerAppUpdateIpc({
   ipcMain,
   app,
@@ -243,6 +244,14 @@ function registerAppUpdateIpc({
       return { success: false, error: '更新信息已失效，请稍后重试' };
     }
     try { await shell.openExternal(getLatestAppRelease()?.url || 'https://github.com/jackotom/hongguo-drama/releases/latest'); return { success: true }; }
+    catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
+  });
+  ipcMain.handle('open-download-page', async event => {
+    const mainWindow = getMainWindow();
+    if (IS_PREVIEW || !mainWindow || event.sender !== mainWindow.webContents) {
+      return { success: false, error: '无法打开浏览器，请稍后重试' };
+    }
+    try { await shell.openExternal(DOWNLOAD_PAGE_URL); return { success: true }; }
     catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
   });
   return { appUpdateSupport, appUpdateState };

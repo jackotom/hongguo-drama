@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   checkAppUpdate: () => ipcRenderer.invoke('check-app-update'),
   openAppUpdate: () => ipcRenderer.invoke('open-app-update'),
+  openDownloadPage: () => ipcRenderer.invoke('open-download-page'),
   getAppUpdateState: () => ipcRenderer.invoke('get-app-update-state'),
   downloadAppUpdate: () => ipcRenderer.invoke('download-app-update'),
   cancelAppUpdate: () => ipcRenderer.invoke('cancel-app-update'),

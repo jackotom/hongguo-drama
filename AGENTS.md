@@ -1,5 +1,10 @@
 # 红果短剧项目规则
 
+## 下载页与更新引导（2026-12-21起）
+
+- 下载页为 `https://jaoktom.cv/`（GitHub Pages `jackotom.github.io` + Cloudflare R2 镜像 + GitHub Release 备用）。
+- 以后发版说明、公告、Issue 推荐用户更新，以及软件内手动下载跳转，统一引导用户前往 `https://jaoktom.cv/` 下载。
+
 ## GitHub 推送文件历史统一（2026-12-11，2026-12-16 补充提交文案）
 
 - 用户要求以后每次向 GitHub 推送时，都必须让 GitHub 仓库文件列表中的全部已跟踪文件显示同一次最终版本提交。

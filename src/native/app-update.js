@@ -1,4 +1,5 @@
 const RELEASES_URL = 'https://github.com/jackotom/hongguo-drama/releases';
+const DOWNLOAD_PAGE_URL = 'https://jaoktom.cv/';
 
 function versionParts(value) {
   const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(String(value || ''));
@@ -20,4 +21,4 @@ function availableRelease(data, currentVersion) {
   };
 }
 
-module.exports = { availableRelease };
+module.exports = { availableRelease, DOWNLOAD_PAGE_URL };

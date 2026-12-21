@@ -1,9 +1,9 @@
 import { t, useLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from './icons';
+import { Download, X } from './icons';
 import './AppUpdateNotice.css';
 
-export default function AppUpdateNotice({ onStatusChange } = {}) {
+export default function AppUpdateNotice({ currentVersion, onStatusChange } = {}) {
   useLanguage();
   const [release, setRelease] = useState(null);
   const [visible, setVisible] = useState(false);
@@ -104,13 +104,14 @@ export default function AppUpdateNotice({ onStatusChange } = {}) {
     setError('');
   };
   const act = async kind => {
-    if (kind === 'openAppUpdate') {
-      if (!enabled.current || openingRelease.current) return;
+    if (kind === 'openAppUpdate' || kind === 'openDownloadPage') {
+      if (kind === 'openAppUpdate' && !enabled.current) return;
+      if (openingRelease.current) return;
       openingRelease.current = true;
       try {
-        const result = await window.electronAPI.openAppUpdate();
-        if (!result?.success && enabled.current) setError(result?.error || '无法打开发布页，请稍后重试。');
-      } catch { if (enabled.current) setError('无法打开发布页，请稍后重试。'); }
+        const result = await window.electronAPI[kind]();
+        if (!result?.success) setError(result?.error || '无法打开下载页，请稍后重试。');
+      } catch { setError('无法打开下载页，请稍后重试。'); }
       finally { openingRelease.current = false; }
       return;
     }
@@ -154,19 +155,38 @@ export default function AppUpdateNotice({ onStatusChange } = {}) {
   }, [onStatusChange, version, checking, downloading, downloaded, installing, percent]);
 
   if (!visible) return null;
+  const hasPrimaryAction = Boolean(version || downloaded);
   const title = checking ? '正在检查更新…' : installing ? '正在重启安装…' : downloaded ? `新版 v${version} 已下载` : downloading ? `正在下载 v${version}` : version ? `发现新版本 v${version}` : '检查更新';
+  const description = checking
+    ? t('正在查询正式新版，请稍候。')
+    : installing
+      ? t('应用即将退出并安装新版。')
+      : downloaded
+        ? t('点击后退出应用并安装新版。请先完成视频下载、合并或转码；稍后也可在设置中找回此提醒。')
+        : downloading
+          ? t('关闭提醒后继续下载。下载完成不会自动安装，可在设置中找回进度。')
+          : version
+            ? t(state.supported ? '在应用内下载新版，完成后由你决定何时重启安装。关闭提醒可继续使用当前版本。' : state.reason)
+            : updateError
+              ? t('可稍后重新检查。')
+              : currentVersion
+                ? t('当前 v{version}，已是最新版本', { version: currentVersion })
+                : t('已是最新版本。');
   return <section className="app-update-notice" role="dialog" aria-label={t("软件更新")} aria-describedby="app-update-description" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
     <button type="button" className="icon-btn app-update-close" aria-label={t("关闭更新提醒")} title={t("关闭更新提醒")} onClick={close}><X size={18} /></button>
     <h2 aria-live="polite">{title}</h2>
-    <p id="app-update-description">{t(checking ? '正在查询正式新版，请稍候。' : installing ? '应用即将退出并安装新版。' : downloaded ? '点击后退出应用并安装新版。请先完成视频下载、合并或转码；稍后也可在设置中找回此提醒。' : downloading ? '关闭提醒后继续下载。下载完成不会自动安装，可在设置中找回进度。' : version ? (state.supported ? '在应用内下载新版，完成后由你决定何时重启安装。关闭提醒可继续使用当前版本。' : state.reason) : updateError ? '可稍后重新检查。' : '已是最新版本。')}</p>
+    <p id="app-update-description">{description}</p>
     {downloading && <div className="app-update-progress"><progress max="100" value={percent} aria-label={t("更新下载进度")} /><span>{t(percent)}%</span></div>}
     <div className="app-update-actions">
-    {(version || downloaded) && <button type="button" className="btn btn-primary" disabled={busy || !enabled.current} onClick={() => act(downloaded ? 'installAppUpdate' : state.supported ? 'downloadAppUpdate' : 'openAppUpdate')}>
+    {hasPrimaryAction && <button type="button" className="btn btn-primary" disabled={busy || !enabled.current} onClick={() => act(downloaded ? 'installAppUpdate' : state.supported ? 'downloadAppUpdate' : 'openAppUpdate')}>
       {t(installing ? '正在重启…' : downloading ? '正在下载…' : pending ? '请稍候…' : downloaded ? '重启并安装' : state.supported ? '下载更新' : '前往 GitHub 下载')}
     </button>}
+    <button type="button" className={`btn app-update-official-btn${hasPrimaryAction ? ' is-secondary' : ''}`} onClick={() => act('openDownloadPage')}><Download size={14} /><span>{t("官网下载 · 镜像加速")}</span></button>
+    <div className="app-update-secondary">
     {(!version || updateError) && !busy && <button type="button" className="btn btn-outline" onClick={() => checkNow.current?.(true)}>{t("重新检查")}</button>}
     {(downloading || state.status === 'checking' || pending && actionPending.current === 'downloadAppUpdate') && <button type="button" className="btn btn-outline" disabled={actionPending.current === 'cancelAppUpdate' || !enabled.current} onClick={() => act('cancelAppUpdate')}>{t("取消下载")}</button>}
-    {(state.supported || !version) && <button type="button" className="btn btn-outline" disabled={!enabled.current} onClick={() => act('openAppUpdate')}>{t("前往发布页手动下载")}</button>}
+    {(state.supported || !version) && <button type="button" className="btn btn-outline" disabled={!enabled.current} onClick={() => act('openAppUpdate')}>{t("GitHub 下载")}</button>}
+    </div>
     </div>
     {updateError && <p role="alert">{t(updateError)}</p>}
   </section>;

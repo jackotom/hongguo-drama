@@ -510,7 +510,7 @@ export default function App({ platformPages = {} }) {
               onClick={() => navigate(item.id)} title={t(item.label)}><Icon size={18} /><span>{t(item.label)}</span></button>;
           })}
         </nav>
-        {!mobile && !appInfo?.preview && <AppUpdateNotice onStatusChange={setUpdateSummary} />}
+        {!mobile && !appInfo?.preview && <AppUpdateNotice currentVersion={appInfo?.version} onStatusChange={setUpdateSummary} />}
         {!mobile && !appInfo?.preview && <AnnouncementNotice />}
         {stealthMode && <div className="stealth-toolbar"><span>{t("移开暂停隐藏 · 移回继续")}</span><div className="stealth-toolbar-actions">
           <button className="btn btn-outline btn-sm" disabled={wakeSettingsOpening} onClick={async () => {
