@@ -1,6 +1,10 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.2.2 社区贡献致谢（2026-12-22）
+
+- **[@Tsing-duan](https://github.com/Tsing-duan)**：提交 [PR #289](https://github.com/jackotom/hongguo-drama/pull/289)，为桌面端「多集合一」新增兼容分集连续音画临时拼接播放（保留原视频帧并按需统一 MP4 时间刻度、平滑音频淡入淡出对齐消除切集停顿与爆音、原集进度与时间轴弹幕换算及组末清理报告），并附完整回归校验；合并记录保留其原始提交。
+
 ## 10.2.1 社区贡献与问题反馈致谢（2026-12-22）
 
 - **[@Tsing-duan](https://github.com/Tsing-duan)**：提交 [PR #288](https://github.com/jackotom/hongguo-drama/pull/288)，为桌面端播放器新增「多集合一」功能（按剧记忆每组集数、组内连续播放与分段拖动、磁盘临时文件预缓存与组末按已看清理），并附完整回归校验；合并记录保留其原始提交。
