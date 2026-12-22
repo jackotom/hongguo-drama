@@ -175,6 +175,20 @@ function load(fetchPlayUrlSingle, overrides = {}) {
     assert.equal(await (await h.protocols['hongguo-stream'](new Request(next.url))).text(), '0123456789');
     assert.equal(hits, before + 1);
   });
+  await check('group prefetch: disk range works after eviction, last release frees file', async () => {
+    const h = hload(async () => ({ url: base + '/range' }));
+    const p = await h.handlers['prepare-online-play']({}, { vid: 'group', requestId: 'grp', prefetch: true, groupPrefetch: true });
+    assert.equal(p.success, true, p.error);
+    const entry = h.run('[...onlineSessions.values()][0].entry');
+    assert.equal(entry.buffer, undefined);
+    assert.ok(fs.existsSync(entry.filePath));
+    h.run('for (const key of [...onlineCache.keys()]) deleteOnlineCacheEntry(key)');
+    const res = await h.protocols['hongguo-stream'](new Request(p.url, { headers: { Range: 'bytes=2-4' } }));
+    assert.equal(res.status, 206);
+    assert.equal(await res.text(), '234');
+    await h.handlers['release-online-play']({}, { streamId: p.streamId });
+    assert.ok(await waitFor(() => !fs.existsSync(entry.filePath)));
+  });
   await check('prefetch: cancellation and rejected sources do not populate cache', async () => {
     const h = hload(async () => ({ url: base + '/slow' }));
     const pending = h.handlers['prepare-online-play']({}, { vid: 'next', requestId: 'cancel', prefetch: true });

@@ -139,3 +139,25 @@ export const shouldSyncCloudProgress = ({
   if (force) return true;
   return !lastSyncAt || (now - lastSyncAt >= CLOUD_SYNC_INTERVAL_MS);
 };
+
+// Group positions are presentation only. Media, history and cleanup keep the
+// real episode identity, including when a provider has gaps or locked rows.
+export function episodeGroups(episodes, size, currentIndex) {
+  if (!Number.isSafeInteger(size) || size < 2 || !episodes.length) return null;
+  const groups = [];
+  let active = null;
+  for (let i = 0; i < episodes.length; i += size) {
+    const members = episodes.slice(i, i + size);
+    const playable = members.filter(ep => !ep.locked);
+    const first = members[0].vid_index, last = members[members.length - 1].vid_index;
+    const group = { number: groups.length + 1, first, last, members, playable,
+      range: first === last ? String(first) : first + '–' + last };
+    groups.push(group);
+    if (members.some(ep => ep.vid_index === currentIndex)) active = group;
+  }
+  if (!active) return null;
+  const following = groups.slice(active.number).filter(group => group.playable.length);
+  const previous = groups.slice(0, active.number - 1).reverse().find(group => group.playable.length);
+  return { groups, active, next: following[0]?.playable[0], previous: previous?.playable[0],
+    window: [active, ...following.slice(0, 2)].flatMap(group => group.members) };
+}

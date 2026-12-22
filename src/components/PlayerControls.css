@@ -661,3 +661,11 @@
 
 .player-stage:has(> .player-controls.controls-hidden),
 .player-stage:has(> .player-controls.controls-hidden) .player-video { cursor: none; }
+
+.player-group-track { position: relative; display: flow-root; }
+.player-group-ticks { position:absolute; inset:calc(50% - 3px) 7px auto; height:6px; pointer-events:none;
+  background-image:linear-gradient(to right, #161616b0 1px, transparent 1px); }
+.player-group-track output { position:absolute; left:50%; bottom:110%; transform:translateX(-50%); padding:6px 12px;
+  color:white; background:#151515ef; border-radius:6px; white-space:nowrap; pointer-events:none; }
+.player-controls .player-episode-grid .player-group-choice { grid-column:span 3; width:auto; font-size:12px; }
+.player-group-heading { grid-column:1/-1; font-size:12px; opacity:.8; padding:8px 0; }
