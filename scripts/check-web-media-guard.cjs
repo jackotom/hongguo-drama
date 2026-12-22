@@ -192,12 +192,16 @@ const checks = [
     }
     for (const dualRecords of [
       [{ address: '198.18.14.190', family: 4 }, { address: 'fc00::42', family: 6 }],
+      [{ address: '198.18.14.190', family: 4 }, { address: '240e:1234::1', family: 6 }],
       [{ address: 'fc00::42', family: 6 }],
       [{ address: '::ffff:198.18.14.190', family: 6 }],
     ]) {
       assert.equal((await lookup(guardWithDns(dualRecords).webMediaRequestOptions('https://media.example/a'), 'media.example'))[0].address, '8.8.8.8',
         'dual-stack and IPv6 Fake-IP ranges must fall back to trusted public DNS');
     }
+    const httpCdn = guardWithDns(records).webMediaRequestOptions('http://media.example/a');
+    assert.equal((await lookup(httpCdn, 'media.example'))[0].address, '8.8.8.8',
+      'initial http media URLs under Fake-IP must also fall back to trusted public DNS');
     assert.throws(() => guardWithDns(records).webMediaRequestOptions('https://[fc00::42]/a'), /公网/);
     guard.beforeRedirect({}, { headers: { location: 'http://hongguoduanju.com/b' } }, { url: 'https://hongguoduanju.com/a' });
     await assert.rejects(lookup(guard, 'hongguoduanju.com'), /公网/, 'downgraded redirect must not use trusted DNS');

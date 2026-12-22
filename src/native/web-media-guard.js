@@ -119,7 +119,7 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
   if (!isPublicMediaUrl(value)) throw blockedAddress();
   const initial = new URL(value);
   if (trustedOfficialDns && initial.origin !== 'https://hongguoduanju.com') throw blockedAddress();
-  const hosts = new Map([[initial.hostname.toLowerCase(), initial]]);
+  const hosts = new Map([[initial.hostname.toLowerCase(), { url: initial, downgraded: false }]]);
   return {
     maxRedirects: 5,
     // Reuse only this guard's sockets; new connections still run the request's checked lookup.
@@ -133,7 +133,8 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
         else if (addresses.length) callback(null, addresses[0].address, addresses[0].family);
         else callback(new Error('片源域名未解析到地址'));
       };
-      const target = hosts.get(hostname.toLowerCase());
+      const entry = hosts.get(hostname.toLowerCase());
+      const target = entry?.url;
       const official = target?.origin === 'https://hongguoduanju.com';
       if (official && trustedOfficialDns) {
         if (settings.family === 6) return callback(blockedAddress());
@@ -144,8 +145,10 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
         if (error) return callback(error);
         // Validate actual socket resolution; a separate preflight permits rebinding.
         if (target && (!addresses.length || addresses.some(item => !isPublicAddress(item.address)))) {
-          const fakeOnly = addresses.length > 0 && addresses.every(item => isFakeAddress(item.address));
-          if (fakeOnly && target.protocol === 'https:' && settings.family !== 6) {
+          const fakeFallback = addresses.length > 0
+            && addresses.some(item => isFakeAddress(item.address))
+            && addresses.every(item => isFakeAddress(item.address) || isPublicAddress(item.address));
+          if (fakeFallback && !entry.downgraded && settings.family !== 6) {
             resolvePublicAddresses(hostname).then(finish, callback);
             return;
           }
@@ -156,9 +159,14 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
       });
     },
     beforeRedirect(_options, response, request) {
+      const previous = new URL(request.url);
       const target = new URL(response.headers.location, request.url);
       if (!isPublicMediaUrl(target.href)) throw blockedAddress();
-      hosts.set(target.hostname.toLowerCase(), target);
+      const prevEntry = hosts.get(previous.hostname.toLowerCase());
+      hosts.set(target.hostname.toLowerCase(), {
+        url: target,
+        downgraded: Boolean(prevEntry?.downgraded) || (previous.protocol === 'https:' && target.protocol === 'http:'),
+      });
     },
   };
 }
