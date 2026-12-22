@@ -122,7 +122,7 @@ let pendingUpdateOperations = 0;
 let quitCleanup = null;
 let quitReady = false;
 let mergeTempCleanup = null;
-const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'export-danmaku-only', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key', 'set-mouse-passthrough-key', 'dislike-series', 'save-taste-preferences']);
+const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'export-danmaku-only', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'prepare-group-movie', 'start-casting', 'save-settings', 'set-boss-key', 'set-mouse-passthrough-key', 'dislike-series', 'save-taste-preferences']);
 const ipcMain = {
   ...createIpcBoundary({
     rawIpcMain,
@@ -4947,6 +4947,79 @@ function cancelCompatJob(job) {
   job.cancelled = true;
   job.controller.abort();
 }
+// Only media already authorized for this renderer may enter a temporary movie.
+// URLs never leave the process as paths, and episode cleanup never owns a movie.
+const groupMovies = new Map();
+function releaseGroupMovie(id) {
+  const item = groupMovies.get(id);
+  if (!item) return;
+  groupMovies.delete(id);
+  item.controller.abort();
+  if (item.ready) {
+    fs.rmSync(item.dir, { recursive: true, force: true, maxRetries: 2 });
+    return { freed: item.bytes };
+  }
+}
+function clearGroupMovies() {
+  for (const id of [...groupMovies.keys()]) {
+    try { releaseGroupMovie(id); } catch (_) {}
+  }
+}
+ipcMain.handle('release-group-movie', (_, id) => {
+  return releaseGroupMovie(id) || { freed: 0 };
+});
+ipcMain.handle('prepare-group-movie', async (_, { requestId, seriesId, parts } = {}) => {
+  if (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(requestId) || groupMovies.has(requestId)
+      || groupMovies.size >= 3 || [...groupMovies.values()].some(item => !item.ready)
+      || !/^\d+$/.test(seriesId) || !Array.isArray(parts) || parts.length < 2 || parts.length > 24) return { success: false };
+  const item = { controller: new AbortController() };
+  groupMovies.set(requestId, item);
+  const { signal } = item.controller;
+  return trackOnlineWork(item.controller, (async () => {
+    try {
+      const paths = [];
+      for (const part of parts) {
+        signal.throwIfAborted();
+        if (!/^\d+$/.test(part.vid) || !Number.isSafeInteger(part.index) || part.index <= 0) throw new Error('invalid part');
+        const quality = playbackQuality(part.quality, part.vid);
+        const receipt = { seriesId, vidIndex: part.index, vid: part.vid, quality };
+        const cached = compatPathFor(seriesId, part.index, quality);
+        let file;
+        if (part.localUrl) {
+          if (!String(part.localUrl).startsWith('hongguo-local://f/') || !await mediaAccess.isValidAsync(part.localUrl)) throw new Error('invalid grant');
+          file = mediaAccess.resolveLocal(part.localUrl);
+          if (isRegularFile(cached) && compatReceiptMatches(cached, receipt, file)) file = cached;
+        } else if (part.compat && isRegularFile(cached) && compatReceiptMatches(cached, receipt)) {
+          file = cached;
+        } else {
+          const session = [...onlineSessions.values()].find(s => s.requestId === part.onlineId && s.prefetch
+            && s.seriesId === String(seriesId) && s.vidIndex === part.index && s.vid === String(part.vid)
+            && s.entry?.quality === quality && s.entry.complete && s.entry.disk);
+          file = session?.entry.filePath;
+        }
+        if (!file) return { success: false, waiting: true };
+        paths.push(file);
+      }
+      signal.throwIfAborted();
+      item.dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'hongguo-group-'));
+      const result = await require('./src/native/group-movie').buildMovie(paths, item.dir,
+        { ffmpeg: resolveFfmpeg('ffmpeg'), probe: resolveFfmpeg('ffprobe') }, signal);
+      signal.throwIfAborted();
+      const url = localPlayUrl(result.output, () => groupMovies.get(requestId) === item && item.ready);
+      item.bytes = fs.statSync(result.output).size;
+      item.ready = true;
+      return { success: true, url, clips: result.clips };
+    } catch (_) {
+      return { success: false, cancelled: signal.aborted };
+    } finally {
+      if (!item.ready) {
+        if (groupMovies.get(requestId) === item) groupMovies.delete(requestId);
+        if (item.dir) await fsp.rm(item.dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+      }
+    }
+  })());
+});
+
 ipcMain.handle('check-compat-cache', async (_event, payload = {}) => {
   if (!payload.seriesId || payload.vidIndex == null) return { success: false, ready: false };
   let out;
@@ -7342,6 +7415,7 @@ ipcMain.handle('set-boss-key', (_event, value) => {
   return result;
 });
 app.on('will-quit', () => {
+  clearGroupMovies();
   bossKey.dispose();
   desktopUx.dispose();
 });
@@ -7531,6 +7605,7 @@ function createWindow() {
   mainWindow.on('closed', () => {
     stealth.dispose();
     if (process.platform === 'darwin' && !contents.isDestroyed()) contents.destroy();
+    clearGroupMovies();
     mediaAccess.clear();
     clearOnlineCache();
     for (const job of compatPreparing.values()) { job.cancelled = true; job.controller.abort(); }

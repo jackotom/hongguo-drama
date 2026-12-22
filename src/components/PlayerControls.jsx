@@ -49,7 +49,7 @@ function GroupSeek({ group, currentIndex, media, available, onGroupSeek }) {
   </div>;
 }
 
-export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, grouping, onGroupSeek, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = false, mousePassthroughKey = 'CommandOrControl+Shift+T', onToggleMousePassthrough, portraitFitted = false, onFitPortraitWindow, onSaveScreenshot, onSendDanmaku }) {
+export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, grouping, onGroupSeek, movieClip, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = false, mousePassthroughKey = 'CommandOrControl+Shift+T', onToggleMousePassthrough, portraitFitted = false, onFitPortraitWindow, onSaveScreenshot, onSendDanmaku }) {
   useLanguage();
   const mobile = window.electronAPI?.platform === 'android';
   const [danmakuDraft, setDanmakuDraft] = useState('');
@@ -321,8 +321,8 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       const next = {
         paused: video.paused,
         ended: video.ended,
-        time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
-        duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0,
+        time: Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime - (movieClip?.start || 0)) : 0,
+        duration: movieClip?.duration ?? (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0),
         muted: video.muted,
         volume: video.volume,
         width: available ? video.videoWidth : 0,
@@ -341,7 +341,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     events.forEach(name => video.addEventListener(name, sync));
     sync();
     return () => events.forEach(name => video.removeEventListener(name, sync));
-  }, [videoRef, source, available]);
+  }, [videoRef, source, available, movieClip]);
 
   useEffect(() => {
     const stageDocument = stageRef.current?.ownerDocument || document;
