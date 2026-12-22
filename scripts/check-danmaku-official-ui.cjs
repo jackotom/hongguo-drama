@@ -102,7 +102,9 @@ function mount({ response, enabled = true } = {}) {
   const overlay = fs.readFileSync(path.join(root, 'OfficialDanmaku.jsx'), 'utf8');
   assert.match(overlay, /querySelector\('\.player-controls-bar'\)/);
   assert.doesNotMatch(overlay, /querySelector\('\.player-controls'\)/);
-  assert.match(overlay, /advanceTimedDanmaku\(state, list, video.currentTime/);
+  // The media clock is continuous, but each official feed is episode-relative.
+  assert.match(player, /<OfficialDanmaku clipOffset=\{movieClip\?\.start \|\| 0\}/);
+  assert.match(overlay, /advanceTimedDanmaku\(state, list, Math\.max\(0, video\.currentTime - clipOffset\)/);
   const settings = fs.readFileSync(path.join(root, 'Settings.jsx'), 'utf8');
   assert.match(settings, /openExternalUrl\('https:\/\/github.com\/dawei233\/hongguo-drama'\)/);
   // check-player-controls.cjs verifies the 2.9 one-second pointer idle deadline,

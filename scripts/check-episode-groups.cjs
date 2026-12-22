@@ -83,5 +83,39 @@ const tick = ui => video(ui).onTimeUpdate({ currentTarget: ui.media });
   toggle.button('多集合一').props.onClick(); await toggle.flush();
   assert.equal(controls(toggle).grouping, null);
   toggle.unmount();
+  // Simulate two complete continuous movies with unequal chapter durations.
+  // Seeking over a chapter must not release it or reload the element.
+  const releases = [], deleted = [], sid = '777';
+  const joined = await start({ seriesId: sid, storage: new Map([['hongguo:episode-group:' + sid, '3']]),
+    props: { target: { seriesId: sid, vidIndex: 1, ts: 1 } },
+    settings: { background_compat_transcode: true, auto_delete_watched: true },
+    apiOverrides: {
+      getSeriesEpisodes: async () => ({ success: true, data: { series_id: sid, total: 6, series_title: 'test',
+        episodes: Array.from({ length: 6 }, (_, i) => ({ vid_index: i + 1, vid: String(1001 + i), status: 'missing' })) } }),
+      checkCompatCache: async p => ({ success: true, ready: true, url: 'file:///part-' + p.vidIndex + '.mp4' }),
+      prepareGroupMovie: async ({ parts }) => ({ success: true, url: 'file:///movie-' + parts[0].index + '.mp4',
+        clips: [{ start: 0, duration: 20 }, { start: 20, duration: 30 }, { start: 50, duration: 50 }] }),
+      releaseGroupMovie: async id => { releases.push(id); return { freed: 2097152 }; },
+      cleanupWatchedEpisode: async (_, i) => { deleted.push(i); return { success: true, count: 1, freed: 1048576 }; },
+    } });
+  assert.equal(video(joined).src, 'file:///movie-1.mp4');
+  joined.media.currentTime = 20.05;
+  tick(joined); await joined.flush();
+  assert.equal(controls(joined).currentIndex, 2);
+  assert.equal(video(joined).src, 'file:///movie-1.mp4');
+  assert.ok(joined.saves.some(([, n, time, meta]) => n === 1 && time === 20 && meta.duration === 20 && meta.ended));
+  assert.deepEqual(deleted, []);
+  const bar = controls(joined);
+  bar.onGroupSeek(bar.grouping.active.members[2], .5);
+  assert.equal(joined.media.currentTime, 75);
+  video(joined).onSeeked({ currentTarget: joined.media });
+  await joined.flush();
+  assert.equal(controls(joined).currentIndex, 3);
+  joined.media.currentTime = 100;
+  await end(joined);
+  assert.deepEqual(deleted, [1, 3]);
+  assert.equal(releases.length, 1);
+  assert.ok(joined.find(n => n.props?.className === 'group-cleanup-notice'));
+  joined.unmount();
   console.log('PASS grouped seek, watched-only cleanup, tail, locks, continuous playback, bounded prefetch, conversion, toggle');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1028,3 +1028,11 @@
 .episode-group-tools label { display:inline-flex; align-items:center; gap:6px; }
 .episode-group-tools input.input-field { width:70px; padding-inline:8px; }
 .episode-group-tools select.input-field { width:auto; max-width:230px; }
+
+.player-stage .group-cleanup-notice {
+  position: absolute; right: 16px; bottom: 92px; z-index: 40; max-width: min(370px, calc(100% - 32px));
+  padding: 10px 14px; border-radius: 10px; color: #fff; background: #173928ed; pointer-events: none;
+  font-size: 13px; line-height: 1.5; box-shadow: 0 3px 10px #0002;
+}
+.player-stage .group-cleanup-notice[data-failed="true"] { background: #773321ed; }
+.player-stage .group-cleanup-notice small { display: block; font-size: 12px; opacity: .9; }
