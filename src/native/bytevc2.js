@@ -1,41 +1,11 @@
 const fs = require('node:fs/promises');
 const { removeOwnedFile, reserveOwnedFile } = require('./download-temporary');
 const { localMediaEnv } = require('./child-env');
+const { acquireTranscodeSlot, isTranscodeBusy } = require('./download-codec');
 
-// Downloads and both prefetched episodes share one CPU budget; never restart an active conversion.
-const waiting = [];
-let converting = false;
+// Downloads, codec unification, and prefetched episodes share one transcode budget;
+// bytevc2 additionally enforces at most 1 concurrent librempeg process due to high memory usage.
 const abortError = () => Object.assign(new Error('已取消 ByteVC2 转码'), { code: 'ERR_CANCELED' });
-
-function drain() {
-  if (converting || !waiting.length) return;
-  waiting.sort((a, b) => b.getPriority() - a.getPriority());
-  const next = waiting.shift();
-  converting = true;
-  next.cleanup();
-  next.resolve(() => { converting = false; drain(); });
-}
-
-function acquire(signal, cancelToken, getPriority) {
-  return new Promise((resolve, reject) => {
-    const cancel = () => {
-      const index = waiting.indexOf(entry);
-      if (index === -1) return;
-      waiting.splice(index, 1);
-      entry.cleanup();
-      reject(abortError());
-    };
-    const entry = { resolve, getPriority, cleanup: () => {
-      signal?.removeEventListener('abort', cancel);
-      cancelToken?.unsubscribe(cancel);
-    } };
-    waiting.push(entry);
-    signal?.addEventListener('abort', cancel, { once: true });
-    cancelToken?.subscribe(cancel);
-    if (signal?.aborted || cancelToken?.reason) cancel();
-    drain();
-  });
-}
 
 async function convertBytevc2({ executable, input, output, contentKey, duration, signal, cancelToken, onProgress, onPhase, onOutputCreated, reserveOutput, maxBytes = Infinity, getPriority = () => 0, fastConversion = false, downloadEncoder = null }) {
   const cancelled = () => signal?.aborted || cancelToken?.reason;
@@ -43,8 +13,14 @@ async function convertBytevc2({ executable, input, output, contentKey, duration,
   if (!executable) throw Object.assign(new Error('未找到内置 ByteVC2 解码组件，请重新下载完整版本后重试'), { code:'LOCAL_MEDIA_TOOL_ERROR' });
   if (contentKey != null && !/^[a-f\d]{32}$/i.test(contentKey)) throw new Error('片源解密密钥格式无效');
   if (!Number.isFinite(duration) || duration <= 0 || !(maxBytes > 0) || input === output) throw new Error('ByteVC2 视频参数无效');
-  if (converting || waiting.length) onPhase?.('queued');
-  const release = await acquire(signal, cancelToken, getPriority);
+  if (isTranscodeBusy('bytevc2')) onPhase?.('queued');
+  let release;
+  try {
+    release = await acquireTranscodeSlot(signal, cancelToken, { getPriority, exclusiveKey: 'bytevc2' });
+  } catch (error) {
+    if (error?.code === 'ERR_CANCELED' || cancelled()) throw abortError();
+    throw error;
+  }
   try {
     if (cancelled()) throw abortError();
     let identity, reservation, ownsReservation = false;

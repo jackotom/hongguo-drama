@@ -662,6 +662,15 @@ function visibleSeries() {
 // 现在由 runTask 自行在结束时回调 pumpQueue，调度器只负责按并发上限派发。
 let hongguoDownloadReadyAt = 0;
 let downloadQueueTimer = null;
+function maxPostProcessingTasks() {
+  const transcodeLimit = typeof MAX_CONCURRENT_TRANSCODES === 'number' && Number.isFinite(MAX_CONCURRENT_TRANSCODES)
+    ? Math.max(1, MAX_CONCURRENT_TRANSCODES)
+    : 1;
+  // Cap in-flight post-processing tasks so fast downloads cannot accumulate unbounded temp handles,
+  // disk I/O, and ffmpeg child processes while waiting for transcode/verify slots.
+  return Math.max(2, transcodeLimit + 1);
+}
+
 function pumpQueue() {
   clearTimeout(downloadQueueTimer);
   downloadQueueTimer = null;
@@ -684,7 +693,8 @@ function pumpQueue() {
   }
   for (const task of downloadQueue) repairTaskDestination(task);
   const cooldown = hongguoDownloadReadyAt - Date.now();
-  while (activeDownloads < MAX_CONCURRENT_DOWNLOADS) {
+  const postLimit = maxPostProcessingTasks();
+  while (activeDownloads < MAX_CONCURRENT_DOWNLOADS && activePostProcessing < postLimit) {
     const index = downloadQueue.findIndex(task => !runningDownloads.has(task.id) && !runningDownloadPaths.has(task.savePath)
       && (cooldown <= 0 || !/^\d{1,30}$/.test(String(task.hongguoInfo?.vid || ''))));
     if (index < 0) break;
@@ -694,7 +704,7 @@ function pumpQueue() {
     activeDownloads++;
     downloadRuns.set(task.id, runTask(task));
   }
-  if (activeDownloads < MAX_CONCURRENT_DOWNLOADS && cooldown > 0
+  if (activeDownloads < MAX_CONCURRENT_DOWNLOADS && activePostProcessing < postLimit && cooldown > 0
     && downloadQueue.some(task => /^\d{1,30}$/.test(String(task.hongguoInfo?.vid || '')))) {
     downloadQueueTimer = setTimeout(() => {
       downloadQueueTimer = null;
@@ -941,48 +951,83 @@ async function executeDownload(task, options = {}) {
   throw new Error('未知任务类型: ' + task.type);
 }
 
-// ===== 红果短剧下载 =====
-function verifyDownloadDecode(file, cancelToken = null) {
-  const ffmpeg = resolveFfmpeg('ffmpeg');
-  if (!ffmpeg) return Promise.reject(Object.assign(new Error('视频解码校验工具不可用，请修复安装后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR' }));
-  const { execFile } = require('child_process');
-  return new Promise((resolve, reject) => {
-    let settled = false, child;
-    const abort = () => {
-      if (settled) return;
-      try { child?.kill(); } catch (_) {}
-      finish(reject, Object.assign(new Error('已取消视频解码校验'), { code: 'ERR_CANCELED' }));
-    };
-    const cleanup = () => cancelToken?.unsubscribe?.(abort);
-    const finish = (settle, value) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      settle(value);
-    };
-    if (cancelToken?.reason) {
-      finish(reject, Object.assign(new Error('已取消视频解码校验'), { code: 'ERR_CANCELED' }));
-      return;
+// Limit lightweight ffmpeg post-processing tools (decode verification & CENC decrypt) to avoid
+// spawning a storm of 20-thread ffmpeg processes when multiple episodes finish downloading together.
+let mediaToolSemaphore = null;
+async function acquireMediaToolSlot({ signal, cancelToken, cancelMessage = '已取消操作' } = {}) {
+  if (signal?.aborted || cancelToken?.reason) {
+    throw Object.assign(new Error(cancelMessage), { code: 'ERR_CANCELED' });
+  }
+  if (!mediaToolSemaphore) {
+    const { createSemaphore } = require('./src/native/parallel-download');
+    mediaToolSemaphore = createSemaphore(2);
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  cancelToken?.subscribe?.(onAbort);
+  try {
+    return await mediaToolSemaphore.acquire(controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted || signal?.aborted || cancelToken?.reason) {
+      throw Object.assign(new Error(cancelMessage), { code: 'ERR_CANCELED' });
     }
-    cancelToken?.subscribe?.(abort);
-    child = execFile(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', '3', '-f', 'null', '-'],
-      { timeout: 30000, maxBuffer: 2 * 1024 * 1024, env: localMediaEnv(process.env, ffmpeg) }, (error, stdout, stderr) => {
-        if (error) {
-          const code = String(error.code || '');
-          if (error.killed || error.signal || code === 'ETIMEDOUT' || code === 'ABORT_ERR') {
-            return finish(reject, Object.assign(new Error('视频解码校验工具超时或无法运行'), { code: 'LOCAL_MEDIA_TOOL_ERROR', cause: error }));
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    cancelToken?.unsubscribe?.(onAbort);
+  }
+}
+
+// ===== 红果短剧下载 =====
+async function verifyDownloadDecode(file, cancelToken = null) {
+  const ffmpeg = resolveFfmpeg('ffmpeg');
+  if (!ffmpeg) throw Object.assign(new Error('视频解码校验工具不可用，请修复安装后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR' });
+  const release = typeof acquireMediaToolSlot === 'function'
+    ? await acquireMediaToolSlot({ cancelToken, cancelMessage: '已取消视频解码校验' })
+    : () => {};
+  const { execFile } = require('child_process');
+  try {
+    return await new Promise((resolve, reject) => {
+      let settled = false, child;
+      const abort = () => {
+        if (settled) return;
+        try { child?.kill(); } catch (_) {}
+        finish(reject, Object.assign(new Error('已取消视频解码校验'), { code: 'ERR_CANCELED' }));
+      };
+      const cleanup = () => cancelToken?.unsubscribe?.(abort);
+      const finish = (settle, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        settle(value);
+      };
+      if (cancelToken?.reason) {
+        finish(reject, Object.assign(new Error('已取消视频解码校验'), { code: 'ERR_CANCELED' }));
+        return;
+      }
+      cancelToken?.subscribe?.(abort);
+      child = execFile(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-protocol_whitelist', 'file,pipe', '-threads', '2', '-filter_threads', '1', '-i', file, '-t', '3', '-f', 'null', '-'],
+        { timeout: 30000, maxBuffer: 2 * 1024 * 1024, env: localMediaEnv(process.env, ffmpeg) }, (error, stdout, stderr) => {
+          if (error) {
+            const code = String(error.code || '');
+            if (error.killed || error.signal || code === 'ETIMEDOUT' || code === 'ABORT_ERR') {
+              return finish(reject, Object.assign(new Error('视频解码校验工具超时或无法运行'), { code: 'LOCAL_MEDIA_TOOL_ERROR', cause: error }));
+            }
+            if (['ENOENT', 'EACCES', 'EPERM', 'EINVAL'].includes(code)) {
+              return finish(reject, Object.assign(new Error('视频解码校验工具不可用，请修复安装后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR', cause: error }));
+            }
+            return finish(reject, Object.assign(new Error('视频解码校验失败，文件可能损坏，请重新下载'), { code: 'MEDIA_DECODE_ERROR', cause: error }));
           }
-          if (['ENOENT', 'EACCES', 'EPERM', 'EINVAL'].includes(code)) {
-            return finish(reject, Object.assign(new Error('视频解码校验工具不可用，请修复安装后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR', cause: error }));
+          if (String(stderr || '').trim()) {
+            return finish(reject, Object.assign(new Error('视频解码校验失败，文件可能损坏，请重新下载'), { code: 'MEDIA_DECODE_ERROR' }));
           }
-          return finish(reject, Object.assign(new Error('视频解码校验失败，文件可能损坏，请重新下载'), { code: 'MEDIA_DECODE_ERROR', cause: error }));
-        }
-        if (String(stderr || '').trim()) {
-          return finish(reject, Object.assign(new Error('视频解码校验失败，文件可能损坏，请重新下载'), { code: 'MEDIA_DECODE_ERROR' }));
-        }
-        finish(resolve);
-      });
-  });
+          finish(resolve);
+        });
+    });
+  } finally {
+    release();
+  }
 }
 
 const lastProbedDownloadMedia = new Map();
@@ -4393,11 +4438,14 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
   cancelToken?.throwIfRequested();
   const executable = resolveFfmpeg('ffmpeg');
   if (!executable) throw new Error('未找到内置 FFmpeg，无法准备该片源。请重新下载完整发行包并运行；若已自行安装 FFmpeg，请完全退出软件后重启再试');
+  const release = typeof acquireMediaToolSlot === 'function'
+    ? await acquireMediaToolSlot({ signal, cancelToken, cancelMessage: '已取消媒体解密' })
+    : () => {};
   try {
     await new Promise((resolve, reject) => {
       const { spawn } = require('child_process');
       const child = spawn(executable, ['-y', '-hide_banner', '-loglevel', 'error',
-        '-protocol_whitelist', 'file,pipe', '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
+        '-protocol_whitelist', 'file,pipe', '-threads', '1', '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
         '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv(process.env, executable) });
       let cancelled = false, killTimer;
@@ -4430,6 +4478,8 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
   } catch (error) {
     await cleanupOutput().catch(() => {});
     throw error;
+  } finally {
+    release();
   }
 }
 

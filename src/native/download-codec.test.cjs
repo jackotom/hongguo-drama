@@ -198,3 +198,40 @@ test('normalizeDownloadEncoder and resolveEncoders honor cpu and explicit gpu pr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('shared transcode slots honor exclusiveKey and priority ordering', async () => {
+  setMaxConcurrentTranscodes(2);
+  try {
+    const relBytevc1 = await acquireTranscodeSlot(undefined, undefined, { exclusiveKey: 'bytevc2' });
+    let bytevc2Granted = false;
+    let genericGranted = false;
+    const order = [];
+    const pBytevc2 = acquireTranscodeSlot(undefined, undefined, { exclusiveKey: 'bytevc2', getPriority: () => 1 }).then(rel => {
+      bytevc2Granted = true;
+      order.push('bytevc2-2');
+      return rel;
+    });
+    const pGeneric = acquireTranscodeSlot(undefined, undefined, { getPriority: () => 0 }).then(rel => {
+      genericGranted = true;
+      order.push('generic');
+      return rel;
+    });
+    await new Promise(r => setImmediate(r));
+    // With max=2, generic ffmpeg can run alongside bytevc2, but a second bytevc2 must wait.
+    assert.equal(genericGranted, true);
+    assert.equal(bytevc2Granted, false);
+    assert.equal(getActiveTranscodeCount(), 2);
+
+    // Queue another generic with lower priority and high-priority bytevc2.
+    const relGeneric = await pGeneric;
+    relBytevc1();
+    const relBytevc2 = await pBytevc2;
+    assert.equal(bytevc2Granted, true);
+    assert.deepEqual(order, ['generic', 'bytevc2-2']);
+    relGeneric();
+    relBytevc2();
+    assert.equal(getActiveTranscodeCount(), 0);
+  } finally {
+    setMaxConcurrentTranscodes(1);
+  }
+});

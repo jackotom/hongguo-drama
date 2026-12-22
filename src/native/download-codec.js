@@ -16,6 +16,7 @@ const MAX_CONCURRENT_TRANSCODES_MIN = 1;
 const MAX_CONCURRENT_TRANSCODES_MAX = 8;
 const DEFAULT_MAX_CONCURRENT_TRANSCODES = 1;
 const waiting = [];
+const activeByKey = new Map();
 let activeTranscodes = 0;
 let maxConcurrentTranscodes = DEFAULT_MAX_CONCURRENT_TRANSCODES;
 
@@ -82,22 +83,39 @@ function downloadCodecLabel(targetCodec) {
   return normalizeDownloadCodec(targetCodec) === 'hevc' ? 'HEVC' : 'H.264';
 }
 
+function isTranscodeBusy(exclusiveKey = null) {
+  if (activeTranscodes >= maxConcurrentTranscodes || waiting.length > 0) return true;
+  if (exclusiveKey && (activeByKey.get(exclusiveKey) || 0) >= 1) return true;
+  return false;
+}
+
 function drain() {
   while (activeTranscodes < maxConcurrentTranscodes && waiting.length) {
-    const next = waiting.shift();
+    if (waiting.length > 1) {
+      waiting.sort((a, b) => (b.getPriority?.() || 0) - (a.getPriority?.() || 0));
+    }
+    const index = waiting.findIndex(entry => !entry.exclusiveKey || (activeByKey.get(entry.exclusiveKey) || 0) < 1);
+    if (index === -1) break;
+    const [next] = waiting.splice(index, 1);
     activeTranscodes += 1;
+    if (next.exclusiveKey) activeByKey.set(next.exclusiveKey, (activeByKey.get(next.exclusiveKey) || 0) + 1);
     next.cleanup();
     let released = false;
     next.resolve(() => {
       if (released) return;
       released = true;
       activeTranscodes = Math.max(0, activeTranscodes - 1);
+      if (next.exclusiveKey) {
+        const remain = Math.max(0, (activeByKey.get(next.exclusiveKey) || 1) - 1);
+        if (remain === 0) activeByKey.delete(next.exclusiveKey);
+        else activeByKey.set(next.exclusiveKey, remain);
+      }
       drain();
     });
   }
 }
 
-function acquire(signal, cancelToken) {
+function acquire(signal, cancelToken, { getPriority = () => 0, exclusiveKey = null } = {}) {
   return new Promise((resolve, reject) => {
     const cancel = () => {
       const index = waiting.indexOf(entry);
@@ -108,6 +126,8 @@ function acquire(signal, cancelToken) {
     };
     const entry = {
       resolve,
+      getPriority,
+      exclusiveKey,
       cleanup: () => {
         signal?.removeEventListener('abort', cancel);
         cancelToken?.unsubscribe?.(cancel);
@@ -458,5 +478,6 @@ module.exports = {
   resolveEncoders,
   transcodeDownloadCodec,
   acquireTranscodeSlot: acquire,
+  isTranscodeBusy,
   _clearEncoderListCache: () => encoderListCache.clear(),
 };
