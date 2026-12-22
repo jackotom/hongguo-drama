@@ -62,8 +62,10 @@ function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
   });
   await test('manual check reports no new release and network failure', async () => {
     let result = { enabled: true, release: null };
-    const ui = mount({ checkAppUpdate: async () => result }); await ui.flush(); assert.equal(ui.text(), '');
-    ui.emit('hongguo-check-app-update'); await ui.flush(); assert.ok(ui.text().includes('已是最新版本'));
+    const ui = mount({ checkAppUpdate: async () => result }, 'AppUpdateNotice', { currentVersion: '10.1' }); await ui.flush(); assert.equal(ui.text(), '');
+    ui.emit('hongguo-check-app-update'); await ui.flush();
+    assert.ok(ui.text().includes('当前 v10.1，已是最新版本'), `expected formatted version, got: ${ui.text()}`);
+    assert.ok(!ui.text().includes('{version}'));
     result = { enabled: true, release: null, error: '网络连接失败' }; ui.emit('hongguo-check-app-update'); await ui.flush(); assert.ok(ui.text().includes('网络连接失败')); assert.ok(ui.button('重新检查')); ui.unmount();
   });
   await test('disabled checks preserve the backend reason and recover after proxy repair', async () => {

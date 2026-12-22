@@ -74,6 +74,22 @@
   opacity: 1;
 }
 
+.dm-encoder-select {
+  width: auto;
+  min-width: 124px;
+  max-width: 190px;
+  height: 36px;
+  padding: 0 28px 0 11px;
+  font-size: 13px;
+  border-radius: var(--radius);
+}
+
+.dm-encoder-select.is-gpu {
+  border-color: var(--accent-border);
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 /* 「去下载」推到最右侧（该行放不下时自然换行） */
 .dm-toolbar-end {
   margin-left: auto;

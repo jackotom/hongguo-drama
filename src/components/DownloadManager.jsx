@@ -20,6 +20,17 @@ const STATUS_ORDER = {
   completed: 4,
 };
 
+const VALID_DOWNLOAD_ENCODERS = ['auto', 'nvenc', 'amf', 'qsv', 'mf', 'videotoolbox', 'vaapi', 'cpu'];
+const DM_GPU_CHOICES = [
+  { value: 'auto', label: '自动显卡' },
+  { value: 'nvenc', label: 'NVIDIA NVENC', platforms: ['win32', 'linux'] },
+  { value: 'amf', label: 'AMD AMF', platforms: ['win32'] },
+  { value: 'qsv', label: 'Intel QSV', platforms: ['win32', 'linux'] },
+  { value: 'mf', label: 'MediaFoundation', platforms: ['win32'] },
+  { value: 'videotoolbox', label: 'VideoToolbox', platforms: ['darwin'] },
+  { value: 'vaapi', label: 'VAAPI', platforms: ['linux'] },
+];
+
 const isWaitingRetry = task => task.status === 'failed' && !!task.retryAt;
 const needsManualRetry = task => task.status === 'stopped' || task.status === 'failed' && !isWaitingRetry(task);
 const seriesKey = task => task.hongguoInfo?.series_id != null ? `series:${task.hongguoInfo.series_id}` : `task:${task.id}`;
@@ -82,6 +93,9 @@ function DownloadManager({ onNavigate, active = true }) {
   const [downloadCodec, setDownloadCodec] = useState('h264');
   const [lastUnifiedCodec, setLastUnifiedCodec] = useState('h264');
   const [codecSaving, setCodecSaving] = useState(false);
+  const [downloadEncoder, setDownloadEncoder] = useState('auto');
+  const [lastGpuEncoder, setLastGpuEncoder] = useState('auto');
+  const [encoderSaving, setEncoderSaving] = useState(false);
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const mergeRequestRef = useRef(false);
@@ -96,9 +110,16 @@ function DownloadManager({ onNavigate, active = true }) {
     let cancelled = false;
     const syncCodec = (settings) => {
       if (cancelled || !settings || typeof settings !== 'object') return;
-      const codec = ['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264';
-      setDownloadCodec(codec);
-      if (codec !== 'auto') setLastUnifiedCodec(codec);
+      if (Object.prototype.hasOwnProperty.call(settings, 'download_codec')) {
+        const codec = ['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264';
+        setDownloadCodec(codec);
+        if (codec !== 'auto') setLastUnifiedCodec(codec);
+      }
+      if (Object.prototype.hasOwnProperty.call(settings, 'download_encoder')) {
+        const enc = VALID_DOWNLOAD_ENCODERS.includes(settings.download_encoder) ? settings.download_encoder : 'auto';
+        setDownloadEncoder(enc);
+        if (enc !== 'cpu') setLastGpuEncoder(enc);
+      }
     };
     window.electronAPI?.getSettings?.().then(syncCodec).catch(() => {});
     const onSettings = (event) => syncCodec(event?.detail);
@@ -128,6 +149,33 @@ function DownloadManager({ onNavigate, active = true }) {
     } finally {
       setCodecSaving(false);
     }
+  };
+
+  const changeDownloadEncoder = async (next) => {
+    if (encoderSaving || !VALID_DOWNLOAD_ENCODERS.includes(next) || next === downloadEncoder || !window.electronAPI?.saveSettings) return;
+    const previous = downloadEncoder;
+    setDownloadEncoder(next);
+    if (next !== 'cpu') setLastGpuEncoder(next);
+    setEncoderSaving(true);
+    try {
+      const res = await window.electronAPI.saveSettings({ download_encoder: next });
+      if (!res?.success) throw new Error(res?.error || '编码器设置保存失败');
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { download_encoder: next } }));
+      const label = DM_GPU_CHOICES.find(item => item.value === next)?.label || next;
+      showToast(next === 'cpu'
+        ? '已关闭显卡加速：下载编码改用 CPU 软件编码'
+        : `已开启显卡加速（${label}）：不支持时自动回退 CPU`);
+    } catch (error) {
+      setDownloadEncoder(previous);
+      showToast(error?.message || '编码器设置保存失败');
+    } finally {
+      setEncoderSaving(false);
+    }
+  };
+
+  const toggleGpuEncoding = (enabled) => {
+    const next = enabled ? (lastGpuEncoder !== 'cpu' ? lastGpuEncoder : 'auto') : 'cpu';
+    void changeDownloadEncoder(next);
   };
 
   useEffect(() => {
@@ -657,6 +705,44 @@ function DownloadManager({ onNavigate, active = true }) {
           <span className="dm-codec-dot" aria-hidden="true" />
           <span>{t("编码统一")}</span>
         </button>
+        {window.electronAPI?.platform !== 'android' && (() => {
+          const platform = window.electronAPI?.platform || (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? 'darwin' : typeof navigator !== 'undefined' && /Linux/i.test(navigator.platform) ? 'linux' : 'win32');
+          const gpuOn = downloadEncoder !== 'cpu';
+          const choices = DM_GPU_CHOICES.filter(item => !item.platforms || item.platforms.includes(platform) || item.value === downloadEncoder);
+          return (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={gpuOn}
+                aria-label={t("显卡加速")}
+                disabled={encoderSaving}
+                className={`btn btn-outline dm-codec-toggle ${gpuOn ? 'is-on' : ''}`}
+                onClick={() => toggleGpuEncoding(!gpuOn)}
+                title={t(gpuOn
+                  ? '已开启下载显卡加速：编码统一时优先使用 GPU 硬件编码，不可用时自动回退 CPU；点击可关闭并改用 CPU'
+                  : '已关闭下载显卡加速：编码统一时仅使用 CPU 软件编码；点击可开启显卡硬件编码加速')}
+              >
+                <span className="dm-codec-dot" aria-hidden="true" />
+                <span>{t("显卡加速")}</span>
+              </button>
+              {gpuOn && (
+                <select
+                  className="input-field dm-encoder-select is-gpu"
+                  aria-label={t("下载显卡编码器")}
+                  disabled={encoderSaving}
+                  value={downloadEncoder}
+                  title={t("选择下载转码优先使用的显卡编码器；不支持时自动回退 CPU")}
+                  onChange={event => changeDownloadEncoder(event.target.value)}
+                >
+                  {choices.map(item => (
+                    <option key={item.value} value={item.value}>{t(item.label)}</option>
+                  ))}
+                </select>
+              )}
+            </>
+          );
+        })()}
         <details className="dm-more-actions" ref={moreActionsRef}><summary>{t("更多操作")}</summary><div className="dm-more-menu" onClick={event => { const button = event.target.closest('button'); if (button && !button.disabled) moreActionsRef.current.open = false; }}>
         <button
           className="btn btn-outline"

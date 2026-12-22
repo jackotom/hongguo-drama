@@ -125,7 +125,7 @@ async function exportSeriesText(options = {}) {
   const {
     seriesId, seriesTitle, episodes = [], kinds = {}, reviewsPath,
     reviewsLimit = 1000, concurrency = 4,
-    check,
+    check, onProgress, control,
     fetchers = { fetchDanmaku, fetchEpisodeComments, fetchPublicDetails }, now = () => Date.now(),
   } = options;
   const tally = () => ({ ok: 0, fail: 0, skipped: 0, partial: 0, items: 0, empty: 0, unavailable: 0 });
@@ -150,29 +150,65 @@ async function exportSeriesText(options = {}) {
       if (!out.files.includes(result.target)) out.files.push(result.target);
     }
   };
-  if (wantReviews) record('reviews', await writeOne(reviewsPath,
-    d => reviewsDoc({ seriesId, seriesTitle }, d.reviews, now()),
-    () => fetchers.fetchPublicDetails(String(seriesId), '', { reviewsLimit }), check));
+  if (wantReviews && !control?.isCancelled?.()) {
+    if (typeof control?.waitIfPaused === 'function') await control.waitIfPaused();
+    if (!control?.isCancelled?.()) {
+      record('reviews', await writeOne(reviewsPath,
+        d => reviewsDoc({ seriesId, seriesTitle }, d.reviews, now()),
+        () => fetchers.fetchPublicDetails(String(seriesId), '', { reviewsLimit }), check));
+    }
+  }
 
   if (wantDanmaku || wantComments) {
+    const total = episodes.length;
+    let done = 0, liveOk = 0, liveSkipped = 0, liveFail = 0, liveItems = 0;
+    const emitProgress = (vidIndex = null) => {
+      if (typeof onProgress !== 'function') return;
+      try {
+        onProgress({
+          done,
+          total,
+          percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100,
+          vidIndex,
+          ok: liveOk,
+          skipped: liveSkipped,
+          fail: liveFail,
+          items: liveItems,
+          paused: Boolean(control?.isPaused?.()),
+        });
+      } catch (_) {}
+    };
+    emitProgress(null);
     const results = await mapLimit(episodes, concurrency, async ep => {
+      if (control?.isCancelled?.()) return { cancelled: true };
+      if (typeof control?.waitIfPaused === 'function') await control.waitIfPaused();
+      if (control?.isCancelled?.()) return { cancelled: true };
       const stem = typeof ep?.savePath === 'string' && path.isAbsolute(ep.savePath) && /\.mp4$/i.test(ep.savePath)
         ? ep.savePath.slice(0, -4) : null;
       const cell = {};
       if (wantDanmaku) cell.danmaku = await writeOne(stem ? `${stem}.danmaku.json` : null,
         d => danmakuDoc({ seriesId, seriesTitle, ep }, d, now()),
         fresh => fetchers.fetchDanmaku({ seriesId: String(seriesId), vid: ep.vid, fresh }), check);
-      if (wantComments) cell.comments = await writeOne(stem ? `${stem}.comments.json` : null,
+      if (wantComments && !control?.isCancelled?.()) cell.comments = await writeOne(stem ? `${stem}.comments.json` : null,
         d => commentsDoc({ seriesId, seriesTitle, ep }, d, now()),
         () => fetchers.fetchEpisodeComments({ seriesId: String(seriesId), episodeId: ep.vid, cursor: null, limit: 30 }), check);
+      done += 1;
+      const primary = wantDanmaku ? cell.danmaku : cell.comments;
+      if (primary?.status === 'ok') liveOk += 1;
+      else if (primary?.status === 'skipped') liveSkipped += 1;
+      else if (primary?.status === 'fail') liveFail += 1;
+      if (Number.isInteger(primary?.itemCount)) liveItems += primary.itemCount;
+      emitProgress(Number(ep?.vid_index) || null);
       return cell;
     });
     for (const r of results) {
       if (!r.ok) { if (wantDanmaku) out.danmaku.fail++; if (wantComments) out.comments.fail++; continue; }
-      if (wantDanmaku) record('danmaku', r.value.danmaku);
-      if (wantComments) record('comments', r.value.comments);
+      if (r.value?.cancelled) continue;
+      if (wantDanmaku && r.value?.danmaku) record('danmaku', r.value.danmaku);
+      if (wantComments && r.value?.comments) record('comments', r.value.comments);
     }
   }
+  if (control?.isCancelled?.()) out.cancelled = true;
   return out;
 }
 

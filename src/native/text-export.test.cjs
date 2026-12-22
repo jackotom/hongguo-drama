@@ -286,3 +286,39 @@ test('无效目标路径单项失败，不覆盖其他文件或写相对路径',
   assert.deepEqual(result.reviews, tally(0, 1));
   assert.equal(result.files.length, 2);
 });
+
+test('弹幕导出支持暂停、继续、取消与进度回调', async t => {
+  const { dir, options, fetchers } = setup(t);
+  options.kinds = { danmaku: true, comments: false, reviews: false };
+  options.concurrency = 1;
+  options.episodes = [1, 2, 3].map(n => ({
+    vid: String(BigInt(VID) + BigInt(n)),
+    vid_index: n,
+    savePath: path.join(dir, `ep${n}.mp4`),
+  }));
+  let paused = false, cancelled = false, wake = null;
+  const events = [];
+  const control = {
+    isPaused: () => paused,
+    isCancelled: () => cancelled,
+    waitIfPaused: () => (!paused || cancelled) ? Promise.resolve() : new Promise(r => { wake = r; }),
+  };
+  let calls = 0;
+  fetchers.fetchDanmaku = async ({ vid }) => {
+    calls++;
+    if (calls === 1) paused = true;
+    return danmaku({ episode_id: vid });
+  };
+  const promise = exportSeriesText({ ...options, control, onProgress: p => events.push(p) });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls, 1, 'second episode must wait while paused');
+  // Cancel while paused: wakes immediately without fetching remaining episodes.
+  cancelled = true;
+  paused = false;
+  wake?.();
+  const result = await promise;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.danmaku.ok, 1);
+  assert.equal(result.danmaku.fail, 0);
+  assert.ok(events.length >= 2);
+});

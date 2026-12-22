@@ -969,6 +969,41 @@
 .player-management h3 { margin: 0 0 12px; font-size: 17px; font-weight: 650; }
 .player-management-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .player-management-actions > .input-field { flex: 0 1 auto; width: auto; max-width: 100%; }
+.player-danmaku-toggle { display: inline-flex; align-items: center; gap: 7px; }
+.player-danmaku-toggle.is-on { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.player-toggle-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); opacity: .55; transition: background .15s ease, opacity .15s ease; }
+.player-danmaku-toggle.is-on .player-toggle-dot { background: var(--accent); opacity: 1; }
+.player-danmaku-progress { margin-top: 12px; padding: 11px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-card); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.player-danmaku-progress.is-error { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger); }
+.player-danmaku-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.player-danmaku-progress-summary { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.player-danmaku-status-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; flex-shrink: 0; background: var(--bg-inset); color: var(--text-secondary); }
+.player-danmaku-status-pill.is-running { background: var(--accent-soft); color: var(--accent-text); }
+.player-danmaku-status-pill.is-paused { background: var(--bg-inset); color: var(--warning); }
+.player-danmaku-status-pill.is-done { background: var(--success-bg); color: var(--success); }
+.player-danmaku-status-pill.is-error { background: var(--danger-bg); color: var(--danger); }
+.player-danmaku-progress-text { color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-danmaku-progress-controls { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.player-danmaku-ctrl-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: 11px; line-height: 1.4; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-secondary); }
+.player-danmaku-ctrl-btn:hover { background: var(--bg-inset); color: var(--text-primary); border-color: var(--border-strong); }
+.player-danmaku-ctrl-btn.is-resume { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+.player-danmaku-progress-close { border: 0; background: transparent; color: var(--text-tertiary); cursor: pointer; padding: 3px; border-radius: 6px; display: inline-flex; align-items: center; }
+.player-danmaku-progress-close:hover { color: var(--text-primary); background: var(--bg-inset); }
+.player-danmaku-bar-row { display: flex; align-items: center; gap: 10px; }
+.player-danmaku-progress-track { flex: 1; height: 5px; border-radius: 999px; background: var(--bg-inset); overflow: hidden; }
+.player-danmaku-progress-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .2s ease, background .2s ease; }
+.player-danmaku-progress.is-paused .player-danmaku-progress-fill { background: var(--border-strong); }
+.player-danmaku-progress.is-cancelled .player-danmaku-progress-fill { background: var(--border-strong); }
+.player-danmaku-progress.is-done .player-danmaku-progress-fill { background: var(--success-fill); opacity: .78; }
+.player-danmaku-progress-fill.is-indeterminate { animation: dm-bar-pulse 1.2s ease-in-out infinite; }
+.player-danmaku-pct { font-size: 12px; color: var(--text-secondary); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+@keyframes dm-bar-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.player-danmaku-folder-link { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; margin: 0 -2px; border: 1px solid transparent; border-radius: 7px; background: var(--bg-canvas); color: var(--text-secondary); font-size: 12px; text-align: left; cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.player-danmaku-folder-link:hover { background: var(--bg-inset); border-color: var(--border); color: var(--text-primary); }
+.player-danmaku-folder-link svg { flex-shrink: 0; color: var(--text-tertiary); }
+.player-danmaku-folder-link:hover svg { color: var(--accent); }
+.player-danmaku-folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-danmaku-folder-open { flex-shrink: 0; color: var(--accent-text); font-weight: 500; }
 .layout-portrait .player-management-actions { gap: 6px; }
 .player-management { scroll-margin-block: 24px; }
 

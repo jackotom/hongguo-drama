@@ -127,12 +127,18 @@ test('preload text export subscription removes its own listener', () => {
     require: () => ({ contextBridge: { exposeInMainWorld: (_key, value) => { api = value; } }, ipcRenderer: emitter }),
   });
   assert.equal(typeof api.onTextExportDone, 'function');
-  let calls = 0;
+  assert.equal(typeof api.onTextExportProgress, 'function');
+  let calls = 0, progressCalls = 0;
   const off = api.onTextExportDone(data => { assert.equal(data.requestId, 'one'); calls++; });
+  const offProgress = api.onTextExportProgress(data => { assert.equal(data.percent, 50); progressCalls++; });
   emitter.emit('text-export-done', {}, { requestId: 'one' });
+  emitter.emit('text-export-progress', {}, { requestId: 'one', percent: 50 });
   off();
+  offProgress();
   emitter.emit('text-export-done', {}, { requestId: 'one' });
+  emitter.emit('text-export-progress', {}, { requestId: 'one', percent: 50 });
   assert.equal(calls, 1);
+  assert.equal(progressCalls, 1);
 });
 
 test('unchecked text export does not auto-download danmaku or comments sidecars', async t => {
@@ -165,4 +171,86 @@ test('checked text export updates task offline extra flags when sidecar files ex
   assert.equal(result.exportRequested, true);
   assert.equal(h.run('downloadTasks[0].hasDanmaku'), true);
   assert.equal(h.run('downloadTasks[0].hasComments'), false);
+});
+
+test('export-danmaku-only exports standalone danmaku without creating video tasks and reuses existing video paths', async t => {
+  const h = fixture(t, async options => {
+    for (const ep of options.episodes) {
+      const stem = ep.savePath.replace(/\.mp4$/i, '');
+      fs.mkdirSync(path.dirname(ep.savePath), { recursive: true });
+      fs.writeFileSync(`${stem}.danmaku.json`, JSON.stringify({ items: [{ text: '单独弹幕' }] }), 'utf8');
+    }
+    return { danmaku: { ok: options.episodes.length, fail: 0, skipped: 0, partial: 0, items: options.episodes.length } };
+  });
+  const vid2 = '7503780574541122623';
+  const existingVideo = path.join(h.root, 'existing', 'ep1.mp4');
+  fs.mkdirSync(path.dirname(existingVideo), { recursive: true });
+  h.context.existingTask = {
+    id: 'done-1',
+    type: 'hongguo',
+    status: 'completed',
+    savePath: existingVideo,
+    customDir: path.dirname(existingVideo),
+    hongguoInfo: { series_id: sid, vid, vid_index: 1 },
+  };
+  h.context.regSeries = [{
+    series_id: sid,
+    series_title: '测试剧',
+    episodes: [
+      { vid, vid_index: 1, title: '第一集' },
+      { vid: vid2, vid_index: 2, title: '第二集' },
+      { vid: '7503780574541122624', vid_index: 3, title: '锁定集', locked: true },
+    ],
+  }];
+  h.run('downloadTasks = [existingTask]; seriesRegistry = regSeries;');
+  const res = await h.handlers['export-danmaku-only']({}, {
+    seriesId: sid,
+    vidIndexes: [1, 2, 3],
+    requestId: 'dm-only-1',
+  });
+  await flush();
+  assert.equal(res.success, true);
+  assert.equal(res.count, 2);
+  assert.equal(res.exportRequested, true);
+  assert.equal(h.run('downloadTasks.length'), 1, 'danmaku-only export must not enqueue video tasks');
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].episodes[0].savePath, existingVideo);
+  assert.match(h.calls[0].episodes[1].savePath, /\.mp4$/);
+  assert.equal(h.run('downloadTasks[0].hasDanmaku'), true);
+  const done = h.events.find(e => e.channel === 'text-export-done' && e.data?.requestId === 'dm-only-1')?.data;
+  assert.equal(done?.onlyDanmaku, true);
+  assert.equal(done?.danmaku?.ok, 2);
+  const nonHg = await h.handlers['export-danmaku-only']({}, { seriesId: 'xifan:1', vidIndexes: [1] });
+  assert.equal(nonHg.success, false);
+  const emptyList = await h.handlers['export-danmaku-only']({}, { seriesId: sid, episodes: [] });
+  assert.equal(emptyList.success, false);
+  const emptyIndexes = await h.handlers['export-danmaku-only']({}, { seriesId: sid, vidIndexes: [] });
+  assert.equal(emptyIndexes.success, false);
+  assert.equal(h.calls.length, 1, 'explicit empty selection must not fall back to exporting the whole series');
+});
+
+test('download-single-episode and download-following-episodes support optional danmaku export', async t => {
+  const h = fixture(t, async () => ({ danmaku: { ok: 1, fail: 0, skipped: 0, partial: 0, items: 5 } }));
+  const vid2 = '7503780574541122623';
+  h.context.regSeries = [{
+    series_id: sid,
+    series_title: '测试剧',
+    episodes: [
+      { vid, vid_index: 1, title: '第一集' },
+      { vid: vid2, vid_index: 2, title: '第二集' },
+    ],
+  }];
+  h.run('seriesRegistry = regSeries;');
+  const single = await h.handlers['download-single-episode']({}, sid, 1, 'auto', { export: { danmaku: true }, requestId: 'single-dm' });
+  await flush();
+  assert.equal(single.success, true);
+  assert.equal(single.exportRequested, true);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].kinds.danmaku, true);
+  const follow = await h.handlers['download-following-episodes']({}, sid, 1, 'auto', { export: { danmaku: true }, requestId: 'follow-dm' });
+  await flush();
+  assert.equal(follow.success, true);
+  assert.equal(follow.exportRequested, true);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].episodes.length, 2);
 });

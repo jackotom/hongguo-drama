@@ -263,5 +263,22 @@
   "已删除云端观看记录《{0}》": "Deleted cloud watch history for \"{0}\"",
   "已删除 {0} 条云端观看记录": "Deleted {0} cloud watch history records",
   "已选 {0} / {1} 部": "Selected {0} / {1}",
-  "删除所选 ({0})": "Delete Selected ({0})"
+  "删除所选 ({0})": "Delete Selected ({0})",
+  "视频已下载，等待其他视频统一编码为 {0}": "Video downloaded; waiting to unify codec to {0}",
+  "视频已下载，正在使用显卡加速（{0}）统一编码为 {1}": "Video downloaded; unifying to {1} with GPU acceleration ({0})",
+  "显卡加速失败，已回退 CPU 统一编码为 {0}": "GPU acceleration failed; fell back to CPU for {0} unification",
+  "所选显卡编码器不可用，已回退 CPU 统一编码为 {0}": "Selected GPU encoder unavailable; fell back to CPU for {0} unification",
+  "视频已下载，正在使用 CPU 统一编码为 {0}（便于无损合并）": "Video downloaded; unifying to {0} on CPU (for lossless merge)",
+  "已开启显卡加速（{0}）：不支持时自动回退 CPU": "GPU acceleration enabled ({0}): falls back to CPU if unsupported",
+  "已取消弹幕下载（已保留 {0} 份）": "Danmaku download cancelled ({0} saved)",
+  "已取消导出（已保留 {0} 份）": "Export cancelled ({0} saved)",
+  "已开始后台导出 {0} 集弹幕（不下载视频），完成后自动保存到剧集下载目录。": "Started background danmaku export for {0} episode(s) (video not downloaded); files will be saved to the series folder.",
+  "正在后台下载{0}弹幕…": "Downloading danmaku ({0}) in background…",
+  "弹幕下载失败：{0}": "Danmaku download failed: {0}",
+  "弹幕导出完成：{0}": "Danmaku export completed: {0}",
+  "第 {0} 集起": "From Ep {0}",
+  "第 {0} 集已加入下载队列（同步下载弹幕）": "Episode {0} added to download queue (with danmaku)",
+  "第 {0} 集已在队列中（同步下载弹幕）": "Episode {0} is already in queue (with danmaku)",
+  "已将 {0} 集加入下载队列（同步下载弹幕）": "Queued {0} episodes (with danmaku)",
+  "已把 {0} 集加入下载队列（同步下载弹幕）": "Queued {0} episodes (with danmaku)"
 }

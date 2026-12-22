@@ -2,9 +2,16 @@ const fs = require('node:fs/promises');
 const { spawn } = require('node:child_process');
 const { removeOwnedFile, reserveOwnedFile } = require('./download-temporary');
 const { localMediaEnv } = require('./child-env');
-const { pickHardwareEncoder, hardwareEncoderArgs } = require('./hardware-encoder');
+const {
+  pickHardwareEncoder,
+  hardwareEncoderInputArgs,
+  hardwareEncoderArgs,
+  hardwareHevcEncoderArgs,
+  hardwareEncoderLabel,
+} = require('./hardware-encoder');
 
 const DOWNLOAD_CODEC_OPTIONS = ['h264', 'hevc', 'auto'];
+const DOWNLOAD_ENCODER_OPTIONS = ['auto', 'nvenc', 'amf', 'qsv', 'mf', 'videotoolbox', 'vaapi', 'cpu'];
 const MAX_CONCURRENT_TRANSCODES_MIN = 1;
 const MAX_CONCURRENT_TRANSCODES_MAX = 8;
 const DEFAULT_MAX_CONCURRENT_TRANSCODES = 1;
@@ -43,6 +50,19 @@ function normalizeDownloadCodec(value = 'h264') {
     throw new Error('下载编码设置无效，请选择统一 H.264、统一 HEVC 或自动');
   }
   return normalized;
+}
+
+function normalizeDownloadEncoder(value = 'auto') {
+  if (value == null || value === '') return 'auto';
+  const normalized = String(value).trim().toLowerCase();
+  if (!DOWNLOAD_ENCODER_OPTIONS.includes(normalized)) {
+    throw new Error('下载编码器设置无效，请选择自动、显卡加速或仅 CPU');
+  }
+  return normalized;
+}
+
+function isHardwareEncoderName(encoder) {
+  return /^(?:h264|hevc)_(?:videotoolbox|nvenc|amf|qsv|mf|vaapi)$/.test(String(encoder || '').trim().toLowerCase());
 }
 
 function normalizeVideoCodecName(codec) {
@@ -105,7 +125,7 @@ const encoderListCache = new Map();
 const HEVC_ENCODER_ORDER_BY_PLATFORM = {
   darwin: ['hevc_videotoolbox', 'libx265'],
   win32: ['hevc_nvenc', 'hevc_amf', 'hevc_qsv', 'hevc_mf', 'libx265'],
-  linux: ['hevc_nvenc', 'hevc_vaapi', 'libx265'],
+  linux: ['hevc_nvenc', 'hevc_vaapi', 'hevc_qsv', 'libx265'],
 };
 
 function listAvailableEncoders(executable, { signal, cancelToken, timeoutMs = 4000 } = {}) {
@@ -161,21 +181,7 @@ function listAvailableEncoders(executable, { signal, cancelToken, timeoutMs = 40
 }
 
 function hevcEncoderArgs(encoder) {
-  if (encoder === 'hevc_videotoolbox') {
-    return ['-c:v', encoder, '-allow_sw', '0', '-realtime', '0', '-q:v', '65', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
-  if (encoder === 'hevc_nvenc') {
-    return ['-c:v', encoder, '-preset', 'p4', '-rc', 'vbr', '-cq', '24', '-b:v', '0', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
-  if (encoder === 'hevc_amf') {
-    return ['-c:v', encoder, '-quality', 'speed', '-rc', 'cqp', '-qp_i', '26', '-qp_p', '26', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
-  if (encoder === 'hevc_qsv') {
-    return ['-c:v', encoder, '-preset', 'veryfast', '-global_quality', '25', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
-  if (encoder === 'hevc_mf') {
-    return ['-c:v', encoder, '-rate_control', 'quality', '-quality', '70', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
+  if (isHardwareEncoderName(encoder)) return hardwareHevcEncoderArgs(encoder);
   return ['-c:v', 'libx265', '-preset', 'fast', '-crf', '25', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
 }
 
@@ -195,43 +201,77 @@ async function hasHevcEncoder(executable, { signal, cancelToken, platform = proc
 
 function videoArgsForEncoder(encoder, targetCodec, fastConversion) {
   if (targetCodec === 'hevc') return hevcEncoderArgs(encoder);
+  if (isHardwareEncoderName(encoder)) return hardwareEncoderArgs(encoder);
   if (fastConversion && encoder !== 'libx264') return hardwareEncoderArgs(encoder);
-  if (encoder === 'h264_videotoolbox') {
-    return ['-c:v', encoder, '-allow_sw', '0', '-realtime', '0', '-q:v', '68', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-threads:v', '2'];
-  }
   return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-threads:v', '2', '-x264-params', 'lookahead_threads=1'];
 }
 
-async function resolveEncoders({ executable, input, targetCodec, fastConversion, signal, cancelToken, platform = process.platform }) {
+async function resolveEncoders({ executable, input, targetCodec, fastConversion, downloadEncoder, signal, cancelToken, platform = process.platform }) {
+  const hasExplicitPref = downloadEncoder != null && downloadEncoder !== '';
+  const encoderPref = hasExplicitPref ? normalizeDownloadEncoder(downloadEncoder) : null;
+
   if (targetCodec === 'h264') {
-    const hardware = fastConversion
-      ? await pickHardwareEncoder({ executable, inputArgs: ['-i', input], signal, cancelToken }).catch(() => null)
+    if (encoderPref === 'cpu') return ['libx264'];
+    if (encoderPref && encoderPref !== 'auto') {
+      const targetHw = `h264_${encoderPref}`;
+      const hardware = await pickHardwareEncoder({
+        executable,
+        inputArgs: ['-i', input],
+        preferredEncoders: [targetHw],
+        signal,
+        cancelToken,
+        platform,
+      }).catch(() => null);
+      return hardware?.encoder ? [hardware.encoder, 'libx264'] : ['libx264'];
+    }
+    const wantHardware = encoderPref === 'auto' || fastConversion === true;
+    const hardware = wantHardware
+      ? await pickHardwareEncoder({ executable, inputArgs: ['-i', input], signal, cancelToken, platform }).catch(() => null)
       : null;
-    const hardwareEncoder = fastConversion
+    const hardwareEncoder = wantHardware
       ? hardware?.encoder
       : (platform === 'darwin' && process.arch === 'arm64' ? 'h264_videotoolbox' : null);
     return hardwareEncoder ? [hardwareEncoder, 'libx264'] : ['libx264'];
   }
+
   const available = await listAvailableEncoders(executable, { signal, cancelToken });
   const platformOrder = HEVC_ENCODER_ORDER_BY_PLATFORM[platform] || ['libx265'];
   if (available) {
     const supported = platformOrder.filter(name => available.has(name));
     if (!supported.length) throw noHevcEncoderError();
-    if (!fastConversion && platform !== 'darwin' && supported.includes('libx265')) {
+    if (encoderPref === 'cpu') {
+      if (!supported.includes('libx265')) throw noHevcEncoderError();
+      return ['libx265'];
+    }
+    if (encoderPref && encoderPref !== 'auto') {
+      const targetHw = `hevc_${encoderPref}`;
+      if (supported.includes(targetHw)) {
+        return [targetHw, ...supported.filter(name => name !== targetHw)];
+      }
+      if (supported.includes('libx265')) {
+        return ['libx265'];
+      }
+      return supported;
+    }
+    if (!hasExplicitPref && !fastConversion && platform !== 'darwin' && supported.includes('libx265')) {
       return ['libx265', ...supported.filter(name => name !== 'libx265')];
     }
     return supported;
   }
+  if (encoderPref === 'cpu') return ['libx265'];
   const candidates = [];
-  if (platform === 'darwin' && (fastConversion || process.arch === 'arm64')) {
+  if (encoderPref && encoderPref !== 'auto') {
+    const targetHw = `hevc_${encoderPref}`;
+    if (platformOrder.includes(targetHw)) candidates.push(targetHw);
+  } else if (platform === 'darwin' && (encoderPref === 'auto' || fastConversion || process.arch === 'arm64')) {
     candidates.push('hevc_videotoolbox');
-  } else if (fastConversion && platform === 'win32') {
-    candidates.push('hevc_nvenc', 'hevc_amf');
-  } else if (fastConversion && platform === 'linux') {
-    candidates.push('hevc_nvenc');
+  } else if ((encoderPref === 'auto' || fastConversion) && platform === 'win32') {
+    candidates.push('hevc_nvenc', 'hevc_amf', 'hevc_qsv', 'hevc_mf');
+  } else if ((encoderPref === 'auto' || fastConversion) && platform === 'linux') {
+    candidates.push('hevc_nvenc', 'hevc_vaapi', 'hevc_qsv');
   }
   candidates.push('libx265');
-  return candidates;
+  return [...new Set(candidates)];
 }
 
 async function transcodeDownloadCodec({
@@ -241,6 +281,7 @@ async function transcodeDownloadCodec({
   targetCodec = 'h264',
   duration = 0,
   fastConversion = false,
+  downloadEncoder,
   signal,
   cancelToken,
   onProgress,
@@ -249,6 +290,7 @@ async function transcodeDownloadCodec({
 }) {
   const target = normalizeDownloadCodec(targetCodec);
   if (target === 'auto') throw new Error('无需对自动编码执行转码');
+  const encoderPref = downloadEncoder != null && downloadEncoder !== '' ? normalizeDownloadEncoder(downloadEncoder) : null;
   const cancelled = () => Boolean(signal?.aborted || cancelToken?.reason);
   if (cancelled()) throw abortError();
   if (!executable) throw Object.assign(new Error('视频转码工具不可用，请修复安装后重试'), { code: 'LOCAL_MEDIA_TOOL_ERROR' });
@@ -267,20 +309,41 @@ async function transcodeDownloadCodec({
         reservation = await reserveOwnedFile(output, stat => { identity = stat; });
       }
       if (cancelled()) throw abortError();
-      const encoders = await resolveEncoders({ executable, input, targetCodec: target, fastConversion, signal, cancelToken });
+      const encoders = await resolveEncoders({ executable, input, targetCodec: target, fastConversion, downloadEncoder: encoderPref, signal, cancelToken });
       if (cancelled()) throw abortError();
       const softwareFallback = encoders[encoders.length - 1];
-      const decoderThreads = fastConversion ? 4 : 2;
+      const requestedHardware = encoderPref
+        ? encoderPref !== 'cpu'
+        : fastConversion === true;
+      const requestedSpecificGpu = Boolean(encoderPref && encoderPref !== 'auto' && encoderPref !== 'cpu');
+      const decoderThreads = requestedHardware ? 4 : 2;
+      let hardwareFallbackReason = requestedHardware && !isHardwareEncoderName(encoders[0])
+        ? 'unavailable'
+        : null;
 
       for (const encoder of encoders) {
         try {
           if (cancelled()) throw abortError();
           let seconds = 0, diagnostics = '', terminalFailure = false;
-          onPhase?.('transcoding', { encoder, targetCodec: target, fastConversion });
-          const videoArgs = videoArgsForEncoder(encoder, target, fastConversion);
+          const isHardware = isHardwareEncoderName(encoder);
+          const encoderLabel = hardwareEncoderLabel(encoder);
+          const effectiveFallbackReason = isHardware ? null : hardwareFallbackReason;
+          onPhase?.('transcoding', {
+            encoder,
+            encoderLabel,
+            isHardware,
+            targetCodec: target,
+            fastConversion,
+            downloadEncoder: encoderPref || (fastConversion ? 'auto' : 'cpu'),
+            requestedSpecificGpu,
+            hardwareFallbackReason: effectiveFallbackReason,
+          });
+          const prefixArgs = hardwareEncoderInputArgs(encoder);
+          const videoArgs = videoArgsForEncoder(encoder, target, fastConversion || isHardware);
           const args = [
             '-y', '-hide_banner', '-loglevel', 'error', '-xerror', '-protocol_whitelist', 'file,pipe',
             '-filter_threads', '1', '-threads:v', String(decoderThreads),
+            ...prefixArgs,
             '-i', input,
             '-map', '0:v:0', '-map', '0:a?',
             ...videoArgs,
@@ -345,9 +408,10 @@ async function transcodeDownloadCodec({
           if (!size || (duration > 1 && seconds > 0 && seconds < duration - Math.max(1, duration * 0.02))) {
             throw new Error(`统一编码为 ${downloadCodecLabel(target)} 结果不完整，请重试本集`);
           }
-          return { codec: target, encoder, size };
+          return { codec: target, encoder, encoderLabel, isHardware, hardwareFallbackReason: isHardware ? null : hardwareFallbackReason, size };
         } catch (error) {
           if (encoder === softwareFallback || cancelled() || !error.hardwareEncoderFailed) throw error;
+          hardwareFallbackReason = 'encoder-failed';
           await checkOutput();
           await fs.truncate(output, 0);
           onProgress?.(0);
@@ -374,10 +438,12 @@ async function transcodeDownloadCodec({
 
 module.exports = {
   DOWNLOAD_CODEC_OPTIONS,
+  DOWNLOAD_ENCODER_OPTIONS,
   MAX_CONCURRENT_TRANSCODES_MIN,
   MAX_CONCURRENT_TRANSCODES_MAX,
   DEFAULT_MAX_CONCURRENT_TRANSCODES,
   normalizeDownloadCodec,
+  normalizeDownloadEncoder,
   normalizeMaxConcurrentTranscodes,
   getMaxConcurrentTranscodes,
   getActiveTranscodeCount,
@@ -385,6 +451,8 @@ module.exports = {
   normalizeVideoCodecName,
   downloadCodecMatches,
   downloadCodecLabel,
+  isHardwareEncoderName,
+  hardwareEncoderLabel,
   listAvailableEncoders,
   hasHevcEncoder,
   resolveEncoders,

@@ -119,3 +119,35 @@ test('only trusted local input argument shapes reach the executable', async () =
   assert.equal(h.calls.length, 0);
   assert.throws(() => h.hardwareEncoderArgs('libx264'), /不支持的硬件编码器/);
 });
+
+test('preferredEncoders selects a specific GPU encoder and supports QSV, MF, VAAPI and synthetic detection', async () => {
+  const h = fixture({
+    platform: 'win32',
+    listing: ' V....D h264_nvenc NVIDIA\n V....D h264_amf AMD\n V....D h264_qsv Intel\n V....D h264_mf MF\n',
+  });
+  assert.equal((await h.pickHardwareEncoder({ ...input, preferredEncoders: ['h264_amf'] }))?.encoder, 'h264_amf');
+  assert.equal(h.calls[1].args[h.calls[1].args.indexOf('-c:v') + 1], 'h264_amf');
+
+  assert.equal((await h.pickHardwareEncoder({ ...input, preferredEncoders: ['h264_qsv'] }))?.encoder, 'h264_qsv');
+  assert.equal((await h.pickHardwareEncoder({ ...input, preferredEncoders: ['h264_mf'] }))?.encoder, 'h264_mf');
+
+  const linux = fixture({
+    platform: 'linux',
+    listing: ' V....D h264_vaapi VAAPI\n',
+  });
+  assert.equal((await linux.pickHardwareEncoder(input))?.encoder, 'h264_vaapi');
+  assert.equal(linux.calls[1].args[linux.calls[1].args.indexOf('-vaapi_device') + 1], '/dev/dri/renderD128');
+
+  const detected = await fixture({
+    platform: 'win32',
+    listing: ' V....D libx264 x264\n V....D h264_nvenc NVIDIA\n V....D h264_amf AMD\n',
+    failure: 'Cannot load nvcuda.dll',
+    failureOnlyFirst: true,
+  }).detectHardwareEncoders({ executable: '/bundled/ffmpeg', platform: 'win32' });
+  assert.equal(detected.ffmpegAvailable, true);
+  assert.deepEqual([...detected.compiled.h264], ['h264_nvenc', 'h264_amf']);
+  assert.deepEqual([...detected.available.h264], ['h264_amf']);
+  assert.equal(detected.recommendedH264, 'h264_amf');
+  assert.equal(detected.encoders.find(item => item.id === 'amf')?.h264, true);
+  assert.equal(detected.encoders.find(item => item.id === 'nvenc')?.h264, false);
+});

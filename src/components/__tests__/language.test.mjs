@@ -178,3 +178,13 @@ test('known proxy failures translate with elapsed time while unknown raw errors 
   assert.equal(translate(unknown), unknown);
   assert.equal(translate('红果'), 'Hongguo');
 });
+
+test('named placeholders interpolate safely across Simplified Chinese, Traditional Chinese and English', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  assert.equal(formatMessage('当前 v{version}，已是最新版本', { version: '10.1' }), '当前 v10.1，已是最新版本');
+  assert.equal(translate('当前 v{version}，已是最新版本', { version: '10.1' }), 'Current v10.1, up to date.');
+  assert.equal(translateTw('当前 v{version}，已是最新版本', { version: '10.1' }), '目前 v10.1，已是最新版本');
+  assert.equal(formatMessage('safe {toString} {missing}', { version: '10.1' }), 'safe {toString} {missing}');
+});

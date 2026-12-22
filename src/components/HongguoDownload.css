@@ -92,6 +92,33 @@
 .batch-export-check:has(input:disabled) { opacity: .55; cursor: default; }
 .batch-export-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 .batch-export-note { flex-basis: 100%; font-size: 12px; color: var(--text-secondary); }
+.batch-export-progress { flex-basis: 100%; margin-top: 6px; padding: 11px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-card); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.batch-export-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.batch-export-progress-summary { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.batch-export-status-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; flex-shrink: 0; background: var(--bg-inset); color: var(--text-secondary); }
+.batch-export-status-pill.is-running { background: var(--accent-soft); color: var(--accent-text); }
+.batch-export-status-pill.is-paused { background: var(--bg-inset); color: var(--warning); }
+.batch-export-status-pill.is-done { background: var(--success-bg); color: var(--success); }
+.batch-export-progress-text { color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-export-progress-controls { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.batch-export-ctrl-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: 11px; line-height: 1.4; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-secondary); }
+.batch-export-ctrl-btn:hover { background: var(--bg-inset); color: var(--text-primary); border-color: var(--border-strong); }
+.batch-export-ctrl-btn.is-resume { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
+.batch-export-progress-close { border: 0; background: transparent; color: var(--text-tertiary); cursor: pointer; padding: 3px; border-radius: 6px; display: inline-flex; align-items: center; }
+.batch-export-progress-close:hover { color: var(--text-primary); background: var(--bg-inset); }
+.batch-export-bar-row { display: flex; align-items: center; gap: 10px; }
+.batch-export-progress-track { flex: 1; height: 5px; border-radius: 999px; background: var(--bg-inset); overflow: hidden; }
+.batch-export-progress-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .2s ease, background .2s ease; }
+.batch-export-progress.is-paused .batch-export-progress-fill,
+.batch-export-progress.is-cancelled .batch-export-progress-fill { background: var(--border-strong); }
+.batch-export-progress.is-done .batch-export-progress-fill { background: var(--success-fill); opacity: .78; }
+.batch-export-pct { font-size: 12px; color: var(--text-secondary); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.batch-export-folder-link { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; margin: 0 -2px; border: 1px solid transparent; border-radius: 7px; background: var(--bg-canvas); color: var(--text-secondary); font-size: 12px; text-align: left; cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.batch-export-folder-link:hover { background: var(--bg-inset); border-color: var(--border); color: var(--text-primary); }
+.batch-export-folder-link svg { flex-shrink: 0; color: var(--text-tertiary); }
+.batch-export-folder-link:hover svg { color: var(--accent); }
+.batch-export-folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-export-folder-open { flex-shrink: 0; color: var(--accent-text); font-weight: 500; }
 
 .search-more {
   display: flex;

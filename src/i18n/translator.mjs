@@ -1,6 +1,10 @@
 export function formatMessage(message, values) {
-  return typeof message === 'string' && values !== undefined
-    ? message.replace(/\{(\d+)\}/g, (placeholder, index) => values[index] == null ? placeholder : String(values[index]))
+  return typeof message === 'string' && values != null && typeof values === 'object'
+    ? message.replace(/\{(\w+)\}/g, (placeholder, key) => (
+      Object.prototype.hasOwnProperty.call(values, key) && values[key] != null
+        ? String(values[key])
+        : placeholder
+    ))
     : message;
 }
 
