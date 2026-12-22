@@ -4573,8 +4573,21 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
             else {
               entry.buffer = await fetchDecryptedEpisodeOnce(sourceVid,progress,seriesId,playInfo,controller.signal);
               entry.size = entry.buffer.length;
+              // Group windows can outlive the memory LRU. Reuse the per-session
+              // disk reader and cleanup path so queued videos do not pin RAM.
+              if (prefetch && payload.groupPrefetch === true) {
+                const temp = app.getPath('temp');
+                const space = await fsp.statfs(temp);
+                if (space.bavail * space.bsize < entry.size + 512 * 1024 ** 2) throw new Error('可用空间不足，暂停大集预缓存');
+                entry.disk = { directory: await fsp.mkdtemp(path.join(temp, 'hongguo-online-')), readers: 0 };
+                entry.filePath = path.join(entry.disk.directory, 'video.mp4');
+                try {
+                  await fsp.writeFile(entry.filePath, entry.buffer, { mode: 0o600, signal: controller.signal });
+                  delete entry.buffer;
+                } catch (error) { disposeOnlineDisk(entry); throw error; }
+              }
             }
-            if (controller.signal.aborted) throw new Error('已取消播放');
+            if (controller.signal.aborted) { disposeOnlineDisk(entry); throw new Error('已取消播放'); }
             Object.assign(entry,{vid:sourceVid,source:/^custom:[^:]+/.exec(sourceVid)?.[0] || /^(xifan|hema|reelshort|dramabox):/.exec(sourceVid)?.[1] || 'hongguo',complete:true});
             return entry;
           });

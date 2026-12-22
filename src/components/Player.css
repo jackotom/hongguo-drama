@@ -1023,3 +1023,8 @@
 .player-next-season-banner { position: absolute; left: 16px; right: 16px; bottom: 72px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 12px; background: rgba(20, 22, 26, .95); color: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, .34); font-size: 13px; }
 .player-next-season-actions { display: flex; gap: 8px; }
 .player-toast-action { margin-left: 10px; padding: 2px 8px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; background: rgba(255, 255, 255, .16); color: inherit; font-size: 12px; cursor: pointer; }
+
+.episode-group-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-right:auto; font-size:13px; }
+.episode-group-tools label { display:inline-flex; align-items:center; gap:6px; }
+.episode-group-tools input.input-field { width:70px; padding-inline:8px; }
+.episode-group-tools select.input-field { width:auto; max-width:230px; }
