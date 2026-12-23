@@ -679,6 +679,11 @@ test('playback upload is opt-in, preserves IDs and milliseconds, and isolates se
       if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [
         { series_id: series.series_id, vid: series.episodes[0].vid, vid_index: 1, current_play_time: 8000, last_watch_time: 1700000001 },
       ] } };
+      if (url.includes('/read_history/update/')) {
+        assert.equal(request.method, 'POST');
+        assert.match(String(request.data || ''), /"is_delete":false/);
+        return { code: accept ? 0 : 7, data: null };
+      }
       assert.equal(new URL(url).pathname, '/reading/bookapi/read_progress/upload/v1/');
       assert.equal(request.method, 'POST');
       uploads.push(JSON.parse(request.data));
@@ -1112,6 +1117,10 @@ test('uploadLocalHistory uploads newer Hongguo records, skips newer cloud record
           uploadedPayloads.push(JSON.parse(Buffer.from(options.data).toString('utf8')));
           return { code: 0, data: null };
         }
+        if (url.includes('/read_history/update/')) {
+          assert.match(Buffer.from(options.data).toString('utf8'), /"is_delete":false/);
+          return { code: 0, data: null };
+        }
         throw new Error(`Unexpected account request: ${url}`);
       },
     });
@@ -1217,6 +1226,10 @@ test('uploadLocalHistory skips unverified records when cloud progress hits 50-it
         }
         if (url.includes('/read_progress/upload/')) {
           uploadedPayloads.push(JSON.parse(Buffer.from(options.data).toString('utf8')));
+          return { code: 0, data: null };
+        }
+        if (url.includes('/read_history/update/')) {
+          assert.match(Buffer.from(options.data).toString('utf8'), /"is_delete":false/);
           return { code: 0, data: null };
         }
         throw new Error(`Unexpected account request: ${url}`);
@@ -1467,4 +1480,82 @@ test('parsers reject all-zero series IDs so invalid rows cannot linger undeletab
     },
   });
   assert.deepEqual(favRows.map(row => row.series_id), ['2001']);
+});
+
+test('parsePassportProfile prefers screen_name and enriches placeholder nicknames from App profile', async () => {
+  const { parsePassportProfile, historyUpsertPayload } = require('./account-session');
+  const parsed = parsePassportProfile({ message: 'success', data: { user_id_str: '9988', name: '用户2827905767718', screen_name: '真实昵称' } });
+  assert.equal(parsed.nickname, '真实昵称');
+
+  const upsert = historyUpsertPayload([{
+    book_id: '7000000000000000123',
+    item_id: '7000000000000000456',
+    vid_index: 3,
+    current_play_time: 12000,
+    read_timestamp_ms: 1700000001000,
+  }], 1700000002000);
+  assert.match(upsert, /"book_id":7000000000000000123/);
+  assert.match(upsert, /"vid":7000000000000000456/);
+  assert.match(upsert, /"is_delete":false/);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-profile-enrich-'));
+  try {
+    let identityCalls = 0;
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => { identityCalls++; return { device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }; },
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/reading/user/profile/get/v')) {
+          return { code: 0, data: { user_info: { user_id_str: '42', screen_name: '红果官方昵称' } } };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    const signedIn = await service.completeWebLogin('sessionid=fixture');
+    assert.equal(identityCalls, 0);
+    assert.equal(signedIn.account.nickname, '用户2827905767718');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '红果官方昵称');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('uploadLocalHistory retries only read_history/update without duplicating read_progress/upload', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-upload-split-'));
+  try {
+    let progressUploads = 0;
+    let historyUpdates = 0;
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => 1700000005000,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url, options) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/read_progress/upload/')) {
+          progressUploads++;
+          return { code: 0, data: null };
+        }
+        if (url.includes('/read_history/update/')) {
+          historyUpdates++;
+          const body = Buffer.from(options.data).toString('utf8');
+          if (historyUpdates === 1) return { code: 7, data: null };
+          if (body.includes('7000000000000000022')) return { code: 7, data: null };
+          return { code: 0, data: null };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.uploadLocalHistory('42', [
+      { series_id: '7000000000000000021', series_title: '剧一', item_id: '7000000000000000121', vid_index: 1, currentTime: 10, duration: 60, total: 10, updatedAt: 1700000001000 },
+      { series_id: '7000000000000000022', series_title: '剧二', item_id: '7000000000000000122', vid_index: 2, currentTime: 20, duration: 60, total: 10, updatedAt: 1700000002000 },
+    ]);
+    assert.equal(progressUploads, 1);
+    assert.equal(historyUpdates, 3);
+    assert.equal(result.uploaded, 1);
+    assert.equal(result.failed, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

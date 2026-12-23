@@ -75,7 +75,7 @@ function createStealthController({ screen, getWindow, BaseWindow, View, getWakeR
     const cursor = screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(cursor).workArea;
     const width = Math.min(400, area.width), height = Math.min(600, area.height);
-    win.setMinimumSize(Math.min(300, width), Math.min(360, height));
+    win.setMinimumSize(Math.min(260, width), Math.min(320, height));
     win.setBounds({ width, height, x: Math.max(area.x, Math.min(cursor.x - Math.round(width / 2), area.x + area.width - width)), y: Math.max(area.y, Math.min(cursor.y - 60, area.y + area.height - height)) });
     win.setAlwaysOnTop(true);
     // Keep the app's Dock identity while changing the window's workspace visibility.

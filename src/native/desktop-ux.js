@@ -452,8 +452,8 @@ function createDesktopUxController({
     if (onPortraitFitRestore) {
       onPortraitFitRestore({ layout: targetLayout, bounds: targetBounds });
     } else if (targetBounds) {
-      const minW = targetLayout === 'portrait' ? 420 : 900;
-      const minH = targetLayout === 'portrait' ? 560 : 620;
+      const minW = targetLayout === 'portrait' ? 340 : 640;
+      const minH = targetLayout === 'portrait' ? 480 : 440;
       win.setMinimumSize?.(Math.min(minW, targetBounds.width), Math.min(minH, targetBounds.height));
       win.setBounds(targetBounds);
     }
@@ -488,7 +488,7 @@ function createDesktopUxController({
     if (onPortraitFitApply) {
       onPortraitFitApply({ previousBounds: preFitBounds, previousLayout: preFitLayout, bounds });
     } else {
-      win.setMinimumSize?.(Math.min(420, bounds.width), Math.min(560, bounds.height));
+      win.setMinimumSize?.(Math.min(340, bounds.width), Math.min(480, bounds.height));
       win.setBounds(bounds);
     }
     portraitFitted = true;

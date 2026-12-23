@@ -1,9 +1,34 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { buildMergePlan, canUseHardwareFrames } = require('./merge-plan');
 const { localMediaEnv } = require('./child-env');
+const { hardwareEncoderInputArgs } = require('./hardware-encoder');
+
+function buildMergeVideoEncoderArgs(encoder, plan, hardwareFrames) {
+  const vf = `setsar=1,fps=${plan.fps},settb=1/90000,setpts=PTS-STARTPTS${encoder === 'h264_vaapi' ? ',format=nv12,hwupload' : ''}`;
+  const args = ['-vf', vf, '-c:v', encoder];
+  if (encoder === 'libx264') {
+    const swThreads = Math.min(8, Math.max(4, Math.floor((os.cpus?.()?.length || 4) / 2)));
+    args.push('-preset', 'veryfast', '-threads', String(swThreads));
+  } else if (encoder === 'h264_nvenc') {
+    args.push('-preset', 'p4');
+  } else if (encoder === 'h264_amf') {
+    args.push('-quality', 'speed');
+  } else if (encoder === 'h264_qsv') {
+    args.push('-preset', 'veryfast');
+  }
+  args.push('-b:v', String(plan.videoBitrate), '-maxrate', String(plan.videoBitrate * 1.5), '-bufsize', String(plan.videoBitrate * 3));
+  if (encoder !== 'libopenh264') args.push('-profile:v', 'high');
+  if (!hardwareFrames && encoder !== 'h264_vaapi') {
+    args.push('-pix_fmt', encoder === 'h264_qsv' ? 'nv12' : 'yuv420p');
+  }
+  if (encoder !== 'h264_mf') args.push('-bf', '0');
+  args.push('-g', String(Math.round(plan.fps * 2)));
+  return args;
+}
 
 const MERGE_OWNER_FILE = '.hongguo-merge-owner';
 const MERGE_OWNER_PATTERN = /^hongguo-merge-v1:[A-Za-z0-9_-]{1,128}\n$/;
@@ -72,7 +97,7 @@ async function cleanupMergeTemps(directories) {
   }
 }
 
-async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe, precheckedInfos, pickEncoder, compatible, update }) {
+async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe, precheckedInfos, pickEncoder, onEncoderFallback, compatible, update }) {
   Object.defineProperty(task, 'children', { value: new Set(), configurable: true });
   let temporary, lastUpdate = 0, stageStarted = Date.now();
   task.phaseTimings = {};
@@ -160,15 +185,13 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
             const i = next++;
             try {
               check();
-              const args = [...(hardwareFrames ? ['-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld'] : []), '-i', ordered[i].path];
+              const prefixArgs = !hardwareFrames && plan.videoMode === 'encode' ? hardwareEncoderInputArgs(encoder) : [];
+              const args = [...prefixArgs, ...(hardwareFrames ? ['-hwaccel', 'videotoolbox', '-hwaccel_output_format', 'videotoolbox_vld'] : []), '-i', ordered[i].path];
               if (plan.audioMode === 'encode' && !infos[i].audio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
               args.push('-map', '0:v:0');
               if (plan.audioMode !== 'none') args.push('-map', infos[i].audio ? '0:a:0' : '1:a:0');
               if (plan.videoMode === 'encode') {
-                args.push('-vf', `setsar=1,fps=${plan.fps},settb=1/90000,setpts=PTS-STARTPTS`,
-                  '-c:v', encoder, ...(encoder === 'libx264' ? ['-preset', 'veryfast', '-threads', '4'] : []),
-                  '-b:v', String(plan.videoBitrate), '-maxrate', String(plan.videoBitrate * 1.5), '-bufsize', String(plan.videoBitrate * 3),
-                  '-profile:v', 'high', ...(hardwareFrames ? [] : ['-pix_fmt', 'yuv420p']), '-bf', '0', '-g', String(Math.round(plan.fps * 2)));
+                args.push(...buildMergeVideoEncoderArgs(encoder, plan, hardwareFrames));
               } else {
                 args.push('-c:v', 'copy');
                 if (plan.videoContainer === 'mpegts') args.push('-bsf:v', 'hevc_mp4toannexb');
@@ -205,6 +228,7 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
             hardwareFrames = false;
             task.codecWarning = '硬件解码不可用，已切换常规解码；仍使用硬件编码';
           } else {
+            onEncoderFallback?.(encoder);
             task.codecWarning = '硬件编码不可用，已完整切换软件编码；原文件保留';
             encoder = 'libx264';
           }
@@ -241,4 +265,4 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
   }
 }
-module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps, createMergeTemporary, MERGE_OWNER_FILE };
+module.exports = { runMerge, stopMergeChildren, publishMergedOutput, cleanupMergeTemps, createMergeTemporary, buildMergeVideoEncoderArgs, MERGE_OWNER_FILE };

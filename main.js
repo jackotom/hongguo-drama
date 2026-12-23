@@ -2341,6 +2341,7 @@ async function searchAtSourcePage(keyword, options = {}) {
   } catch (error) {
     const message = error?.message || String(error || '搜索失败');
     console.warn('[Search] 红果接口失败:', message);
+    let appSearchSucceededEmpty = false;
     if (!appEnabled && options?.appSearch !== false && Date.now() >= appSearchCooldownUntil
       && error?.kind !== 'input' && (!deadline || deadline - Date.now() >= 1000)) {
       try {
@@ -2348,10 +2349,10 @@ async function searchAtSourcePage(keyword, options = {}) {
         const app = await require('./src/native/hongguo-app-search').searchApp(keyword, { page: 1, deadline: appDeadline });
         appSearchCooldownUntil = 0;
         if (app.results.length) {
-          return { ...app, via: 'app', pageTitle: '', partial: true,
-            error: `官网搜索未完成：${message}；已自动切换 App 搜索`, apiError: message,
+          return { ...app, via: 'app', pageTitle: '', apiError: message,
             meta: { total: app.results.length, page: 1, hasMore: app.hasMore, relaxed: false } };
         }
+        appSearchSucceededEmpty = true;
         appFallbackError = 'App 搜索没有返回结果';
       } catch (appError) {
         appSearchCooldownUntil = Date.now() + APP_SEARCH_COOLDOWN_MS;
@@ -2380,6 +2381,11 @@ async function searchAtSourcePage(keyword, options = {}) {
             newReleaseError: newReleaseIssue },
           apiError: message, appError: appFallbackError };
       }
+    }
+    const isWebNetworkFailure = /ERR_CONNECTION_|ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|network|连接|超时|socket/i.test(message);
+    if (appSearchSucceededEmpty && isWebNetworkFailure) {
+      return { success: true, results: [], via: 'app', channel: 'app', page: 1, total: 0, totalPages: 0, hasMore: false, nextPage: null, cursor: null, pageTitle: '', apiError: message,
+        meta: { total: 0, page: 1, hasMore: false, relaxed: false } };
     }
     if (error.fallback !== true) throw error;
     if (deadline && Date.now() >= deadline) {
@@ -3648,7 +3654,9 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
     const run = (async () => {
       try {
         await runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe: probeVideoInfo,
-          precheckedInfos, pickEncoder: pickH264Encoder, compatible: !!options?.compatible,
+          precheckedInfos, pickEncoder: pickMergeH264Encoder,
+          onEncoderFallback: failed => invalidateMergeEncoderCache(ffmpegPath, failed),
+          compatible: !!options?.compatible,
           update: () => { const { child, ...data } = task; sendToRenderer('merge-progress', data); } });
         if (task.status === 'completed') {
           const info = await probeVideoInfo(ffprobePath, output, task, true);
@@ -4975,6 +4983,66 @@ async function pickH264Encoder(ffmpegPath, task) {
   if (!compatEncoder) compatEncoder = 'libx264';
   console.log('[Compat] 使用编码器:', compatEncoder);
   return compatEncoder;
+}
+
+const mergeEncoderCache = new Map();
+function invalidateMergeEncoderCache(ffmpegPath, failedEncoder) {
+  for (const [key, value] of mergeEncoderCache.entries()) {
+    if (key.startsWith(`${ffmpegPath}::`) && value === failedEncoder) mergeEncoderCache.delete(key);
+  }
+}
+/** 为合并剧集选择 H.264 编码器：遵循用户的显卡加速设置，优先硬件编码，失败回退软件编码。 */
+async function pickMergeH264Encoder(ffmpegPath, task) {
+  const pref = String(getCurrentSettings().download_encoder || 'auto').trim().toLowerCase();
+  const cacheKey = `${ffmpegPath}::${pref}`;
+  if (mergeEncoderCache.has(cacheKey)) return mergeEncoderCache.get(cacheKey);
+  const { execFile } = require('child_process');
+  const { buildMergeVideoEncoderArgs } = require('./src/native/merge-runner');
+  const list = await new Promise((resolve) => {
+    const child = execFile(ffmpegPath, ['-hide_banner', '-encoders'], { timeout: 20000, env: localMediaEnv(process.env, ffmpegPath) }, (err, stdout) => {
+      if (task?.child === child) delete task.child;
+      resolve(String(stdout || ''));
+    });
+    if (task) task.child = child;
+  });
+  if (task?.cancelled) throw new Error('已取消');
+  const hwCandidates = pref === 'cpu' ? [] : (hardwareEncoding.PLATFORM_H264_CANDIDATES[process.platform] || []);
+  const preferredHw = pref && pref !== 'auto' && pref !== 'cpu' ? `h264_${pref}` : '';
+  const orderedHw = preferredHw && hwCandidates.includes(preferredHw)
+    ? [preferredHw, ...hwCandidates.filter(name => name !== preferredHw)]
+    : [...hwCandidates];
+  const swCandidates = process.platform === 'linux' ? ['libx264', 'libopenh264'] : ['libx264'];
+  const candidates = [...orderedHw, ...swCandidates].filter((e, i, arr) => arr.indexOf(e) === i && list.includes(e));
+  if (!candidates.includes('libx264') && !candidates.includes('libopenh264')) candidates.push('libx264');
+
+  const probePlan = { fps: 30, videoBitrate: 4000000 };
+  const works = (enc) => new Promise((resolve) => {
+    const isHw = hwCandidates.includes(enc);
+    const prefixArgs = isHw ? hardwareEncoding.hardwareEncoderInputArgs(enc) : [];
+    const encArgs = buildMergeVideoEncoderArgs(enc, probePlan, false);
+    const child = execFile(
+      ffmpegPath,
+      ['-hide_banner', '-v', 'error', ...prefixArgs, '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.1:r=24',
+        '-frames:v', '2', ...encArgs, '-f', 'null', '-'],
+      { timeout: 15000, env: localMediaEnv(process.env, ffmpegPath) },
+      (err) => { if (task?.child === child) delete task.child; resolve(!err); }
+    );
+    if (task) task.child = child;
+  });
+
+  let picked = '';
+  for (const enc of candidates) {
+    if (task?.cancelled) throw new Error('已取消');
+    if (await works(enc)) {
+      picked = enc;
+      break;
+    }
+    console.log('[Merge] 编码器不可用，跳过:', enc);
+  }
+  if (!picked) picked = 'libx264';
+  mergeEncoderCache.set(cacheKey, picked);
+  console.log('[Merge] 使用编码器:', picked, '(偏好:', pref, ')');
+  return picked;
 }
 
 /**
@@ -7358,7 +7426,7 @@ const desktopUx = createDesktopUxController({
     if (previousLayout === 'landscape' && previousBounds) landscapeBounds = { ...previousBounds };
     else if (previousLayout === 'portrait' && previousBounds) portraitBounds = { ...previousBounds };
     suppressLayoutMemory();
-    win.setMinimumSize(Math.min(420, bounds.width), Math.min(560, bounds.height));
+    win.setMinimumSize(Math.min(340, bounds.width), Math.min(480, bounds.height));
     win.setBounds(bounds);
     windowLayout = 'portrait';
     syncMainWindowScale();
@@ -7374,7 +7442,7 @@ const desktopUx = createDesktopUxController({
       ? bounds
       : fitWindowBounds(mode, win.getBounds(), area, mode === 'portrait' ? portraitBounds : landscapeBounds);
     suppressLayoutMemory();
-    win.setMinimumSize(Math.min(mode === 'portrait' ? 420 : 900, targetBounds.width), Math.min(mode === 'portrait' ? 560 : 620, targetBounds.height));
+    win.setMinimumSize(Math.min(mode === 'portrait' ? 340 : 640, targetBounds.width), Math.min(mode === 'portrait' ? 480 : 440, targetBounds.height));
     win.setBounds(targetBounds);
     windowLayout = mode;
     syncMainWindowScale();
@@ -7549,7 +7617,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
     const bounds = mode === 'immersive'
       ? fitImmersiveBounds(area)
       : fitWindowBounds(targetMode, current, area, targetMode === 'portrait' ? portraitBounds : landscapeBounds);
-    win.setMinimumSize(Math.min(targetMode === 'portrait' ? 420 : 900, bounds.width), Math.min(560, bounds.height));
+    win.setMinimumSize(Math.min(targetMode === 'portrait' ? 340 : 640, bounds.width), Math.min(targetMode === 'portrait' ? 480 : 440, bounds.height));
     suppressLayoutMemory();
     win.setBounds(bounds);
     windowLayout = targetMode;
@@ -7575,8 +7643,8 @@ function createWindow() {
     : { width: DEFAULT_INITIAL_WIDTH, height: DEFAULT_INITIAL_HEIGHT };
   const options = {
     ...initialBounds,
-    minWidth: Math.min(900, initialBounds.width),
-    minHeight: Math.min(620, initialBounds.height),
+    minWidth: Math.min(640, initialBounds.width),
+    minHeight: Math.min(440, initialBounds.height),
     ...restoredBounds,
     title: APP_TITLE,
     ...(process.platform === 'darwin' ? {

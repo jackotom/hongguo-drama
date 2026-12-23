@@ -431,7 +431,12 @@ function parsePassportProfile(payload) {
   const id = String(data.user_id_str || data.user_id || '').trim();
   if (!id) throw new Error('登录态未通过红果账号验证，请重新扫码');
   if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) throw new Error('红果账号编号无效，请重新扫码');
-  return { id, nickname: cleanText(data.name || data.screen_name || data.username) || '红果用户' };
+  return { id, nickname: cleanText(data.screen_name || data.name || data.username) || '红果用户' };
+}
+
+function isPlaceholderNickname(value) {
+  const text = cleanText(value);
+  return !text || text === '红果用户' || /^用户\d{5,}$/.test(text);
 }
 
 function parseStoredProfile(value) {
@@ -474,6 +479,28 @@ function historyDeletePayload(entries, updateTimeMs = Date.now()) {
     );
   }
   if (!serialized.length) throw new Error('请选择要删除的云端观看记录');
+  return `{"update_datas":[${serialized.join(',')}]}`;
+}
+
+function historyUpsertPayload(entries, updateTimeMs = Date.now()) {
+  const list = Array.isArray(entries) ? entries : [entries];
+  const nowMs = Math.max(0, Math.floor(Number(updateTimeMs) || Date.now()));
+  const serialized = [];
+  const seen = new Set();
+  for (const item of list) {
+    const sid = String(item?.book_id ?? item?.series_id ?? '').trim();
+    if (!/^\d{1,30}$/.test(sid) || !/[1-9]/.test(sid) || seen.has(sid)) continue;
+    seen.add(sid);
+    const vidRaw = String(item?.item_id ?? item?.vid ?? item?.episode_id ?? '').trim();
+    const vid = /^\d{1,30}$/.test(vidRaw) && /[1-9]/.test(vidRaw) ? vidRaw : '0';
+    const vidIndex = Math.max(1, Math.floor(Number(item?.vid_index) || 1));
+    const playMs = Math.max(1000, Math.round(Number(item?.current_play_time) || ((Number(item?.currentTime) || 0) * 1000)));
+    const readMs = Math.max(0, Math.floor(Number(item?.read_timestamp_ms ?? item?.updatedAt) || nowMs));
+    serialized.push(
+      `{"book_id":${sid},"book_type":2,"vid":${vid},"vid_index":${vidIndex},"current_play_position":${playMs},"player_accumulate_total_time":${playMs},"read_timestamp_ms":${readMs},"update_timestamp_ms":${nowMs},"is_delete":false}`,
+    );
+  }
+  if (!serialized.length) return '';
   return `{"update_datas":[${serialized.join(',')}]}`;
 }
 
@@ -668,6 +695,14 @@ function createAccountService({
         });
         if (session !== syncId) return;
         responseDataAllowingEmpty(result);
+        const historyPayload = historyUpsertPayload([book], now());
+        if (historyPayload) {
+          const historyResult = await accountJson(credentials, '/reading/bookapi/read_history/update/v1/', {}, {
+            payload: historyPayload, session, signal: controller.signal,
+          });
+          if (session !== syncId) return;
+          responseDataAllowingEmpty(historyResult);
+        }
         if (credentials.pending[id] === entry) delete credentials.pending[id];
         historyLoaded = false;
         lastUpload = {
@@ -794,6 +829,16 @@ function createAccountService({
   async function loadHistorySnapshot(current, token, { retry = false } = {}) {
     const { historyResult, progressResult } = await fetchCloudHistorySnapshot(current);
     if (historyResult.status === 'rejected' && progressResult.status === 'rejected') throw historyResult.reason;
+    if (token !== generation || credentials !== current) {
+      return {
+        stale: true,
+        response: { success: true, signedIn: false, account: null, results: [] },
+        historyReadable: false,
+        historyComplete: false,
+        cloudHistoryRows: [],
+      };
+    }
+    await enrichProfileFromApp(current, token);
     if (token !== generation || credentials !== current) {
       return {
         stale: true,
@@ -983,6 +1028,23 @@ function createAccountService({
       }
     }
     throw lastError;
+  }
+
+  async function enrichProfileFromApp(current, token) {
+    if (!profile?.id || !isPlaceholderNickname(profile.nickname) || token !== generation || credentials !== current) return;
+    try {
+      const raw = await accountJson(current, '/reading/user/profile/get/v', {
+        target_user_id: profile.id,
+        user_id: profile.id,
+      }, { host: 'api5-normal-lq.fqnovel.com', preserveLargeIntegerFields: ['user_id'], deadline: now() + 6000 });
+      if (token !== generation || credentials !== current || !profile) return;
+      const data = raw?.data?.user_info || raw?.data?.profile || raw?.data || {};
+      const appName = cleanText(data.screen_name || data.name || data.nickname);
+      if (appName && !isPlaceholderNickname(appName)) {
+        profile = { ...profile, nickname: appName };
+        try { sessionStore.save({ ...current, profile }); } catch {}
+      }
+    } catch {}
   }
 
   async function verify(targetCredentials) {
@@ -1594,6 +1656,7 @@ function createAccountService({
           return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
         }
         const chunk = toUpload.slice(i, i + CHUNK_SIZE);
+        let progressSynced = [];
         try {
           const result = await accountJson(current, '/reading/bookapi/read_progress/upload/v1/', {}, {
             payload: { books: chunk.map(entry => entry.book), write_mode: 1 },
@@ -1602,7 +1665,7 @@ function createAccountService({
             return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
           }
           responseDataAllowingEmpty(result);
-          for (const entry of chunk) recordSuccess(entry);
+          progressSynced = chunk;
         } catch {
           if (chunk.length === 1) {
             failed++;
@@ -1620,6 +1683,45 @@ function createAccountService({
                 return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
               }
               responseDataAllowingEmpty(single);
+              progressSynced.push(entry);
+            } catch {
+              failed++;
+            }
+          }
+        }
+        if (!progressSynced.length) continue;
+        try {
+          const historyPayload = historyUpsertPayload(progressSynced.map(entry => entry.book), now());
+          if (historyPayload) {
+            const historyResult = await accountJson(current, '/reading/bookapi/read_history/update/v1/', {}, {
+              payload: historyPayload,
+            });
+            if (token !== generation || credentials !== current) {
+              return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
+            }
+            responseDataAllowingEmpty(historyResult);
+          }
+          for (const entry of progressSynced) recordSuccess(entry);
+        } catch {
+          if (progressSynced.length === 1) {
+            failed++;
+            continue;
+          }
+          for (const entry of progressSynced) {
+            if (token !== generation || credentials !== current) {
+              return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
+            }
+            try {
+              const singleHistoryPayload = historyUpsertPayload([entry.book], now());
+              if (singleHistoryPayload) {
+                const singleHistoryResult = await accountJson(current, '/reading/bookapi/read_history/update/v1/', {}, {
+                  payload: singleHistoryPayload,
+                });
+                if (token !== generation || credentials !== current) {
+                  return { success: true, signedIn: false, account: null, uploaded, skipped, unverified, failed, total: candidates.length };
+                }
+                responseDataAllowingEmpty(singleHistoryResult);
+              }
               recordSuccess(entry);
             } catch {
               failed++;
@@ -2307,5 +2409,5 @@ function createAccountService({
 module.exports = {
   createAccountService, secureSessionStore, parseQr, parsePassportProfile, parseHistory, parseFavorites,
   parseBookshelfFolders, parseBookshelfFolderItem, mergeFavorites,
-  favoriteUpdatePayload, folderMovePayload, folderRemovePayload, historyDeletePayload, safeMessage,
+  favoriteUpdatePayload, folderMovePayload, folderRemovePayload, historyDeletePayload, historyUpsertPayload, safeMessage,
 };

@@ -60,8 +60,8 @@ function restoreMainWindowBounds(store, screen) {
       x: saved.bounds.x, y: saved.bounds.y,
     });
     return { layout, ...bounds,
-      minWidth: Math.min(layout === 'portrait' ? 420 : 900, bounds.width),
-      minHeight: Math.min(layout === 'portrait' ? 560 : 620, bounds.height),
+      minWidth: Math.min(layout === 'portrait' ? 340 : 640, bounds.width),
+      minHeight: Math.min(layout === 'portrait' ? 480 : 440, bounds.height),
     };
   } catch (_) { return {}; }
 }
