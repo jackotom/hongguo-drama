@@ -1073,6 +1073,11 @@ function DownloadManager({ onNavigate, active = true }) {
               <p><b>{t("兼容合并")}</b>{t("：必要时转为H.264/AAC，仍保留每段原分辨率，处理较慢。")}</p>
               <p>{t("三种方式都保留原文件，只合并已下载分集，不自动补齐，也不会把低清变成真高清。")}</p>
               <label className="dm-confirm-check">
+                <input type="checkbox" checked={mergeDeleteSources} onChange={event => setMergeDeleteSources(event.target.checked)} />
+                <span>{t("合并成功后删除已合并分集")}</span>
+              </label>
+              <p>{t("开启后会永久删除本次已合并的分集视频和下载记录；合并失败、取消或输出未成功时不会删除。")}</p>
+              <label className="dm-confirm-check">
                 <input
                   type="checkbox"
                   checked={mergeDanmaku}
@@ -1088,11 +1093,6 @@ function DownloadManager({ onNavigate, active = true }) {
                     : ''}
                 </span>
               </label>
-              <label className="dm-confirm-check">
-                <input type="checkbox" checked={mergeDeleteSources} onChange={event => setMergeDeleteSources(event.target.checked)} />
-                <span>{t("合并成功后删除已合并分集")}</span>
-              </label>
-              <p>{t("开启后会永久删除本次已合并的分集视频和下载记录；合并失败、取消或输出未成功时不会删除。")}</p>
               {mergeError && <p className="alert-error" role="alert">{t(mergeError)}</p>}
             </div>
             <div className="player-confirm-foot">
