@@ -112,6 +112,11 @@ jobs:
           cp "$raw_zip" "$final_zip"
           app_dir=$(find dist -maxdepth 2 -type d -name '*.app' | head -n 1)
           test -d "$app_dir"
+          pkg_version=$(node -p "require('./package.json').version")
+          bundle_short_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")
+          bundle_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app_dir/Contents/Info.plist")
+          test "$bundle_short_version" = "$pkg_version"
+          test "$bundle_version" = "$pkg_version"
           exec_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_dir/Contents/Info.plist")
           lipo "$app_dir/Contents/MacOS/$exec_name" -verify_arch "$LIPO_ARCH"
           test -x "$app_dir/Contents/Resources/bin/ffmpeg"

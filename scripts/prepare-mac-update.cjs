@@ -18,6 +18,7 @@ for (const [arch, source] of [['arm64', arm64App], ['x64', x64App]]) {
   const app = path.resolve(source);
   const plist = path.join(app, 'Contents/Info.plist');
   assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', plist]), pkg.version);
+  assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleVersion', plist]), pkg.version);
   const executable = run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', plist]);
   assert.equal(run('lipo', ['-archs', path.join(app, 'Contents/MacOS', executable)]), arch === 'arm64' ? 'arm64' : 'x86_64');
   run('codesign', ['--verify', '--deep', '--strict', app]);
@@ -33,6 +34,7 @@ for (const [arch, source] of [['arm64', arm64App], ['x64', x64App]]) {
     run('codesign', ['--verify', '--deep', '--strict', restored]);
     run('xcrun', ['stapler', 'validate', restored]);
     assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(restored, 'Contents/Info.plist')]), pkg.version);
+    assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleVersion', path.join(restored, 'Contents/Info.plist')]), pkg.version);
     assert(fs.readFileSync(path.join(app, 'Contents/Resources/app.asar')).equals(fs.readFileSync(path.join(restored, 'Contents/Resources/app.asar'))), 'ZIP changed the signed application archive');
   } finally { fs.rmSync(extracted, { recursive: true, force: true }); }
   const bytes = fs.readFileSync(destination);
