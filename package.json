@@ -261,8 +261,7 @@
     },
     "appImage": {
       "executableArgs": []
-    },
-    "buildVersion": "10.2.7"
+    }
   },
   "engines": {
     "node": ">=22.12"

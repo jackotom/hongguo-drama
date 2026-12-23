@@ -23,7 +23,12 @@ for (const flags of [{ prerelease: true }, { draft: true }]) {
 const pkg = require('../package.json');
 const lock = require('../package-lock.json');
 assert.equal(pkg.version, '10.2.6', 'Current source release target must be 10.2.6');
-assert.equal(pkg.build.buildVersion, '10.2.7', 'Current desktop build target must be 10.2.7');
+const effectiveBuildVersion = pkg.build.buildVersion ?? pkg.version;
+assert.equal(
+  effectiveBuildVersion,
+  pkg.version,
+  `Desktop buildVersion (${effectiveBuildVersion}) must match package version (${pkg.version}) so CFBundleVersion does not collide with the next release`,
+);
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
 assert.match(pkg.version, /^\d+\.\d+\.\d+$/, 'Release versions must be valid three-part semver');
