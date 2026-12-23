@@ -8,6 +8,10 @@ on:
         description: Full frozen source SHA (must match the dispatched ref)
         type: string
         default: ''
+      arm64_runner:
+        description: macOS arm64 runner label (e.g. macos-15 or macos-26)
+        type: string
+        default: 'macos-15'
 
 permissions:
   contents: read
@@ -20,11 +24,11 @@ jobs:
         include:
           - arch: arm64
             lipo_arch: arm64
-            runner: macos-26
+            runner: macos-15
           - arch: x64
             lipo_arch: x86_64
             runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && (inputs.arm64_runner || 'macos-15') || matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
