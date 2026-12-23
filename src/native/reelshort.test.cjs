@@ -23,7 +23,7 @@ function fixture(overrides = {}) {
     const parsed = new URL(url); calls.push({ url: parsed, options });
     assert.equal(parsed.origin, 'https://www.reelshort.com');
     assert.equal(options.maxRedirects, 0);
-    assert.equal(typeof options.lookup, 'function');
+    assert.equal(options.lookup, undefined);
     assert.ok(options.timeout > 0 && options.timeout <= 10000);
     const page = pages[parsed.pathname];
     if (page instanceof Error) throw page;
@@ -109,6 +109,11 @@ test('missing, locked, private or mismatched playback data never becomes a playa
   }
   const { api } = fixture({ '/search': '<html>site changed</html>' });
   assert.equal((await api.search('love')).success, false);
+  const emptyZh = fixture({ '/search': { books: [] } });
+  const zhRes = await emptyZh.api.search('总裁');
+  assert.equal(zhRes.success, true);
+  assert.equal(zhRes.results.length, 0);
+  assert.match(zhRes.notice || '', /英文/);
 });
 
 test('region rejection is explicit, bounded and does not leak remote diagnostics', async () => {

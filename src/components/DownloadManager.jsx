@@ -83,6 +83,8 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergeError, setMergeError] = useState('');
   const [mergeTasks, setMergeTasks] = useState([]);
   const [mergeDeleteSources, setMergeDeleteSources] = useState(false);
+  const [mergeDanmaku, setMergeDanmaku] = useState(false);
+  const [mergePreview, setMergePreview] = useState(null);
   const [confirmAsk, setConfirmAsk] = useState(null); // 删除确认（可勾选删除本地文件）
   const [mergeAsk, setMergeAsk] = useState(false);    // 合并格式选择
   const [page, setPage] = useState(1);
@@ -456,10 +458,22 @@ function DownloadManager({ onNavigate, active = true }) {
 
   // 一键合并选中的短剧
   const openMergeDialog = () => {
-    mergeDialogGenerationRef.current += 1;
+    const dialogGeneration = mergeDialogGenerationRef.current + 1;
+    mergeDialogGenerationRef.current = dialogGeneration;
     setMergeError('');
     setMergeDeleteSources(false);
+    setMergeDanmaku(false);
+    setMergePreview(null);
     setMergeAsk(true);
+    if (mergeSeriesId && window.electronAPI.inspectMergeSeries) {
+      window.electronAPI.inspectMergeSeries(mergeSeriesId).then((res) => {
+        if (dialogGeneration !== mergeDialogGenerationRef.current) return;
+        if (res && res.success) {
+          setMergePreview(res);
+          setMergeDanmaku(res.danmakuCount > 0);
+        }
+      }).catch(() => {});
+    }
   };
 
   const closeMergeDialog = (force = false) => {
@@ -467,6 +481,8 @@ function DownloadManager({ onNavigate, active = true }) {
     mergeDialogGenerationRef.current += 1;
     setMergeError('');
     setMergeDeleteSources(false);
+    setMergeDanmaku(false);
+    setMergePreview(null);
     setMergeAsk(false);
   };
 
@@ -481,7 +497,12 @@ function DownloadManager({ onNavigate, active = true }) {
     setMerging(true);
     setMergeError('');
     try {
-      const options = { compatible, ...(require1080 ? { require1080: true } : {}), ...(mergeDeleteSources ? { deleteSources: true } : {}) };
+      const options = {
+        compatible,
+        ...(require1080 ? { require1080: true } : {}),
+        ...(mergeDeleteSources ? { deleteSources: true } : {}),
+        ...(mergeDanmaku ? { mergeDanmaku: true } : {}),
+      };
       const res = await window.electronAPI.mergeSeries(mergeSeriesId, '', options);
       if (dialogGeneration !== mergeDialogGenerationRef.current) return;
       if (!res || !res.success) {
@@ -815,6 +836,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   {m.status === 'completed' && (
                     <>{t("已完成 · ")}{m.outputName}
                       {t(m.outputBytes ? ` · ${fmtBytes(m.outputBytes)}` : '')}
+                      {m.danmakuMergedCount > 0 ? t(` · 已合并弹幕 ${m.danmakuMergedCount} 条`) : ''}
                     </>
                   )}
                   {m.status === 'failed' && <>{t("失败：")}{t(m.error)}</>}
@@ -1033,10 +1055,39 @@ function DownloadManager({ onNavigate, active = true }) {
               <Layers size={17} />{t("合并整部剧")}</div>
             <div className="player-confirm-msg">
               <p>{t("将《")}{(seriesList.find((series) => String(series.series_id) === mergeSeriesId)?.series_title || t('所选短剧'))}{t("》的全部已下载分集合并为一个 mp4。未下载的分集不会自动补齐。")}</p>
+              {mergePreview && (mergePreview.missingEpisodes?.length > 0 || mergePreview.pendingCount > 0) && (
+                <p className="alert-error" role="alert" style={{ background: 'rgba(245, 158, 11, 0.14)', borderColor: 'rgba(245, 158, 11, 0.45)', color: 'var(--warning, #d97706)' }}>
+                  {t("提醒：当前仅已下载 ")}{mergePreview.downloadedCount}{mergePreview.expectedTotal > 0 ? ` / ${mergePreview.expectedTotal}` : ''}{t(" 集")}
+                  {mergePreview.missingEpisodes?.length > 0 ? `${t("，缺少 ")}${mergePreview.missingSummary}` : ''}
+                  {mergePreview.pendingCount > 0 ? `${t("（另有 ")}${mergePreview.pendingCount}${t(" 集尚未下载完成）")}` : ''}
+                  {t("。如非刻意合并部分集数，请先补齐后再合并。")}
+                </p>
+              )}
+              {mergePreview && !(mergePreview.missingEpisodes?.length > 0) && !(mergePreview.pendingCount > 0) && mergePreview.downloadedCount > 0 && (
+                <p className="dm-confirm-hint">
+                  {t("已检查：共 ")}{mergePreview.downloadedCount}{mergePreview.expectedTotal > 0 ? ` / ${mergePreview.expectedTotal}` : ''}{t(" 集，当前分集连续完整。")}
+                </p>
+              )}
               <p><b>{t("高质量分辨率合并")}</b>{t("：逐集检查实际文件，全部达到1080P才能开始；有低清分集请选快速或兼容合并。")}</p>
               <p><b>{t("快速合并")}</b>{t("：优先无损拼接，保留每段原分辨率，部分设备可能不兼容。")}</p>
               <p><b>{t("兼容合并")}</b>{t("：必要时转为H.264/AAC，仍保留每段原分辨率，处理较慢。")}</p>
               <p>{t("三种方式都保留原文件，只合并已下载分集，不自动补齐，也不会把低清变成真高清。")}</p>
+              <label className="dm-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={mergeDanmaku}
+                  disabled={mergePreview ? mergePreview.danmakuCount === 0 : false}
+                  onChange={event => setMergeDanmaku(event.target.checked)}
+                />
+                <span>
+                  {t("同时合并弹幕文件（.danmaku.json）")}
+                  {mergePreview
+                    ? (mergePreview.danmakuCount > 0
+                      ? t(`（${mergePreview.danmakuCount}/${mergePreview.downloadedCount} 集含弹幕，无弹幕集数按时长自动隔开）`)
+                      : t("（当前分集暂无已下载弹幕）"))
+                    : ''}
+                </span>
+              </label>
               <label className="dm-confirm-check">
                 <input type="checkbox" checked={mergeDeleteSources} onChange={event => setMergeDeleteSources(event.target.checked)} />
                 <span>{t("合并成功后删除已合并分集")}</span>

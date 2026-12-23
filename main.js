@@ -61,7 +61,7 @@ const { localMediaEnv } = require('./src/native/child-env');
 const { safeErrorText, sanitizeLogValue, sanitizeIpcValue } = require('./src/native/error-text');
 const { createIpcBoundary } = require('./src/native/ipc-boundary');
 const { createMediaStreamCache, parseByteRange } = require('./src/native/media-stream-cache');
-const { hasOfflineExtras, loadOfflineExtras, relinkDownloadTasks } = require('./src/native/offline-extras');
+const { hasOfflineExtras, loadOfflineExtras, relinkDownloadTasks, summarizeMergeCoverage, mergeDanmakuSidecars } = require('./src/native/offline-extras');
 const { createSqliteStore } = require('./src/native/sqlite-store');
 const { diagnoseLocalPlay, fixLoopbackProxy, openFirewallSettings } = require('./src/native/diagnostics');
 const mediaStreamCache = createMediaStreamCache();
@@ -3597,6 +3597,26 @@ function collectSeriesEpisodeFiles(seriesId, seriesTitle) {
   };
 }
 
+ipcMain.handle('inspect-merge-series', async (_event, seriesId) => {
+  try {
+    const sid = String(seriesId || '').trim();
+    if (!sid) return { success: false, error: '请选择要合并的短剧' };
+    const entry = seriesRegistry.find(s => String(s.series_id) === sid);
+    const seriesTitle = entry?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid)?.hongguoInfo.series_title || '未命名短剧';
+    const { ordered } = collectSeriesEpisodeFiles(sid, seriesTitle);
+    const expectedTotal = Math.max(
+      Number(entry?.total) || 0,
+      Array.isArray(entry?.episodes) ? entry.episodes.length : 0,
+    );
+    const pendingStatuses = new Set(['downloading', 'queued', 'pending', 'transcoding', 'paused']);
+    const pendingCount = downloadTasks.filter(t => String(t.hongguoInfo?.series_id) === sid && pendingStatuses.has(t.status)).length;
+    const coverage = summarizeMergeCoverage({ ordered, expectedTotal, pendingCount });
+    return { success: true, seriesId: sid, seriesTitle, ...coverage };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
 ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
   try {
     if (mergeTempCleanup) await mergeTempCleanup;
@@ -3669,6 +3689,23 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
           }
           task.verified = '合并输出时长与轨道校验通过';
           task.fileIdentity = readFileIdentity(output);
+          if (options?.mergeDanmaku === true) {
+            try {
+              const dmRes = await mergeDanmakuSidecars({
+                ordered,
+                durations: task.episodeDurations,
+                outputVideoPath: output,
+                seriesId: sid,
+                seriesTitle,
+              });
+              task.danmakuMergedCount = dmRes.itemCount || 0;
+              task.danmakuMatchedEpisodes = dmRes.matchedEpisodes || 0;
+              task.danmakuOutput = dmRes.written ? dmRes.path : '';
+              task.danmakuWarning = dmRes.written ? '' : '所选分集暂无可合并的本地弹幕';
+            } catch (dmError) {
+              task.danmakuWarning = `弹幕合并失败：${safeErrorText(dmError.message || '未知错误')}`;
+            }
+          }
           if (options?.deleteSources === true) {
             const cleanup = await deleteTaskRecords(sourceTaskIds.filter(taskId => {
               const source = downloadTasks.find(item => item.id === taskId);
@@ -3689,6 +3726,7 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
         sendToRenderer(task.status === 'completed' ? 'merge-completed' : 'merge-failed', {
           id, path: output, error: task.error, verified: task.verified, storageWarning: task.storageWarning,
           cleanedCount: task.cleanedCount || 0, cleanedBytes: task.cleanedBytes || 0, cleanupWarning: task.cleanupWarning || '',
+          danmakuMergedCount: task.danmakuMergedCount || 0, danmakuOutput: task.danmakuOutput || '', danmakuWarning: task.danmakuWarning || '',
         });
       }
     })().catch(error => console.error('[Merge] 任务通知失败:', error.message)).finally(() => mergeRuns.delete(id));

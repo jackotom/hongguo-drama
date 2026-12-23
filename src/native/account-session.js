@@ -1030,17 +1030,21 @@ function createAccountService({
     throw lastError;
   }
 
-  async function enrichProfileFromApp(current, token) {
-    if (!profile?.id || !isPlaceholderNickname(profile.nickname) || token !== generation || credentials !== current) return;
+  let enrichedProfileKey = '';
+  async function enrichProfileFromApp(current, token, { force = false } = {}) {
+    if (!profile?.id || token !== generation || credentials !== current) return;
+    const key = `${token}:${profile.id}`;
+    if (!force && enrichedProfileKey === key && !isPlaceholderNickname(profile.nickname)) return;
     try {
       const raw = await accountJson(current, '/reading/user/profile/get/v', {
         target_user_id: profile.id,
         user_id: profile.id,
       }, { host: 'api5-normal-lq.fqnovel.com', preserveLargeIntegerFields: ['user_id'], deadline: now() + 6000 });
       if (token !== generation || credentials !== current || !profile) return;
-      const data = raw?.data?.user_info || raw?.data?.profile || raw?.data || {};
-      const appName = cleanText(data.screen_name || data.name || data.nickname);
-      if (appName && !isPlaceholderNickname(appName)) {
+      const data = raw?.data?.user_info || raw?.data?.profile || raw?.data?.author_info || raw?.data || {};
+      const appName = cleanText(data.screen_name || data.user_name || data.name || data.nickname);
+      enrichedProfileKey = key;
+      if (appName && (!isPlaceholderNickname(appName) || isPlaceholderNickname(profile.nickname)) && appName !== profile.nickname) {
         profile = { ...profile, nickname: appName };
         try { sessionStore.save({ ...current, profile }); } catch {}
       }
@@ -1172,6 +1176,7 @@ function createAccountService({
     generation++;
     login = null;
     smsSession = null;
+    await withTimeout(enrichProfileFromApp(nextCredentials, generation, { force: true }), 2500, '').catch(() => {});
     restorePromise = Promise.resolve(publicAccount());
     return publicAccount({ status: 'signed-in', storageWarning });
   }
@@ -1195,6 +1200,7 @@ function createAccountService({
           }
           profile = nextProfile;
           try { sessionStore.save({ ...saved, profile: nextProfile }); } catch {}
+          enrichProfileFromApp(saved, token).catch(() => {});
         }).catch(error => {
           if (token !== generation) return;
           const message = safeMessage(error);

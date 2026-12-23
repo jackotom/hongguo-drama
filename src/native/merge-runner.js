@@ -152,6 +152,7 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
     }
     const plan = buildMergePlan(infos, { compatible });
     task.totalDuration = plan.totalDuration;
+    task.episodeDurations = infos.map(info => Number(info.duration) || 0);
     task.hasAudio = plan.audioMode !== 'none';
     const normalize = plan.videoMode === 'encode' || plan.audioMode === 'encode' || plan.remux || plan.videoContainer === 'mpegts';
     task.method = plan.videoMode === 'encode' ? '统一视频编码' : plan.audioMode === 'encode' ? '保留画质，仅统一音频' : plan.remux || plan.videoContainer === 'mpegts' ? '无损统一封装' : '无损快速合并';

@@ -1,7 +1,7 @@
 // Public page routes/schema adapted from wanglinsaputra/Rest-Api-ReelShort (MIT).
 // See THIRD-PARTY-NOTICES.md for the pinned source and license.
 const axios = require('axios');
-const { isPublicMediaUrl, webMediaRequestOptions } = require('./web-media-guard');
+const { isPublicMediaUrl } = require('./web-media-guard');
 
 const ORIGIN = 'https://www.reelshort.com';
 const UA = 'Mozilla/5.0';
@@ -35,7 +35,7 @@ async function request(route, params = {}, options = {}) {
   try {
     const url = ORIGIN + route;
     const response = await axios.get(url, {
-      ...webMediaRequestOptions(url), maxRedirects: 0, params,
+      maxRedirects: 0, params,
       headers: { 'User-Agent': UA, Referer: ORIGIN + '/', 'Accept-Language': 'en-US,en;q=0.9' },
       timeout, signal: controller.signal, responseType: 'text', maxContentLength: 4 * 1024 * 1024,
     });
@@ -50,7 +50,7 @@ async function request(route, params = {}, options = {}) {
     if (status === 429) throw new Error('ReelShort 请求过于频繁，请稍后重试');
     if (error.message?.startsWith('ReelShort ')) throw error;
     throw new Error(controller.signal.aborted || ['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)
-      ? 'ReelShort 加载超时，请重试' : 'ReelShort 连接失败，请检查网络或稍后重试');
+      ? 'ReelShort 加载超时，请检查网络分流或代理后重试' : 'ReelShort 连接失败，请检查网络分流或代理设置后重试');
   } finally { clearTimeout(timer); }
 }
 
@@ -115,7 +115,11 @@ async function search(keyword, page = 1, options = {}) {
     if (page > 1) return pageResult([], page);
     const data = await request('/search', { keywords }, options);
     if (!Array.isArray(data.books)) throw new Error('ReelShort 官网搜索格式已变化，请等待适配');
-    return pageResult(data.books, page);
+    const result = pageResult(data.books, page);
+    if (!result.results.length && /[\u4e00-\u9fff]/.test(keywords)) {
+      result.notice = 'ReelShort 为英文海外站，中文关键词可能搜不到内容，建议改用英文剧名或关键词搜索';
+    }
+    return result;
   } catch (error) { return { success: false, error: error.message }; }
 }
 

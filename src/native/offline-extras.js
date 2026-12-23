@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
-const MAX_SIDECAR_BYTES = 4 * 1024 * 1024;
+const MAX_SIDECAR_BYTES = 32 * 1024 * 1024;
 const MEDIA_EXT_RE = /\.(mp4|mkv|mov|m4v|ts)$/i;
 
 function sidecarPathsFor(videoPath) {
@@ -237,6 +237,111 @@ function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity } = {}) {
   };
 }
 
+function formatEpisodeRanges(indices, maxSegments = 6) {
+  const sorted = [...new Set((Array.isArray(indices) ? indices : [])
+    .map(n => Number(n))
+    .filter(n => Number.isInteger(n) && n > 0))]
+    .sort((a, b) => a - b);
+  if (!sorted.length) return '';
+  const segments = [];
+  let start = sorted[0], end = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      segments.push(start === end ? `第 ${start} 集` : `第 ${start}–${end} 集`);
+      start = end = sorted[i];
+    }
+  }
+  segments.push(start === end ? `第 ${start} 集` : `第 ${start}–${end} 集`);
+  if (segments.length <= maxSegments) return segments.join('、');
+  return `${segments.slice(0, maxSegments).join('、')} 等共 ${sorted.length} 集`;
+}
+
+function summarizeMergeCoverage({ ordered = [], expectedTotal = 0, pendingCount = 0 } = {}) {
+  const list = Array.isArray(ordered) ? ordered : [];
+  const present = new Set(list.map(item => Number(item?.vid_index)).filter(n => Number.isInteger(n) && n > 0));
+  const maxPresent = present.size ? Math.max(...present) : 0;
+  const knownTotal = Math.max(Number(expectedTotal) || 0, maxPresent);
+  const missingEpisodes = [];
+  for (let i = 1; i <= knownTotal; i++) {
+    if (!present.has(i)) missingEpisodes.push(i);
+  }
+  let danmakuCount = 0;
+  for (const item of list) {
+    if (item?.path && hasOfflineExtras(item.path).hasDanmaku) danmakuCount += 1;
+  }
+  return {
+    downloadedCount: list.length,
+    expectedTotal: knownTotal,
+    missingEpisodes,
+    missingSummary: formatEpisodeRanges(missingEpisodes),
+    pendingCount: Math.max(0, Number(pendingCount) || 0),
+    danmakuCount,
+  };
+}
+
+async function mergeDanmakuSidecars({ ordered = [], durations = [], outputVideoPath = '', seriesId = '', seriesTitle = '' } = {}) {
+  const { danmakuPath: outPath } = sidecarPathsFor(outputVideoPath);
+  if (!outPath || !Array.isArray(ordered) || !ordered.length) {
+    return { written: false, path: '', itemCount: 0, matchedEpisodes: 0, emptyEpisodes: 0 };
+  }
+  let offsetSec = 0;
+  let matchedEpisodes = 0;
+  let emptyEpisodes = 0;
+  const mergedItems = [];
+
+  for (let i = 0; i < ordered.length; i++) {
+    const ep = ordered[i];
+    const epDuration = Math.max(0, Number(durations?.[i]) || 0);
+    const { danmakuPath } = sidecarPathsFor(ep?.path || '');
+    const doc = danmakuPath ? await readJsonSafe(danmakuPath) : null;
+    const items = Array.isArray(doc?.items) ? doc.items : (Array.isArray(doc) ? doc : []);
+    if (items.length > 0) {
+      matchedEpisodes += 1;
+      const epIndex = Number(ep?.vid_index) || (i + 1);
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const rawTime = Number(item.time);
+        const baseTime = Number.isFinite(rawTime) && rawTime >= 0 ? rawTime : 0;
+        mergedItems.push({
+          ...item,
+          time: Number((baseTime + offsetSec).toFixed(3)),
+          episode_index: epIndex,
+        });
+      }
+    } else {
+      emptyEpisodes += 1;
+    }
+    offsetSec += epDuration;
+  }
+
+  if (!mergedItems.length) {
+    return { written: false, path: '', itemCount: 0, matchedEpisodes: 0, emptyEpisodes };
+  }
+
+  mergedItems.sort((a, b) => (a.time - b.time) || ((a.episode_index || 0) - (b.episode_index || 0)));
+  await writeJsonAtomic(outPath, {
+    version: 1,
+    kind: 'danmaku',
+    merged: true,
+    series_id: String(seriesId || ''),
+    series_title: String(seriesTitle || ''),
+    savedAt: Date.now(),
+    episode_count: ordered.length,
+    matched_episodes: matchedEpisodes,
+    total_duration: Number(offsetSec.toFixed(3)),
+    items: mergedItems,
+  });
+  return {
+    written: true,
+    path: outPath,
+    itemCount: mergedItems.length,
+    matchedEpisodes,
+    emptyEpisodes,
+  };
+}
+
 module.exports = {
   sidecarPathsFor,
   hasOfflineExtras,
@@ -245,4 +350,7 @@ module.exports = {
   extractEpisodeIndex,
   walkMediaFiles,
   relinkDownloadTasks,
+  formatEpisodeRanges,
+  summarizeMergeCoverage,
+  mergeDanmakuSidecars,
 };
