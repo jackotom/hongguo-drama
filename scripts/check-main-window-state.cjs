@@ -24,7 +24,7 @@ const screen = {
   getDisplayMatching: bounds => bounds.x < 0 ? secondary : primary,
 };
 const normal = { x: -1700, y: 100, width: 1200, height: 800 };
-const restoredNormal = { layout: 'landscape', ...normal, minWidth: 900, minHeight: 620 };
+const restoredNormal = { layout: 'landscape', ...normal, minWidth: 640, minHeight: 440 };
 class Window extends EventEmitter {
   bounds = { ...normal };
   isDestroyed() { return false; }
@@ -84,7 +84,7 @@ try {
   check('normal resize immediately followed by close is retained', () => {
     const { win } = setup(); const next = { ...normal, width: 1300, x: -1800 };
     win.bounds = next; win.emit('resize'); win.emit('close');
-    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', ...next, minWidth: 900, minHeight: 620 });
+    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', ...next, minWidth: 640, minHeight: 440 });
   });
   check('connected saved display restores without consulting the primary display', () => {
     const { win } = setup(); win.emit('close');
@@ -115,17 +115,17 @@ try {
     const portraitBounds = { x: 100, y: 100, width: 520, height: 840 };
     win.bounds = portraitBounds; win.emit('resize'); win.emit('close'); store.init(file);
     assert.deepEqual(restoreMainWindowBounds(store, screen), {
-      layout: 'portrait', ...portraitBounds, minWidth: 420, minHeight: 560,
+      layout: 'portrait', ...portraitBounds, minWidth: 340, minHeight: 480,
     });
     displays = [{ id: 1, workArea: { x: 0, y: 25, width: 380, height: 520 } }];
     assert.deepEqual(restoreMainWindowBounds(store, screen), {
-      layout: 'portrait', x: 0, y: 25, width: 380, height: 520, minWidth: 380, minHeight: 520,
+      layout: 'portrait', x: 0, y: 25, width: 380, height: 520, minWidth: 340, minHeight: 480,
     });
   });
   check('smaller work area clamps the complete restored window', () => {
     const { win } = setup(); win.emit('close');
     displays = [{ id: 2, workArea: { x: 0, y: 25, width: 800, height: 575 } }];
-    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', x: 0, y: 25, width: 800, height: 575, minWidth: 800, minHeight: 575 });
+    assert.deepEqual(restoreMainWindowBounds(store, screen), { layout: 'landscape', x: 0, y: 25, width: 800, height: 575, minWidth: 640, minHeight: 440 });
   });
   check('invalid or incompatible saved values safely use defaults', () => {
     setup();
