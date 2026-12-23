@@ -150,10 +150,43 @@ export default function WatchHistory({ active = true, onNavigate }) {
   const remove = async (row) => {
     setRemoving(row.series_id); setError(''); setStatus('');
     try {
+      let deleteCloud = false;
+      const isHongguoId = /^\d{6,30}$/.test(String(row.series_id || ''));
+      if (isHongguoId && typeof window.confirm === 'function'
+        && typeof window.electronAPI?.getAccountStatus === 'function'
+        && typeof window.electronAPI?.getAccountHistory === 'function'
+        && typeof window.electronAPI?.deleteAccountHistory === 'function') {
+        try {
+          const accountStatus = await window.electronAPI.getAccountStatus();
+          if (accountStatus?.success && accountStatus.signedIn) {
+            const cloudHistory = await window.electronAPI.getAccountHistory({ refresh: false });
+            const hasCloud = Array.isArray(cloudHistory?.results)
+              && cloudHistory.results.some(item => String(item.series_id) === String(row.series_id));
+            if (hasCloud) {
+              deleteCloud = window.confirm(
+                t('《{0}》在红果账号云端也有观看记录，是否同时删除云端记录？（点“取消”仅移除本机记录）', [row.series_title]),
+              );
+            }
+          }
+        } catch {}
+      }
       const result = await window.electronAPI.removeWatchHistory(row.series_id);
       if (!result?.success) throw new Error(result?.error || '移除失败，请重试');
       setRows(current => current.filter(item => item.series_id !== row.series_id));
-      setStatus(`已移除《${row.series_title}》的观看记录，视频文件不受影响。`);
+      if (deleteCloud) {
+        try {
+          const cloudRes = await window.electronAPI.deleteAccountHistory([row.series_id]);
+          if (cloudRes?.success) {
+            setStatus(t('已移除《{0}》的本机与红果云端观看记录，视频文件不受影响。', [row.series_title]));
+          } else {
+            setStatus(t('已移除《{0}》的本机观看记录；云端记录未确认删除：{1}', [row.series_title, cloudRes?.error || t('请稍后在红果账号页重试')]));
+          }
+        } catch (cloudFailure) {
+          setStatus(t('已移除《{0}》的本机观看记录；云端记录删除失败：{1}', [row.series_title, cloudFailure?.message || t('请稍后在红果账号页重试')]));
+        }
+      } else {
+        setStatus(`已移除《${row.series_title}》的观看记录，视频文件不受影响。`);
+      }
       void load();
     } catch (failure) { setError(failure.message || '移除失败，请重试'); }
     finally { setRemoving(''); }

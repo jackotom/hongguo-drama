@@ -593,3 +593,55 @@ test('Linux defaults to software decoding unless explicitly disabled by saved pr
   assert.equal(playerControls(linuxExplicitAuto).props.decoderMode, 'auto');
   linuxExplicitAuto.unmount();
 });
+
+test('immersive mode respects seriesLocked when finishing mid-series or the last episode', async () => {
+  let switchedSeries = 0;
+  const twoEpisodeApi = playerApi({
+    getSeriesEpisodes: async () => ({
+      success: true,
+      data: {
+        series_id: 's1',
+        series_title: '剧',
+        total: 2,
+        completedCount: 2,
+        episodes: [
+          { vid: 'v1', vid_index: 1, status: 'completed', fileUrl: 'hongguo-local://f/token1', locked: false },
+          { vid: 'v2', vid_index: 2, status: 'completed', fileUrl: 'hongguo-local://f/token2', locked: false },
+        ],
+      },
+    }),
+  });
+  const page = mountPlayer({
+    active: true,
+    immersive: true,
+    seriesLocked: true,
+    onImmersiveEpisodeEnded: () => { switchedSeries += 1; },
+    target: { seriesId: 's1', vidIndex: 1, autoplay: true },
+  }, { api: twoEpisodeApi });
+  await tick(); await tick();
+  page.render();
+  const video1 = page.video();
+  const media1 = video1.props.ref.current;
+  media1.paused = false;
+  video1.props.onLoadedMetadata({ currentTarget: media1 });
+  video1.props.onPlaying({ currentTarget: media1 });
+  media1.ended = true;
+  video1.props.onEnded({ currentTarget: media1 });
+  await tick(); await tick();
+  page.render();
+  assert.equal(switchedSeries, 0, 'locked immersive playback must advance within the current series instead of switching dramas');
+  assert.equal(playerControls(page).props.currentIndex, 2);
+
+  // Now finish the last episode (episode 2 of 2) while still locked
+  const video2 = page.video();
+  const media2 = video2.props.ref.current;
+  media2.paused = false;
+  video2.props.onLoadedMetadata({ currentTarget: media2 });
+  video2.props.onPlaying({ currentTarget: media2 });
+  media2.ended = true;
+  video2.props.onEnded({ currentTarget: media2 });
+  await tick(); await tick();
+  page.render();
+  assert.equal(switchedSeries, 0, 'locked immersive playback at the last episode must stay on the current series');
+  page.unmount();
+});

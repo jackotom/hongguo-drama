@@ -1559,3 +1559,173 @@ test('uploadLocalHistory retries only read_history/update without duplicating re
     assert.equal(result.failed, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('enrichProfileFromApp reads /reading/user/info/v1/ and nested ugc_user.base_info for Hongguo nickname and avatar', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-profile-info-'));
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/reading/user/info/v1/')) {
+          return {
+            code: 0,
+            data: {
+              user_name: '用户名93742968',
+              expand_avatar_url: 'https://p3-reading.byteimg.com/img/tos-cn-i-0000/avatar~tplv-obj.image',
+            },
+          };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '用户名93742968');
+    assert.equal(refreshed.account.avatar, 'https://p3-reading.byteimg.com/img/tos-cn-i-0000/avatar~tplv-obj.image');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+
+  const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-profile-ugc-'));
+  try {
+    const service = createAccountService({
+      filePath: path.join(root2, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/reading/user/info/v1/')) return { code: 0, data: {} };
+        if (url.includes('/reading/user/profile/get/v')) {
+          return {
+            code: 0,
+            data: {
+              ugc_user: {
+                user_id: '42',
+                base_info: {
+                  user_name: '用户名93742968',
+                  user_avatar: 'https://p26.douyinpic.com/aweme/avatar.jpeg',
+                },
+              },
+            },
+          };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '用户名93742968');
+    assert.equal(refreshed.account.avatar, 'https://p26.douyinpic.com/aweme/avatar.jpeg');
+  } finally { fs.rmSync(root2, { recursive: true, force: true }); }
+});
+
+test('uploadLocalHistory backfills missing read_history when read_progress has equal timestamp and includes use_soft_delete:false', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-upload-backfill-'));
+  let progressUploads = 0;
+  let historyBodies = [];
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(), now: () => 1700000009000,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url, options) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) {
+          return {
+            code: 0,
+            data: {
+              video_data: [{
+                series_id: '7000000000000000033',
+                vid: '7000000000000000133',
+                vid_index: 3,
+                current_play_time: 12000,
+                current_total_time: 60000,
+                last_watch_time: 1700000003,
+              }],
+            },
+          };
+        }
+        if (url.includes('/read_progress/upload/')) {
+          progressUploads++;
+          return { code: 0, data: null };
+        }
+        if (url.includes('/read_history/update/')) {
+          historyBodies.push(Buffer.from(options.data).toString('utf8'));
+          return { code: 0, data: null };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const result = await service.uploadLocalHistory('42', [
+      { series_id: '7000000000000000033', series_title: '仅存进度剧', item_id: '7000000000000000133', vid_index: 3, currentTime: 12, duration: 60, total: 20, updatedAt: 1700000003000 },
+    ]);
+    assert.equal(result.uploaded, 1);
+    assert.equal(result.skipped, 0);
+    assert.equal(progressUploads, 0, 'must not redundantly re-upload identical read_progress');
+    assert.equal(historyBodies.length, 1);
+    assert.match(historyBodies[0], /"book_id":7000000000000000033/);
+    assert.match(historyBodies[0], /"is_delete":false,"use_soft_delete":false/);
+    assert.match(historyBodies[0], /"read_timestamp_ms":1700000009000/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('restore preserves enriched nickname and avatar when verify returns placeholder, and deleteHistory retries on 504', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-restore-preserve-'));
+  const filePath = path.join(root, 'session.bin');
+  const encryption = fakeEncryption();
+  try {
+    const first = createAccountService({
+      filePath, safeStorage: encryption,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        if (url.includes('/reading/user/info/v1/')) {
+          return { code: 0, data: { user_name: '用户名93742968', avatar_url: 'https://p3-reading.byteimg.com/avatar.jpg' } };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await first.completeWebLogin('sessionid=fixture');
+    await first.history({ refresh: true });
+
+    let deleteAttempts = 0;
+    const profileEvents = [];
+    const restored = createAccountService({
+      filePath, safeStorage: encryption,
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      onProfileUpdated: profile => profileEvents.push(profile),
+      accountRequest: async (url) => {
+        if (url.includes('/reading/user/info/v1/')) {
+          return { code: 0, data: { user_name: '用户名93742968', avatar_url: 'https://p3-reading.byteimg.com/avatar.jpg' } };
+        }
+        if (url.includes('/read_history/update/')) {
+          deleteAttempts++;
+          if (deleteAttempts === 1) throw Object.assign(new Error('HTTP 504'), { status: 504 });
+          return { code: 0, data: null };
+        }
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [] } };
+        if (url.includes('/read_progress/list/')) return { code: 0, data: { video_data: [] } };
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    const st = await restored.status();
+    assert.equal(st.account.nickname, '用户名93742968');
+    assert.equal(st.account.avatar, 'https://p3-reading.byteimg.com/avatar.jpg');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const afterVerify = await restored.status();
+    assert.equal(afterVerify.account.nickname, '用户名93742968');
+    assert.equal(afterVerify.account.avatar, 'https://p3-reading.byteimg.com/avatar.jpg');
+    assert.equal(profileEvents.length, 0);
+
+    const del = await restored.deleteHistory(['7000000000000000055']);
+    assert.equal(del.success, true);
+    assert.equal(deleteAttempts, 2);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

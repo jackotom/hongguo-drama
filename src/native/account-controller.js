@@ -65,6 +65,7 @@ function createAccountController({
         filePath: path.join(app.getPath('userData'), 'account-session.bin'), safeStorage,
         webRequest: webRequest,
         onProgress: progress => send('account-progress', progress),
+        onProfileUpdated: account => send('account-updated', { signedIn: true, profileOnly: true, account }),
         onAccountExpired: () => {
           clearCookies().catch(error => console.warn('[Account] 清除登录 Cookie 失败:', safeMessage(error)));
           send('account-updated', { signedIn: false });

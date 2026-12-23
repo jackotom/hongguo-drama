@@ -2096,5 +2096,11 @@
   "弹幕下载提交失败": "Failed to start danmaku download",
   "操作失败": "Action failed",
   "取消失败": "Failed to cancel",
-  "导出失败": "Export failed"
+  "导出失败": "Export failed",
+  "当前已开启“纯刷剧模式”，热播推荐、沉浸刷剧与红果账号入口已隐藏；关闭上方“纯刷剧模式”即可恢复显示。": "Pure Watch Mode is currently on, hiding Trending, Immersive Feed, and Hongguo Account. Turn off Pure Watch Mode above to restore them.",
+  "《{0}》在红果账号云端也有观看记录，是否同时删除云端记录？（点“取消”仅移除本机记录）": "“{0}” also exists in your Hongguo cloud watch history. Delete the cloud record as well? (Click Cancel to remove only the local record.)",
+  "已移除《{0}》的本机与红果云端观看记录，视频文件不受影响。": "Removed both local and Hongguo cloud watch history for “{0}”. Video files are unaffected.",
+  "已移除《{0}》的本机观看记录；云端记录未确认删除：{1}": "Removed local watch history for “{0}”; cloud deletion could not be confirmed: {1}",
+  "已移除《{0}》的本机观看记录；云端记录删除失败：{1}": "Removed local watch history for “{0}”; cloud deletion failed: {1}",
+  "请稍后在红果账号页重试": "Please try again later on the Hongguo Account page"
 }

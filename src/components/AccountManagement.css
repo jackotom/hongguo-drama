@@ -53,7 +53,8 @@
 .account-mfa-row code { flex: 1 1 180px; padding: 6px 10px; border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; user-select: all; overflow-wrap: anywhere; }
 .account-card { padding: 24px 28px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .account-identity { display: flex; align-items: center; gap: 12px; }
-.account-avatar { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.account-avatar { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--accent-soft); color: var(--accent); }
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .account-identity strong { display: block; font-size: 17px; }
 .account-identity p, .account-login-copy p, .account-page-status, .account-summary small { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
 .account-summary { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }

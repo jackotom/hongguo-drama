@@ -201,6 +201,9 @@ export default function SourcePackSettings() {
           <span className="source-order-copy">
             <strong>{label}</strong>
             <small>{t(sourceDetails[id]?.[1] || '')}</small>
+            {probe?.status === 'fail' && probe.error && (
+              <small className="source-order-probe-error" role="status">{t(probe.error)}</small>
+            )}
           </span>
           {isDisabled && <span className="source-order-disabled-tag">{t("已禁用")}</span>}
           <span className="source-order-actions">

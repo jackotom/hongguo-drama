@@ -352,17 +352,19 @@ function parseMessagesPage(payload, cleanCover) {
 
 function parseCreatorProfile(payload, cleanCover) {
   const data = assertOkCode(payload, '读取创作者主页失败') || {};
-  const user = data.user_info || data.profile || data;
-  const uid = validNumericId(user.user_id_str || user.user_id || data.user_id, 5, 30);
+  const ugc = data.ugc_user && typeof data.ugc_user === 'object' ? data.ugc_user : null;
+  const user = ugc?.base_info || ugc || data.user_info?.base_info || data.user_info || data.profile || data;
+  const relation = ugc?.user_relation && typeof ugc.user_relation === 'object' ? ugc.user_relation : {};
+  const uid = validNumericId(user.user_id_str || user.user_id || ugc?.user_id || data.user_id, 5, 30);
   if (!uid) throw new Error('未找到该创作者主页');
   return {
     userId: uid,
-    name: cleanText(user.name || user.screen_name || user.nickname || '红果创作者', 80),
-    avatar: cleanCover ? cleanCover(user.avatar_url || user.avatar || '') : '',
+    name: cleanText(user.user_name || user.name || user.screen_name || user.nickname || '红果创作者', 80),
+    avatar: cleanCover ? cleanCover(user.user_avatar || user.expand_user_avatar || user.avatar_url || user.avatar || '') : '',
     bio: cleanText(user.description || user.intro || user.signature || '', 300),
-    following: user.is_following === true || Number(user.follow_status) === 1 || Number(user.follow_status) === 2,
-    followersCount: Math.max(0, Number(user.followers_count ?? user.fans_count) || 0),
-    followingCount: Math.max(0, Number(user.followings_count ?? user.follow_count) || 0),
+    following: user.is_following === true || Number(user.follow_status ?? relation.relation_type) === 1 || Number(user.follow_status ?? relation.relation_type) === 2,
+    followersCount: Math.max(0, Number(user.followers_count ?? user.fans_count ?? relation.fans_num) || 0),
+    followingCount: Math.max(0, Number(user.followings_count ?? user.follow_count ?? relation.follow_num) || 0),
     likesCount: Math.max(0, Number(user.digg_count ?? user.likes_count) || 0),
   };
 }

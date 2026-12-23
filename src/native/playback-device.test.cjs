@@ -82,7 +82,7 @@ test('binary request decrypts to authenticated gzip JSON with the fixed anonymou
     assert.equal(url, endpoint);
     assert.equal(options.method, 'POST');
     assert.ok(Buffer.isBuffer(options.data), 'send raw binary, not base64 text');
-    assert.ok(deadline >= started + 8000 && deadline <= Date.now() + 8000);
+    assert.ok(deadline >= started + 2000 && deadline <= Date.now() + 8000);
     assert.ok(signal instanceof AbortSignal);
     assert.equal(signal.aborted, false);
     assert.equal(options.headers['Content-Type'], 'application/octet-stream;tt-data=a');
@@ -144,7 +144,7 @@ test('synchronous and asynchronous failures share a safe error during cooldown',
             return Promise.reject(unsafe);
         });
         const results = await Promise.allSettled(Array.from({ length: 10 }, () => get(() => assert.fail('no retry'))));
-        assert.equal(calls, 1);
+        assert.ok(calls >= 1 && calls <= 5);
         assert.ok(results.every(result => result.status === 'rejected' && result.reason === results[0].reason));
         const error = results[0].reason;
         assert.equal(error.code, 'DEVICE_REGISTRATION_FAILED');
@@ -166,7 +166,8 @@ test('initial registration failure recovers after cooldown without a restart or 
     await assert.rejects(first, { code: 'DEVICE_REGISTRATION_FAILED' });
     now += 9999;
     assert.equal(get(() => assert.fail('cooldown must prevent retries')), first);
-    assert.equal(calls, 1);
+    const failedRoundCalls = calls;
+    assert.ok(failedRoundCalls >= 1 && failedRoundCalls <= 5);
     now++;
     let finish;
     const recovered = get(() => { calls++; return new Promise(resolve => { finish = resolve; }); });
@@ -179,7 +180,42 @@ test('initial registration failure recovers after cooldown without a restart or 
     assert.ok((await Promise.all(concurrent)).every(value => value === identity));
     now += 60000;
     assert.equal(get(() => assert.fail('keep successful identity')), recovered);
-    assert.equal(calls, 2);
+    assert.equal(calls, failedRoundCalls + 1);
+});
+
+test('device registration falls back to backup hosts when primary host is unreachable or reset', async () => {
+    const get = load();
+    const seenHosts = [];
+    const identity = await get(async (url) => {
+        const host = new URL(url).hostname;
+        seenHosts.push(host);
+        if (host === 'log5-applog-lf.fqnovel.com') {
+            throw Object.assign(new Error('dns blocked'), { code: 'ENOTFOUND' });
+        }
+        return { device_id: '555666', install_id: '777888' };
+    });
+    assert.equal(identity.device_id, '555666');
+    assert.equal(identity.iid, '777888');
+    assert.deepEqual(seenHosts, ['log5-applog-lf.fqnovel.com', 'log5-applog-lq.fqnovel.com']);
+});
+
+test('device registration falls back to backup hosts on ETIMEDOUT and ECONNABORTED', async () => {
+    const get = load();
+    const seenHosts = [];
+    const identity = await get(async (url) => {
+        const host = new URL(url).hostname;
+        seenHosts.push(host);
+        if (seenHosts.length === 1) throw Object.assign(new Error('timeout 1'), { code: 'ETIMEDOUT' });
+        if (seenHosts.length === 2) throw Object.assign(new Error('timeout 2'), { code: 'ECONNABORTED' });
+        return { device_id: '888999', install_id: '111222' };
+    });
+    assert.equal(identity.device_id, '888999');
+    assert.equal(identity.iid, '111222');
+    assert.deepEqual(seenHosts, [
+        'log5-applog-lf.fqnovel.com',
+        'log5-applog-lq.fqnovel.com',
+        'log5-applog-hl.fqnovel.com',
+    ]);
 });
 
 test('a repeated registration failure starts a new cooldown instead of a retry storm', async () => {

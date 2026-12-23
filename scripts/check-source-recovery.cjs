@@ -10,7 +10,13 @@ function appRoute(config) {
   const url = new URL(config.url);
   if (url.pathname === '/service/2/device_register/') {
     assert.equal(config.method, 'POST');
-    assert.equal(url.hostname, 'log5-applog-lf.fqnovel.com');
+    assert.ok([
+      'log5-applog-lf.fqnovel.com',
+      'log5-applog-lq.fqnovel.com',
+      'log5-applog-hl.fqnovel.com',
+      'log3-applog-lf.fqnovel.com',
+      'log.snssdk.com',
+    ].includes(url.hostname));
     return 'registration';
   }
   if (url.pathname === '/novel/player/multi_video_model/preload/v1') {

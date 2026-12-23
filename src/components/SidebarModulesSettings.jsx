@@ -65,7 +65,11 @@ export default function SidebarModulesSettings({ pureWatchMode = false }) {
           );
         })}
       </div>
-      <p className="settings-hint">{t('自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。')}</p>
+      <p className="settings-hint">
+        {pureWatchMode
+          ? t('当前已开启“纯刷剧模式”，热播推荐、沉浸刷剧与红果账号入口已隐藏；关闭上方“纯刷剧模式”即可恢复显示。')
+          : t('自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。')}
+      </p>
     </div>
   );
 }

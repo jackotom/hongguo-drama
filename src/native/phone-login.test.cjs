@@ -223,6 +223,7 @@ test('loginWithSms handles upsms MFA challenge, pending 1045, and retry sign-in'
     filePath: path.join(root, 'account-session.bin'),
     safeStorage: fakeEncryption(),
     identityRequest: async () => IDENTITY,
+    accountRequest: async () => ({ code: 0, message: 'success', data: {} }),
     passportRequest: async (url, options) => {
       step++;
       const body = options.body?.toString('utf8') || '';
@@ -305,6 +306,7 @@ test('loginWithSms preserves 19-digit user_id precision against user_id_str', as
     filePath: path.join(root, 'account-session.bin'),
     safeStorage: fakeEncryption(),
     identityRequest: async () => IDENTITY,
+    accountRequest: async () => ({ code: 0, message: 'success', data: {} }),
     passportRequest: async () => ({
       status: 200,
       headers: { 'set-cookie': ['sessionid=sess_int64; Path=/'], 'x-tt-token': 'tok_int64' },

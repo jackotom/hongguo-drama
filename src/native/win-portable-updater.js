@@ -191,29 +191,79 @@ function hasPeHeader(filePath) {
   }
 }
 
+function resolveWindowsPowerShell(env = process.env) {
+  const root = String(env?.SystemRoot || env?.WINDIR || '').trim();
+  if (root) {
+    const full = path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    try {
+      if (fs.existsSync(full)) return full;
+    } catch {}
+  }
+  return 'powershell.exe';
+}
+
+function resolveWindowsCmd(env = process.env) {
+  const comSpec = String(env?.ComSpec || env?.COMSPEC || '').trim();
+  if (comSpec) {
+    try {
+      if (fs.existsSync(comSpec)) return comSpec;
+    } catch {}
+  }
+  const root = String(env?.SystemRoot || env?.WINDIR || '').trim();
+  if (root) {
+    const full = path.win32.join(root, 'System32', 'cmd.exe');
+    try {
+      if (fs.existsSync(full)) return full;
+    } catch {}
+  }
+  return 'cmd.exe';
+}
+
 function buildWindowsReplaceScript() {
   return [
     "$ErrorActionPreference = 'Stop'",
     '$oldPid = [int]$env:HG_OLD_PID',
+    '$parentPid = 0',
+    'if ($env:HG_PARENT_PID -match "^\\d+$") { $parentPid = [int]$env:HG_PARENT_PID }',
     '$target = $env:HG_TARGET_EXE',
     '$staged = $env:HG_STAGED_EXE',
     '$backup = $env:HG_BACKUP_EXE',
     '$relaunch = $env:HG_RELAUNCH',
     '$scriptSelf = $MyInvocation.MyCommand.Path',
     '$targetDir = Split-Path -Parent $target',
+    '$targetNorm = if ($target) { $target.ToLowerInvariant() } else { "" }',
     'try {',
-    '  for ($i = 0; $i -lt 150; $i++) {',
+    '  for ($i = 0; $i -lt 300; $i++) {',
     '    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }',
     '    Start-Sleep -Milliseconds 200',
     '  }',
     '  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { exit 1 }',
+    '  if ($parentPid -gt 0 -and $parentPid -ne $oldPid) {',
+    '    for ($i = 0; $i -lt 300; $i++) {',
+    '      $p = Get-Process -Id $parentPid -ErrorAction SilentlyContinue',
+    '      if (-not $p) { break }',
+    '      $pPath = ""',
+    '      try { $pPath = $p.Path } catch {}',
+    '      if ($pPath -and $targetNorm -and $pPath.ToLowerInvariant() -ne $targetNorm) { break }',
+    '      Start-Sleep -Milliseconds 200',
+    '    }',
+    '  }',
+    '  if ($targetNorm) {',
+    '    for ($i = 0; $i -lt 300; $i++) {',
+    '      $holding = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {',
+    '        try { $_.Path -and $_.Path.ToLowerInvariant() -eq $targetNorm } catch { $false }',
+    '      })',
+    '      if ($holding.Count -eq 0) { break }',
+    '      Start-Sleep -Milliseconds 200',
+    '    }',
+    '  }',
     '  if (-not (Test-Path -LiteralPath $staged)) { exit 1 }',
     '  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }',
     '  $movedOriginal = $false',
     '  try {',
     '    if (Test-Path -LiteralPath $target) {',
     '      $backupOk = $false',
-    '      for ($r = 0; $r -lt 40; $r++) {',
+    '      for ($r = 0; $r -lt 180; $r++) {',
     '        try {',
     '          Move-Item -LiteralPath $target -Destination $backup -Force',
     '          $backupOk = $true',
@@ -226,13 +276,20 @@ function buildWindowsReplaceScript() {
     '      $movedOriginal = $true',
     '    }',
     '    $replaceOk = $false',
-    '    for ($r = 0; $r -lt 12; $r++) {',
+    '    for ($r = 0; $r -lt 180; $r++) {',
     '      try {',
     '        Move-Item -LiteralPath $staged -Destination $target -Force',
     '        $replaceOk = $true',
     '        break',
     '      } catch {',
-    '        Start-Sleep -Milliseconds 250',
+    '        try {',
+    '          Copy-Item -LiteralPath $staged -Destination $target -Force',
+    '          Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue',
+    '          $replaceOk = $true',
+    '          break',
+    '        } catch {',
+    '          Start-Sleep -Milliseconds 250',
+    '        }',
     '      }',
     '    }',
     '    if (-not $replaceOk) { throw "Failed to place new portable exe" }',
@@ -243,12 +300,12 @@ function buildWindowsReplaceScript() {
     '    exit 1',
     '  }',
     '  if (Test-Path -LiteralPath $backup) {',
-    '    for ($r = 0; $r -lt 8; $r++) {',
+    '    for ($r = 0; $r -lt 10; $r++) {',
     '      try {',
     '        Remove-Item -LiteralPath $backup -Force -ErrorAction Stop',
     '        break',
     '      } catch {',
-    '        Start-Sleep -Milliseconds 200',
+    '        Start-Sleep -Milliseconds 250',
     '      }',
     '    }',
     '  }',
@@ -257,11 +314,23 @@ function buildWindowsReplaceScript() {
     '    Remove-Item Env:PORTABLE_EXECUTABLE_DIR -ErrorAction SilentlyContinue',
     '    Remove-Item Env:PORTABLE_EXECUTABLE_APP_FILENAME -ErrorAction SilentlyContinue',
     '    Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
-    '    Start-Sleep -Milliseconds 300',
+    '    Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_OLD_PID -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_PARENT_PID -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_TARGET_EXE -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_TARGET_DIR -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_STAGED_EXE -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_BACKUP_EXE -ErrorAction SilentlyContinue',
+    '    Remove-Item Env:HG_RELAUNCH -ErrorAction SilentlyContinue',
+    '    Start-Sleep -Milliseconds 500',
     '    try {',
     '      Start-Process -FilePath $target -WorkingDirectory $targetDir',
     '    } catch {',
-    '      try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "/D", $targetDir, $target) -WindowStyle Hidden } catch {}',
+    '      try {',
+    '        Start-Process -FilePath "explorer.exe" -ArgumentList @($target)',
+    '      } catch {',
+    '        try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "/D", $targetDir, $target) -WindowStyle Hidden } catch {}',
+    '      }',
     '    }',
     '  }',
     '} finally {',
@@ -269,6 +338,80 @@ function buildWindowsReplaceScript() {
     '    Remove-Item -LiteralPath $scriptSelf -Force -ErrorAction SilentlyContinue',
     '  }',
     '}',
+    '',
+  ].join('\r\n');
+}
+
+function buildWindowsReplaceCmdScript() {
+  return [
+    '@echo off',
+    'setlocal EnableExtensions',
+    'set /a WAIT_COUNT=0',
+    ':wait_old',
+    'tasklist /FI "PID eq %HG_OLD_PID%" 2>nul | find "%HG_OLD_PID%" >nul',
+    'if not errorlevel 1 (',
+    '  set /a WAIT_COUNT+=1',
+    '  if %WAIT_COUNT% GEQ 60 goto cleanup',
+    '  ping -n 2 127.0.0.1 >nul',
+    '  goto wait_old',
+    ')',
+    'if not defined HG_PARENT_PID goto wait_done',
+    'if "%HG_PARENT_PID%"=="0" goto wait_done',
+    'if "%HG_PARENT_PID%"=="%HG_OLD_PID%" goto wait_done',
+    'set /a WAIT_PARENT=0',
+    ':wait_parent',
+    'tasklist /FI "PID eq %HG_PARENT_PID%" 2>nul | find "%HG_PARENT_PID%" >nul',
+    'if not errorlevel 1 (',
+    '  set /a WAIT_PARENT+=1',
+    '  if %WAIT_PARENT% GEQ 45 goto wait_done',
+    '  ping -n 2 127.0.0.1 >nul',
+    '  goto wait_parent',
+    ')',
+    ':wait_done',
+    'if not exist "%HG_STAGED_EXE%" goto cleanup',
+    'if exist "%HG_BACKUP_EXE%" del /f /q "%HG_BACKUP_EXE%" >nul 2>nul',
+    'set MOVED_OLD=0',
+    'if not exist "%HG_TARGET_EXE%" goto move_new',
+    'set /a TRY_OLD=0',
+    ':move_old',
+    'move /y "%HG_TARGET_EXE%" "%HG_BACKUP_EXE%" >nul 2>nul',
+    'if not errorlevel 1 (',
+    '  set MOVED_OLD=1',
+    '  goto move_new',
+    ')',
+    'set /a TRY_OLD+=1',
+    'if %TRY_OLD% GEQ 45 goto cleanup',
+    'ping -n 2 127.0.0.1 >nul',
+    'goto move_old',
+    ':move_new',
+    'set /a TRY_NEW=0',
+    ':move_new_loop',
+    'move /y "%HG_STAGED_EXE%" "%HG_TARGET_EXE%" >nul 2>nul',
+    'if not errorlevel 1 goto replaced',
+    'copy /y "%HG_STAGED_EXE%" "%HG_TARGET_EXE%" >nul 2>nul',
+    'if not errorlevel 1 (',
+    '  del /f /q "%HG_STAGED_EXE%" >nul 2>nul',
+    '  goto replaced',
+    ')',
+    'set /a TRY_NEW+=1',
+    'if %TRY_NEW% GEQ 45 goto rollback',
+    'ping -n 2 127.0.0.1 >nul',
+    'goto move_new_loop',
+    ':rollback',
+    'if "%MOVED_OLD%"=="1" if exist "%HG_BACKUP_EXE%" if not exist "%HG_TARGET_EXE%" move /y "%HG_BACKUP_EXE%" "%HG_TARGET_EXE%" >nul 2>nul',
+    'goto cleanup',
+    ':replaced',
+    'if exist "%HG_BACKUP_EXE%" del /f /q "%HG_BACKUP_EXE%" >nul 2>nul',
+    'if not "%HG_RELAUNCH%"=="1" goto cleanup',
+    'set "PORTABLE_EXECUTABLE_FILE="',
+    'set "PORTABLE_EXECUTABLE_DIR="',
+    'set "PORTABLE_EXECUTABLE_APP_FILENAME="',
+    'set "ELECTRON_RUN_AS_NODE="',
+    'set "NODE_OPTIONS="',
+    'ping -n 2 127.0.0.1 >nul',
+    'start "" /D "%HG_TARGET_DIR%" "%HG_TARGET_EXE%"',
+    ':cleanup',
+    'del /f /q "%~f0" >nul 2>nul',
     '',
   ].join('\r\n');
 }
@@ -282,6 +425,7 @@ function createWinPortableUpdater({
   emit,
   env = process.env,
   pid = process.pid,
+  ppid = process.ppid,
   platform = process.platform,
   quitApp = () => {},
   spawnProcess = spawn,
@@ -427,6 +571,13 @@ function createWinPortableUpdater({
         } catch {
           throw safeError('便携版所在目录没有写入权限，请移动到可写目录后重试，或前往发布页手动更新。');
         }
+        try {
+          for (const name of fs.readdirSync(targetDir)) {
+            if (/^\.hongguo-update-\d+-\d+\.(?:part|new\.exe)$/i.test(name)) {
+              cleanupFile(path.join(targetDir, name));
+            }
+          }
+        } catch {}
         partPath = path.join(targetDir, `.hongguo-update-${pid}-${request}.part`);
         const readyPath = path.join(targetDir, `.hongguo-update-${pid}-${request}.new.exe`);
         cleanupFile(partPath);
@@ -568,29 +719,107 @@ function createWinPortableUpdater({
     update({ status: 'installing', error: '' });
     try {
       const backupExe = `${targetExe}.old-${pid}.exe`;
-      const scriptPath = path.join(tempDir, `hongguo-portable-replace-${pid}-${Date.now()}.ps1`);
+      const targetDir = path.dirname(targetExe);
+      const stamp = Date.now();
+      const scriptPath = path.join(tempDir, `hongguo-portable-replace-${pid}-${stamp}.ps1`);
       fs.writeFileSync(scriptPath, `\uFEFF${buildWindowsReplaceScript()}`, 'utf8');
-      const child = spawnProcess('powershell.exe', [
+      const helperEnv = {
+        ...env,
+        HG_OLD_PID: String(pid),
+        HG_PARENT_PID: Number.isInteger(ppid) && ppid > 0 && ppid !== pid ? String(ppid) : '',
+        HG_TARGET_EXE: targetExe,
+        HG_TARGET_DIR: targetDir,
+        HG_STAGED_EXE: stagedFile,
+        HG_BACKUP_EXE: backupExe,
+        HG_RELAUNCH: relaunch ? '1' : '0',
+      };
+      const spawnOpts = {
+        cwd: tempDir,
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+        env: helperEnv,
+      };
+      let quitScheduled = false;
+      const scheduleQuit = () => {
+        if (quitScheduled) return;
+        quitScheduled = true;
+        setImmediate(() => quitApp());
+      };
+      const spawnCmdFallback = () => {
+        cleanupFile(scriptPath);
+        const cmdScriptPath = path.join(tempDir, `hongguo-portable-replace-${pid}-${stamp}.cmd`);
+        try {
+          fs.writeFileSync(cmdScriptPath, buildWindowsReplaceCmdScript(), 'ascii');
+          const fallbackChild = spawnProcess(resolveWindowsCmd(env), ['/d', '/c', cmdScriptPath], spawnOpts);
+          if (typeof fallbackChild?.once === 'function') {
+            let fallbackSettled = false;
+            const fallbackTimer = setTimeout(() => {
+              if (!fallbackSettled) {
+                fallbackSettled = true;
+                scheduleQuit();
+              }
+            }, 150);
+            fallbackTimer.unref?.();
+            fallbackChild.once('spawn', () => {
+              clearTimeout(fallbackTimer);
+              if (!fallbackSettled) {
+                fallbackSettled = true;
+                scheduleQuit();
+              }
+            });
+            fallbackChild.once('error', () => {
+              clearTimeout(fallbackTimer);
+              if (!fallbackSettled) {
+                fallbackSettled = true;
+                cleanupFile(cmdScriptPath);
+                update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
+              }
+            });
+          } else {
+            scheduleQuit();
+          }
+          fallbackChild?.unref?.();
+        } catch (_) {
+          cleanupFile(cmdScriptPath);
+          update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
+        }
+      };
+
+      const child = spawnProcess(resolveWindowsPowerShell(env), [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy', 'Bypass',
         '-WindowStyle', 'Hidden',
         '-File', scriptPath,
-      ], {
-        detached: true,
-        windowsHide: true,
-        stdio: 'ignore',
-        env: {
-          ...env,
-          HG_OLD_PID: String(pid),
-          HG_TARGET_EXE: targetExe,
-          HG_STAGED_EXE: stagedFile,
-          HG_BACKUP_EXE: backupExe,
-          HG_RELAUNCH: relaunch ? '1' : '0',
-        },
-      });
-      child.unref?.();
-      setImmediate(() => quitApp());
+      ], spawnOpts);
+      if (typeof child?.once === 'function') {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            scheduleQuit();
+          }
+        }, 150);
+        timer.unref?.();
+        child.once('spawn', () => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            scheduleQuit();
+          }
+        });
+        child.once('error', () => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            spawnCmdFallback();
+          }
+        });
+      } else {
+        scheduleQuit();
+      }
+      child?.unref?.();
       return { success: true, state: getState() };
     } catch (_) {
       update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
@@ -614,5 +843,6 @@ module.exports = {
   hasPeHeader,
   assertAllowedRedirect,
   buildWindowsReplaceScript,
+  buildWindowsReplaceCmdScript,
   createWinPortableUpdater,
 };

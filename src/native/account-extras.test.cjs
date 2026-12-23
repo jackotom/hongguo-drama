@@ -137,6 +137,22 @@ test('response parsers normalize likes, reservations, unread messages, and creat
   assert.equal(creator.name, '创作者甲');
   assert.equal(creator.following, true);
 
+  const ugcCreator = parseCreatorProfile({
+    code: 0,
+    data: {
+      ugc_user: {
+        user_id: '654321',
+        base_info: { user_name: '创作者乙', user_avatar: 'https://p26.douyinpic.com/avatar.jpg' },
+        user_relation: { fans_num: 88, follow_num: 12, relation_type: 1 },
+      },
+    },
+  }, url => url);
+  assert.equal(ugcCreator.userId, '654321');
+  assert.equal(ugcCreator.name, '创作者乙');
+  assert.equal(ugcCreator.avatar, 'https://p26.douyinpic.com/avatar.jpg');
+  assert.equal(ugcCreator.followersCount, 88);
+  assert.equal(ugcCreator.following, true);
+
   const works = parseCreatorWorks({
     code: 0,
     data: { data_list: [{ series_id_str: '7412345678901234567', series_title: '代表作', episode_cnt: 80 }] },

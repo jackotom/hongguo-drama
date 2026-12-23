@@ -123,8 +123,10 @@ test('createWinPortableUpdater downloads, verifies SHA-256 + PE header, and spaw
     assert.equal(spawned?.cmd, 'powershell.exe');
     assert.equal(spawned?.opts?.env?.HG_TARGET_EXE, path.win32.resolve(fakeExePath));
     assert.equal(spawned?.opts?.env?.HG_OLD_PID, '43210');
+    assert.equal(spawned?.opts?.cwd, tmpDir);
     assert.ok(fs.existsSync(spawned.args.at(-1)));
     assert.match(buildWindowsReplaceScript(), /Move-Item -LiteralPath \$target -Destination \$backup/);
+    assert.match(buildWindowsReplaceScript(), /HG_PARENT_PID/);
     assert.match(buildWindowsReplaceScript(), /Remove-Item Env:PORTABLE_EXECUTABLE_FILE/);
     assert.match(buildWindowsReplaceScript(), /Start-Process -FilePath \$target -WorkingDirectory \$targetDir/);
     assert.equal(spawned?.opts?.windowsHide, true);
@@ -132,6 +134,83 @@ test('createWinPortableUpdater downloads, verifies SHA-256 + PE header, and spaw
     assert.equal(quitCalled, true);
     assert.ok(states.includes('downloaded'));
     assert.ok(states.includes('installing'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('createWinPortableUpdater falls back to cmd.exe helper when PowerShell fails to spawn', async () => {
+  const { EventEmitter } = require('node:events');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-win-portable-fallback-'));
+  try {
+    const fakeExePath = path.join(tmpDir, 'hongguo.exe');
+    fs.writeFileSync(fakeExePath, Buffer.from('MZold-binary'));
+    const payload = Buffer.concat([Buffer.from('MZ'), Buffer.from('new-portable-fallback-content')]);
+    const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
+
+    const spawns = [];
+    let quitCalled = false;
+    const axios = {
+      async get(url, opts = {}) {
+        if (url.includes('/releases/tags/v10.0.2')) {
+          return {
+            data: {
+              tag_name: 'v10.0.2',
+              draft: false,
+              prerelease: false,
+              assets: [
+                { name: '红果短剧-10.0.2-便携版.exe', size: payload.length, browser_download_url: 'https://github.com/jackotom/hongguo-drama/releases/download/v10.0.2/portable.exe' },
+                { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/jackotom/hongguo-drama/releases/download/v10.0.2/SHA256SUMS.txt' },
+              ],
+            },
+          };
+        }
+        if (url.endsWith('SHA256SUMS.txt')) return { data: `${sha256}  红果短剧-10.0.2-便携版.exe\n` };
+        if (opts.responseType === 'stream') {
+          return { headers: { 'content-length': String(payload.length) }, data: Readable.from([payload]) };
+        }
+        throw new Error(`unexpected url ${url}`);
+      },
+    };
+
+    const updater = createWinPortableUpdater({
+      axios,
+      currentVersion: '10.0.1',
+      isEnabled: () => true,
+      installBlocker: () => '',
+      emit: () => {},
+      env: { PORTABLE_EXECUTABLE_FILE: fakeExePath },
+      pid: 43210,
+      ppid: 12345,
+      platform: 'win32',
+      tempDir: tmpDir,
+      quitApp: () => { quitCalled = true; },
+      spawnProcess: (cmd, args, opts) => {
+        const ee = new EventEmitter();
+        ee.unref = () => {};
+        spawns.push({ cmd, args, opts });
+        if (spawns.length === 1) {
+          queueMicrotask(() => ee.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' })));
+        } else {
+          queueMicrotask(() => ee.emit('spawn'));
+        }
+        return ee;
+      },
+    });
+
+    const dl = await updater.download('10.0.2');
+    assert.equal(dl.success, true);
+    const inst = updater.install();
+    assert.equal(inst.success, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(spawns.length, 2);
+    assert.equal(spawns[0].opts.env.HG_PARENT_PID, '12345');
+    assert.equal(spawns[0].opts.cwd, tmpDir);
+    assert.match(spawns[1].cmd, /cmd\.exe$/i);
+    assert.equal(spawns[1].args[0], '/d');
+    assert.equal(spawns[1].args[1], '/c');
+    assert.ok(fs.existsSync(spawns[1].args[2]));
+    assert.equal(quitCalled, true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -25,11 +25,12 @@ const cache = new Map();
 const pending = new Map();
 
 class HongguoSearchError extends Error {
-  constructor(message, kind, { fallback = false, cause } = {}) {
+  constructor(message, kind, { fallback = false, noRetry = false, cause } = {}) {
     super(message, cause ? { cause } : undefined);
     this.name = 'HongguoSearchError';
     this.kind = kind; // timeout | upstream | format | input
     this.fallback = fallback;
+    this.noRetry = noRetry === true;
   }
 }
 
@@ -288,7 +289,7 @@ async function searchHongguo(keyword, options = {}) {
         lastError = error instanceof HongguoSearchError
           ? error
           : new HongguoSearchError(`搜索失败：${error?.message || '未知错误'}`, 'upstream', { cause: error });
-        if (lastError.fallback || attempt === retries) break;
+        if (lastError.fallback || lastError.noRetry || attempt === retries) break;
         await delay(RETRY_DELAY_MS * (attempt + 1));
       }
     }

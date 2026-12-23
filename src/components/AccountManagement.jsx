@@ -33,6 +33,7 @@ function readSavedRegionCode() {
 export default function AccountManagement({ active = true, opening = '', onPlay, onNavigate }) {
   useLanguage();
   const [account, setAccount] = useState(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [progress, setProgress] = useState(null);
   const [rows, setRows] = useState([]);
   const [query, setQuery] = useState('');
@@ -100,6 +101,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const result = await window.electronAPI.getAccountHistory?.({ refresh });
       if (version !== historyRequest.current) return;
       if (!result?.success) throw new Error(result?.error || 'APP 观看记录加载失败');
+      if (result.signedIn && result.account) setAccount(result.account);
       const nextRows = result.signedIn ? result.results || [] : [];
       setRows(nextRows);
       const validIds = new Set(nextRows.map(row => row.series_id));
@@ -678,6 +680,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   useEffect(() => window.electronAPI.onAccountUpdated?.(result => {
     if (!active) return;
     if (result?.error) setError(result.error);
+    else if (result?.profileOnly && result.account) setAccount(result.account);
     else load();
   }), [active]);
   useEffect(() => {
@@ -696,6 +699,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     clearInterval(cooldownTimer.current);
   }, []);
 
+  useEffect(() => { setAvatarFailed(false); }, [account?.avatar, account?.id]);
+
   if (loading) return <div className="account-page"><p role="status">{t("正在读取红果账号…")}</p></div>;
 
   return <div className="account-page">
@@ -706,7 +711,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
           <div><h2>{t("红果账号")}</h2><p>{t("账号、观看记录、本机收藏与官方收藏统一管理。")}</p></div>
         </div>
         {account && <div className="account-profile-summary">
-          <span className="account-avatar"><User size={24} /></span>
+          <span className="account-avatar">
+            {account.avatar && !avatarFailed
+              ? <img src={account.avatar} alt="" referrerPolicy="no-referrer" onError={() => setAvatarFailed(true)} />
+              : <User size={24} />}
+          </span>
           <div className="account-profile-id">
             <strong>{account.nickname}</strong>
             <small>{t("已登录红果账号")}</small>

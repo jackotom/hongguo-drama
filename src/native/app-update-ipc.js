@@ -88,6 +88,7 @@ function registerAppUpdateIpc({
           emit: state => sendToRenderer('app-update-state', state),
           env: proc.env,
           pid: proc.pid,
+          ppid: proc.ppid,
           platform: proc.platform,
           quitApp: () => app.quit(),
         });
