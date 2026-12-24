@@ -214,6 +214,12 @@ class Storage {
     try { this.save(); } catch (error) { this.tasks = prev; throw error; }
     return removed;
   }
+  restoreMany(tasks) {
+    if (!tasks.length) return;
+    const prev = [...this.tasks];
+    for (const task of tasks) if (!this.tasks.includes(task)) this.tasks.push(task);
+    try { this.save(); } catch (error) { this.tasks = prev; throw error; }
+  }
   restore(task, index) { this.tasks.splice(index, 0, task); try { this.save(); } catch (error) { this.tasks.splice(index, 1); throw error; } }
   bulkStatus(tasks, status, error = '', queuePaused = this.queuePaused) {
     if (!tasks.length && queuePaused === this.queuePaused) return;

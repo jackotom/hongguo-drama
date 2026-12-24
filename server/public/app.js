@@ -557,12 +557,13 @@ async function taskAction(id, action, button) {
   } finally { button.disabled = false; }
 }
 let deleteTargets = [];
+let deletingBusy = false;
 function updateDeleteConfirmLabel() {
   $('delete-confirm').textContent = $('delete-file').checked ? '确认删除记录和视频' : '确认移除记录';
 }
 function openDeleteDialog(tasks) {
   const list = Array.isArray(tasks) ? tasks : [tasks];
-  if (!list.length) return;
+  if (!list.length || deletingBusy) return;
   deleteTargets = list;
   const isBatch = list.length > 1;
   const withFiles = list.filter(task => task.status === 'completed' && task.file);
@@ -579,9 +580,15 @@ function openDeleteDialog(tasks) {
   }
   $('delete-file').checked = false;
   $('delete-file').disabled = withFiles.length === 0;
+  $('delete-cancel').disabled = false;
+  $('delete-confirm').disabled = false;
+  $('delete-progress-wrap').hidden = true;
+  $('delete-progress-bar').value = 0;
+  $('delete-progress-text').textContent = '';
   updateDeleteConfirmLabel();
   $('delete-dialog').showModal();
 }
+$('delete-dialog').addEventListener('cancel', (event) => { if (deletingBusy) event.preventDefault(); });
 $('delete-file').addEventListener('change', updateDeleteConfirmLabel);
 $('delete-selected').addEventListener('click', () => {
   const targets = state.tasks.filter(task => state.merging.has(task.id));
@@ -589,35 +596,77 @@ $('delete-selected').addEventListener('click', () => {
   if (targets.length > 1000) { notice('一次最多删除 1000 个任务，请先按剧集筛选。', true); return; }
   openDeleteDialog(targets);
 });
-$('delete-cancel').addEventListener('click', () => { deleteTargets = []; $('delete-dialog').close(); });
+$('delete-cancel').addEventListener('click', () => { if (deletingBusy) return; deleteTargets = []; $('delete-dialog').close(); });
 $('delete-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!deleteTargets.length || $('delete-confirm').disabled) return;
-  const targets = deleteTargets;
+  if (!deleteTargets.length || deletingBusy) return;
+  const targets = [...deleteTargets];
   const deleteFile = $('delete-file').checked;
+  const session = state.session;
+  deletingBusy = true;
   $('delete-confirm').disabled = true;
+  $('delete-cancel').disabled = true;
+  $('delete-file').disabled = true;
+  $('delete-confirm').textContent = '正在删除…';
   try {
     if (targets.length === 1) {
       const task = targets[0];
       const result = await api(`/tasks/${encodeURIComponent(task.id)}/delete`, { deleteFile });
+      if (session !== state.session) return;
       state.merging.delete(task.id);
       state.tasks = state.tasks.filter(item => item.id !== task.id);
       $('delete-dialog').close();
       notice(result.fileDeleted ? '任务记录和 NAS 视频文件已删除。' : '任务记录已移除，NAS 视频文件保留。');
     } else {
-      const result = await api('/tasks/delete-batch', { taskIds: targets.map(task => task.id), deleteFile });
-      const skipped = new Set(result.skipped || []);
-      for (const task of targets) if (!skipped.has(task.id)) state.merging.delete(task.id);
+      const chunkSize = 200;
+      let totalCount = 0, totalFiles = 0, processed = 0;
+      const allSkipped = new Set();
+      const removedIds = new Set();
+      $('delete-progress-wrap').hidden = false;
+      $('delete-progress-bar').max = targets.length;
+      $('delete-progress-bar').value = 0;
+      $('delete-progress-text').textContent = `正在处理 0 / ${targets.length}…`;
+      for (let offset = 0; offset < targets.length; offset += chunkSize) {
+        const chunk = targets.slice(offset, offset + chunkSize);
+        const result = await api('/tasks/delete-batch', { taskIds: chunk.map(task => task.id), deleteFile });
+        if (session !== state.session) return;
+        const skipped = new Set(result.skipped || []);
+        for (const id of skipped) allSkipped.add(id);
+        for (const task of chunk) {
+          if (!skipped.has(task.id)) {
+            state.merging.delete(task.id);
+            removedIds.add(task.id);
+          }
+        }
+        totalCount += Number(result.count) || 0;
+        totalFiles += Number(result.filesDeleted) || 0;
+        processed += chunk.length;
+        $('delete-progress-bar').value = processed;
+        $('delete-progress-text').textContent = `已完成 ${processed} / ${targets.length}（已删 ${totalCount} 条）…`;
+      }
+      if (deleteFile) state.tasks = state.tasks.filter(item => !removedIds.has(item.id));
+      else for (const item of state.tasks) if (removedIds.has(item.id)) item.archived = true;
       $('delete-dialog').close();
       notice(deleteFile
-        ? `已删除 ${result.count} 条记录及 ${result.filesDeleted} 个 NAS 视频文件${skipped.size ? `，${skipped.size} 项因被未完成合并引用或文件异常而跳过` : ''}。`
-        : `已移除 ${result.count} 条记录，NAS 视频文件保留${skipped.size ? `，${skipped.size} 项已跳过` : ''}。`, skipped.size > 0);
+        ? `已删除 ${totalCount} 条记录及 ${totalFiles} 个 NAS 视频文件${allSkipped.size ? `，${allSkipped.size} 项因被未完成合并引用或文件异常而跳过` : ''}。`
+        : `已移除 ${totalCount} 条记录，NAS 视频文件保留${allSkipped.size ? `，${allSkipped.size} 项已跳过` : ''}。`, allSkipped.size > 0);
     }
     deleteTargets = [];
     renderTasks();
-    await refreshTasks();
-  } catch (error) { notice(error, true); $('delete-dialog').close(); }
-  finally { $('delete-confirm').disabled = false; }
+    refreshTasks();
+  } catch (error) {
+    if (session === state.session) {
+      notice(error, true);
+      $('delete-dialog').close();
+      refreshTasks();
+    }
+  } finally {
+    deletingBusy = false;
+    $('delete-confirm').disabled = false;
+    $('delete-cancel').disabled = false;
+    $('delete-progress-wrap').hidden = true;
+    updateDeleteConfirmLabel();
+  }
 });
 $('refresh-tasks').addEventListener('click', refreshTasks);
 for (const [id, route, label] of [['pause-all', 'pause-all', '暂停'], ['resume-all', 'resume-all', '恢复'], ['cancel-all', 'cancel-all', '取消']]) {

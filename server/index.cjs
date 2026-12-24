@@ -329,8 +329,7 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
           store.archiveMany(targets, true);
           send(200, { success: true, count: targets.length, filesDeleted: 0, archived: true, skipped }); return;
         }
-        let count = 0, filesDeleted = 0;
-        const skipped = [];
+        const eligible = [], skipped = [];
         for (const id of payload.taskIds) {
           const task = store.get(id);
           if (task.archived || ['queued', 'running'].includes(task.status) || controllerById.has(task.id) || task.status !== 'completed' || (task.type === 'download' && referenced.has(task.id))) {
@@ -342,17 +341,37 @@ function createApp({ token, dataRoot, downloadRoot, media = defaultMedia, search
             if (error.code === 'MOUNT_CHANGED') throw error;
             skipped.push(id); continue;
           }
-          const index = store.remove(task);
-          try {
-            store.artifact(task);
-            fs.unlinkSync(file);
-            count++; filesDeleted++;
-          } catch (error) {
-            try { store.restore(task, index); } catch { stopped = true; throw fail('视频删除失败且任务记录恢复失败，请检查存储并重启', 500); }
-            if (error.code === 'MOUNT_CHANGED') throw error;
-            skipped.push(id);
-          }
+          eligible.push({ task, file });
         }
+        if (!eligible.length) {
+          send(200, { success: true, count: 0, filesDeleted: 0, archived: false, skipped }); return;
+        }
+        store.removeMany(eligible.map(item => item.task));
+        let count = 0, filesDeleted = 0, nextIndex = 0, mountError = null;
+        const failedRestore = [];
+        const unlinkWorkers = Math.min(8, eligible.length);
+        await Promise.all(Array.from({ length: unlinkWorkers }, async () => {
+          while (!mountError && nextIndex < eligible.length) {
+            const item = eligible[nextIndex++];
+            try {
+              store.artifact(item.task);
+              await fs.promises.unlink(item.file);
+              count++; filesDeleted++;
+            } catch (error) {
+              failedRestore.push(item.task);
+              if (error.code === 'MOUNT_CHANGED') { mountError = error; break; }
+              skipped.push(item.task.id);
+            }
+          }
+        }));
+        if (mountError) {
+          while (nextIndex < eligible.length) failedRestore.push(eligible[nextIndex++].task);
+        }
+        if (failedRestore.length) {
+          try { store.restoreMany(failedRestore); }
+          catch { stopped = true; throw fail('视频删除失败且任务记录恢复失败，请检查存储并重启', 500); }
+        }
+        if (mountError) throw mountError;
         send(200, { success: true, count, filesDeleted, archived: false, skipped }); return;
       }
       if (route === '/api/tasks/recover-files') {

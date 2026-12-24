@@ -119,6 +119,9 @@ main { max-width: 1280px; min-height: 66vh; padding: 32px 36px 48px; margin: aut
 #delete-dialog h2, #delete-dialog p, #delete-dialog label { margin-bottom: 16px; }
 #delete-dialog label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 #delete-file { width: 18px; height: 18px; min-height: 18px; margin: 0; accent-color: var(--accent); }
+.delete-progress-wrap { margin: 12px 0 4px; }
+.delete-progress-wrap p { margin-bottom: 6px; color: #36332f; font-weight: 500; }
+.delete-progress-wrap progress { display: block; width: 100%; height: 6px; accent-color: var(--accent); border: none; border-radius: 3px; overflow: hidden; background: #eae6df; }
 #delete-dialog .task-toolbar { justify-content: flex-end; margin: 20px 0 0; }
 #retry-dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 24px; color: #252523; }
 #retry-dialog::backdrop { background: rgba(0, 0, 0, .4); }
