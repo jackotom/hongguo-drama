@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { gunzipSync } = require('node:zlib');
+const sourcePolicy = require('./source-policy');
 const {
   createHostPicker,
   createSpareDevicePool,
@@ -329,5 +331,78 @@ test('appRaceSource cools down EMPTY_RESPONSE batch routes so subsequent batch c
   const r2 = await race.fetchAppRacePlayUrl('302', { batchVids: ['302', '303'] });
   assert.equal(r2.raceRoute, 'video_tab');
   assert.equal(routesUsed[countBefore], 'video_tab', 'should skip cooling preload/player and start directly on video_tab');
+});
+
+test('source policy updates apply immediately to race order, fields, auth and cached models', async () => {
+  const calls = [];
+  const race = createAppRaceSource({
+    edgeHosts: ['api5-normal-sinfonlinea.fqnovel.com', 'api5-normal-sinfonlineb.fqnovel.com'],
+    preloadHosts: ['reading.snssdk.com'],
+    hedgeDelaysMs: [0, 5000, 5000],
+    registerPacingMs: 0,
+    registerDevice: async () => ({
+      device_id: '9001', iid: '9101', cdid: '00000000-0000-4000-8000-000000000009',
+    }),
+    requestJson: async (url, options) => {
+      calls.push({ url, method: options.method, headers: options.headers, body: options.data });
+      return { code: 0, data: { '1004': { '555': { video_model: { video_id: 'v555' } } } } };
+    },
+    resolveAppPlayModel: async (_model, vid) => ({
+      url: 'https://v.fqnovelvod.com/555.mp4',
+      codec: 'h264',
+      width: 1080,
+      height: 1920,
+      quality: '1080p',
+      vid,
+    }),
+  });
+  try {
+    sourcePolicy.setPolicy(sourcePolicy.normalizePolicy({
+      revision: 2,
+      routes: [
+        { id: 'video_tab', enabled: false }, { id: 'player_b', enabled: false },
+        { id: 'player_a', enabled: false }, { id: 'model_0', enabled: false },
+        { id: 'model_1', enabled: false }, { id: 'legacy', enabled: false },
+        {
+          id: 'preload_current', order: 0, auth: 'v5',
+          url: 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1',
+          values: { version_code: '75555', version_name: '7.5.5.55' },
+          body: { 'biz_param.device_level': 4 },
+        },
+      ],
+    }));
+    const first = await race.fetchAppRacePlayUrl('555');
+    assert.equal(first.raceRoute, 'preload_current');
+    const firstUrl = new URL(calls[0].url);
+    assert.equal(firstUrl.hostname, 'reading.snssdk.com');
+    assert.equal(firstUrl.searchParams.get('version_code'), '75555');
+    assert.equal(JSON.parse(gunzipSync(calls[0].body)).biz_param.device_level, 4);
+    assert.ok(calls[0].headers['x-medusa']);
+
+    sourcePolicy.setPolicy(sourcePolicy.normalizePolicy({
+      revision: 3,
+      routes: [
+        { id: 'preload_current', enabled: false },
+        { id: 'player_b', enabled: false }, { id: 'player_a', enabled: false },
+        { id: 'model_0', enabled: false }, { id: 'model_1', enabled: false },
+        { id: 'legacy', enabled: false },
+        {
+          id: 'video_tab', order: 0, auth: 'v5',
+          url: 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/',
+          values: { version_code: '76666', version_name: '7.6.6.66' },
+        },
+      ],
+    }));
+    const before = calls.length;
+    const second = await race.fetchAppRacePlayUrl('555');
+    assert.equal(second.raceRoute, 'video_tab');
+    assert.equal(second.raceBatchHit, undefined, 'policy revision change must invalidate cached models');
+    const secondUrl = new URL(calls[before].url);
+    assert.equal(secondUrl.pathname, '/reading/bookapi/video_tab/multi_video_model/v1/');
+    assert.equal(secondUrl.searchParams.get('version_code'), '76666');
+    assert.ok(calls[before].headers['x-medusa'], 'policy revision > 1 must activate current V5 video_tab auth');
+  } finally {
+    sourcePolicy.setPolicy(null);
+  }
 });
 

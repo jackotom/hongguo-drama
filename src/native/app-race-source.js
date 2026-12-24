@@ -3,6 +3,7 @@
 
 const appSource = require('./app-source');
 const playbackDevice = require('./playback-device');
+const sourcePolicy = require('./source-policy');
 const { abortError, throwIfAborted, boundedSignal, createAbortController } = require('./request-signal');
 
 const DEFAULT_EDGE_HOSTS = Object.freeze([
@@ -30,6 +31,20 @@ const PRELOAD_EDGE_HOSTS = Object.freeze([
 ]);
 
 const DEFAULT_ROUTE_KINDS = Object.freeze(['video_tab', 'preload', 'player', 'model']);
+const POLICY_RACE_ROUTES = Object.freeze([
+  { id: 'video_tab', order: 5, auth: 'player' },
+  { id: 'preload_current', order: 10, auth: 'v5' },
+  { id: 'player_b', order: 30, auth: 'v5' },
+  { id: 'player_a', order: 40, auth: 'v5' },
+  { id: 'model_0', order: 50, auth: 'v5' },
+  { id: 'model_1', order: 60, auth: 'v5' },
+  { id: 'legacy', order: 70, auth: 'player' },
+]);
+const POLICY_ROUTE_IDS = new Set(POLICY_RACE_ROUTES.map(route => route.id));
+const hostKindOf = kind => kind === 'preload' || kind === 'preload_current' ? 'preload' : 'player';
+const policyRouteIdOf = kind => POLICY_ROUTE_IDS.has(kind) ? kind : ({
+  preload: 'preload_current', player: 'player_b', model: 'model_0', legacy: 'legacy',
+}[kind] || 'video_tab');
 const DEFAULT_MAX_DEVICES = 5;
 const DEFAULT_HEDGE_DELAYS_MS = Object.freeze([0, 380, 950]);
 const DEFAULT_REGISTER_PACING_MS = 4000;
@@ -232,6 +247,7 @@ function createAppRaceSource({
   modelCacheMax = DEFAULT_MODEL_CACHE_MAX,
   now = () => Date.now(),
 } = {}) {
+  const useDynamicPolicy = routeKinds === DEFAULT_ROUTE_KINDS && buildRaceRequest === appSource.buildRaceRequest;
   const hostPicker = createHostPicker({ edgeHosts, preloadHosts, now });
   const devicePool = createSpareDevicePool({
     registerDevice,
@@ -243,11 +259,25 @@ function createAppRaceSource({
   });
   let winningRouteKind = '';
   let winningRouteHits = 0;
+  let policyRevision = sourcePolicy.getPolicy().revision;
   const routeCooldownUntil = new Map();
   const modelCache = new Map();
   const inFlightBatch = new Map(); // `${contentType}:${vid}` -> Promise
 
   const cacheKeyOf = (contentType, vid) => `${contentType}:${vid}`;
+  const syncPolicyRevision = () => {
+    const revision = sourcePolicy.getPolicy().revision;
+    if (revision === policyRevision) return;
+    policyRevision = revision;
+    winningRouteKind = '';
+    winningRouteHits = 0;
+    routeCooldownUntil.clear();
+    modelCache.clear();
+    inFlightBatch.clear();
+  };
+  const activeRouteKinds = () => useDynamicPolicy
+    ? sourcePolicy.applyRoutes(POLICY_RACE_ROUTES).map(route => route.id)
+    : routeKinds;
 
   const awaitWithSignal = (promise, signal) => {
     if (!signal) return promise;
@@ -288,7 +318,7 @@ function createAppRaceSource({
     });
   };
 
-  const BATCH_CAPABLE_ROUTES = new Set(['preload', 'player']);
+  const BATCH_CAPABLE_ROUTES = new Set(['preload', 'player', 'preload_current', 'player_b', 'player_a', 'legacy']);
 
   const isRouteCooling = (kind, ts = now()) => (routeCooldownUntil.get(kind) || 0) > ts;
 
@@ -297,11 +327,11 @@ function createAppRaceSource({
     return ['EMPTY_RESPONSE', 'MISSING_MODEL', 'BUSINESS_REJECTED'].includes(error.code);
   };
 
-  const pickPlan = (preferBatch = false) => {
+  const pickPlan = (preferBatch = false, kinds = routeKinds) => {
     const ts = now();
     const baseOrder = winningRouteKind
-      ? [winningRouteKind, ...routeKinds.filter(kind => kind !== winningRouteKind)]
-      : [...routeKinds];
+      ? [winningRouteKind, ...kinds.filter(kind => kind !== winningRouteKind)]
+      : [...kinds];
     const healthyRoutes = baseOrder.filter(kind => !isRouteCooling(kind, ts));
     const coolingRoutes = baseOrder.filter(kind => isRouteCooling(kind, ts));
     const sortBatch = (list) => {
@@ -316,7 +346,15 @@ function createAppRaceSource({
     const usedPairs = new Set();
     const usedHosts = new Set();
     const pushRoute = (kind) => {
-      const hosts = hostPicker.order(kind);
+      const policyRoute = sourcePolicy.route(policyRouteIdOf(kind));
+      let policyHost = '';
+      if (policyRoute?.url) {
+        try { policyHost = new URL(policyRoute.url).hostname.toLowerCase(); } catch (_) {}
+      }
+      const baseHosts = hostPicker.order(hostKindOf(kind));
+      const hosts = policyHost
+        ? [policyHost, ...baseHosts.filter(host => host !== policyHost)]
+        : baseHosts;
       const chosenHost = hosts.find(h => !usedHosts.has(h) && !usedPairs.has(`${kind}:${h}`))
         || hosts.find(h => !usedPairs.has(`${kind}:${h}`))
         || hosts[0];
@@ -449,6 +487,7 @@ function createAppRaceSource({
 
   async function fetchAppRacePlayUrl(rawVid, options = {}) {
     throwIfAborted(options.signal);
+    syncPolicyRevision();
     const vid = String(rawVid || '').trim();
     if (!/^\d{1,30}$/.test(vid)) {
       throw Object.assign(new Error('红果视频编号无效'), { code: 'INVALID_OPTIONS' });
@@ -516,7 +555,7 @@ function createAppRaceSource({
     const batchList = Array.isArray(options.batchVids)
       ? [...new Set([vid, ...options.batchVids.map(v => String(v || '').trim()).filter(v => /^\d{1,30}$/.test(v))])].slice(0, 8)
       : [vid];
-    const plan = pickPlan(batchList.length > 1);
+    const plan = pickPlan(batchList.length > 1, activeRouteKinds());
     if (!plan.length) {
       outer.dispose();
       throw Object.assign(new Error('未配置可用的竞速节点'), { code: 'NO_COMPATIBLE_SOURCE' });
