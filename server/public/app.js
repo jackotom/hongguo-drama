@@ -294,17 +294,20 @@ $('download').addEventListener('click', async () => {
   }
 });
 
+function selectedMergeableIds() {
+  return state.tasks.filter(task => state.merging.has(task.id) && task.type === 'download' && task.status === 'completed' && !task.archived).map(task => task.id);
+}
 function updateMerge() {
-  $('merge').textContent = state.mergePending ? '正在检查…' : `合并已选（${state.merging.size}）`;
-  const chosen = state.tasks.filter((task) => state.merging.has(task.id));
+  const mergeable = state.tasks.filter(task => state.merging.has(task.id) && task.type === 'download' && task.status === 'completed' && !task.archived);
+  $('merge').textContent = state.mergePending ? '正在检查…' : `合并已选（${mergeable.length}）`;
   const counts = new Map();
-  for (const task of chosen) counts.set(String(task.seriesId), (counts.get(String(task.seriesId)) || 0) + 1);
+  for (const task of mergeable) counts.set(String(task.seriesId), (counts.get(String(task.seriesId)) || 0) + 1);
   $('merge').disabled = state.mergePending || ![...counts.values()].some(count => count >= 2);
   const showMergeControls = ['all', 'completed'].includes(state.taskFilter);
   const hasSelection = state.merging.size > 0;
   $('clear-merge-selection').hidden = !showMergeControls || !hasSelection;
   $('delete-selected').hidden = !showMergeControls || !hasSelection;
-  $('delete-selected').disabled = !hasSelection || state.merging.size > 1000;
+  $('delete-selected').disabled = !hasSelection;
   $('delete-selected').textContent = hasSelection ? `删除已选（${state.merging.size}）` : '删除已选';
 }
 
@@ -428,18 +431,20 @@ function renderTasks() {
   if (!tasks.length) $('tasks').append(element('p', state.tasks.length ? '当前筛选下没有任务。' : '还没有下载任务。先搜索剧集并选择分集。', 'empty'));
   for (const task of tasks) {
     const row = element('article', undefined, 'task');
-    const eligible = !task.archived && task.type === 'download' && task.status === 'completed';
+    const eligible = !task.archived && task.status === 'completed';
     const checkbox = element('input', undefined, 'task-check');
     checkbox.type = 'checkbox';
     checkbox.disabled = !eligible;
     checkbox.checked = state.merging.has(task.id);
     checkbox.dataset.taskControl = `select-${task.id}`;
     const episode = task.type === 'merge' ? '合并文件' : `第 ${task.episodeIndex} 集${task.episodeTitle ? ` · ${task.episodeTitle}` : ''}`;
-    checkbox.setAttribute('aria-label', `选择合并：${task.seriesTitle} ${episode}`);
+    checkbox.setAttribute('aria-label', `选择：${task.seriesTitle} ${episode}`);
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) {
-        const duplicate = state.tasks.some(item => state.merging.has(item.id) && item.seriesId === task.seriesId && item.episodeIndex === task.episodeIndex);
-        if (duplicate) { checkbox.checked = false; notice('同一集只能选择一份视频。', true); return; }
+        if (task.type === 'download') {
+          const duplicate = state.tasks.some(item => state.merging.has(item.id) && item.type === 'download' && item.seriesId === task.seriesId && item.episodeIndex === task.episodeIndex);
+          if (duplicate) { checkbox.checked = false; notice('同一集只能选择一份视频。', true); return; }
+        }
         state.merging.add(task.id);
       } else state.merging.delete(task.id);
       updateMerge();
@@ -527,7 +532,7 @@ async function refreshTasks() {
     }
     if (JSON.stringify(tasks) !== JSON.stringify(state.tasks) || prevPaused !== state.queuePaused || !$('tasks').childElementCount) {
       state.tasks = tasks;
-      for (const id of state.merging) if (!tasks.some((task) => task.id === id && !task.archived && task.type === 'download' && task.status === 'completed')) state.merging.delete(id);
+      for (const id of state.merging) if (!tasks.some((task) => task.id === id && !task.archived && task.status === 'completed')) state.merging.delete(id);
       renderTasks();
     }
     updateTaskSummary();
@@ -571,7 +576,15 @@ function openDeleteDialog(tasks) {
   if (isBatch) {
     const seriesNames = [...new Set(list.map(task => `《${task.seriesTitle || '未命名剧集'}》`))];
     const scope = seriesNames.length <= 2 ? seriesNames.join('、') : `${seriesNames.slice(0, 2).join('、')}等 ${seriesNames.length} 部剧`;
-    $('delete-description').textContent = `删除已选的 ${list.length} 个分集（${scope}）？不会影响已生成的合并文件。`;
+    const mergeCount = list.filter(task => task.type === 'merge').length;
+    const epCount = list.length - mergeCount;
+    if (mergeCount && epCount) {
+      $('delete-description').textContent = `删除已选的 ${list.length} 个任务（含 ${epCount} 个分集、${mergeCount} 个合并文件，${scope}）？`;
+    } else if (mergeCount) {
+      $('delete-description').textContent = `删除已选的 ${mergeCount} 个合并文件（${scope}）？`;
+    } else {
+      $('delete-description').textContent = `删除已选的 ${epCount} 个分集（${scope}）？不会影响已生成的合并文件。`;
+    }
     $('delete-file-label').textContent = `同时删除 NAS 上对应的 ${withFiles.length} 个视频文件`;
   } else {
     const task = list[0];
@@ -593,7 +606,6 @@ $('delete-file').addEventListener('change', updateDeleteConfirmLabel);
 $('delete-selected').addEventListener('click', () => {
   const targets = state.tasks.filter(task => state.merging.has(task.id));
   if (!targets.length) return;
-  if (targets.length > 1000) { notice('一次最多删除 1000 个任务，请先按剧集筛选。', true); return; }
   openDeleteDialog(targets);
 });
 $('delete-cancel').addEventListener('click', () => { if (deletingBusy) return; deleteTargets = []; $('delete-dialog').close(); });
@@ -821,12 +833,13 @@ $('merge').addEventListener('click', async () => {
   state.mergePending = true;
   updateMerge();
   try {
-    const ids = [...state.merging];
+    const ids = selectedMergeableIds();
     if (ids.length > 1000) throw new Error('一次最多合并 1000 个分集，请先按剧集筛选。');
     const compatible = state.mergeCompatibleDefault;
     const preview = await api('/merge/preview', { taskIds: ids, compatible });
     if (session !== state.session) return;
-    if (ids.length !== state.merging.size || ids.some(id => !state.merging.has(id))) throw new Error('选集已变化，请重新确认后合并。');
+    const latestIds = selectedMergeableIds();
+    if (ids.length !== latestIds.length || ids.some(id => !state.merging.has(id))) throw new Error('选集已变化，请重新确认后合并。');
     state.mergeDraft = { ids, compatible, groups: preview.groups };
     for (const radio of $('merge-form').querySelectorAll('input[name="merge-mode"]')) radio.checked = (radio.value === 'compatible') === compatible;
     $('merge-repeat').checked = false;

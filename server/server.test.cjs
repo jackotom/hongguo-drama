@@ -553,4 +553,11 @@ test('batch delete removes records and NAS files safely while skipping merge-ref
   assert.equal(purged.status, 200);
   assert.equal(purged.body.count, 2);
   assert.equal(fs.existsSync(app.store.output(items[0])), true);
+  const mergeFile = app.store.output(mergeTask);
+  assert.equal(fs.existsSync(mergeFile), true);
+  const delMerge = await api('/api/tasks/delete-batch', { taskIds: [mergeTask.id], deleteFile: true });
+  assert.equal(delMerge.status, 200);
+  assert.equal(delMerge.body.count, 1);
+  assert.equal(delMerge.body.filesDeleted, 1);
+  assert.equal(fs.existsSync(mergeFile), false);
 });
