@@ -8,6 +8,11 @@ const zlib = require('node:zlib');
 const success = { device_id: '123', install_id: '456' };
 function modelStage(config) {
     const url = new URL(config.url);
+    if (url.pathname === '/reading/bookapi/video_tab/video_model/v1/') {
+        assert.equal(config.method, 'GET');
+        assert.equal(url.hostname, 'api5-normal-sinfonlinea.fqnovel.com');
+        return 'single-tab';
+    }
     if (url.pathname === '/reading/bookapi/video_tab/multi_video_model/v1/') {
         assert.equal(config.method, 'GET');
         assert.equal(url.hostname, 'api5-normal-sinfonlineb.fqnovel.com');
@@ -81,7 +86,7 @@ test('empty playback responses keep their classification through the public sour
     assert.match(result.error, /空响应.*原因尚未确认/);
     assert.doesNotMatch(JSON.stringify(result), /签名|鉴权|请检查网络|PRIVATE_SENTINEL/);
     assert.equal(registrations, 1, 'empty routes retain one identity while the V8 probe circuit-breaks');
-    assert.equal(models, 12, 'six routes each probe twice with the retained identity');
+    assert.equal(models, 13, 'six routes probe twice, then one single-episode request uses the retained identity');
     assert.deepEqual(stages, [
         'registration',
         'video-tab', 'video-tab',
@@ -90,6 +95,7 @@ test('empty playback responses keep their classification through the public sour
         'model-a', 'model-a',
         'model-c', 'model-c',
         'legacy', 'legacy',
+        'single-tab',
     ]);
 });
 

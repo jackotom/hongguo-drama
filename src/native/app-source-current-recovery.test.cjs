@@ -35,6 +35,7 @@ function fixture(tabAnswer, v5Answer = '') {
           const answer = typeof v5Answer === 'function' ? v5Answer(config, calls.length) : v5Answer;
           return typeof answer === 'string' ? { status: 200, headers: {}, data: answer } : answer;
         }
+        if (url.pathname === '/reading/bookapi/video_tab/video_model/v1/') return { status: 200, headers: {}, data: '' };
         if (url.pathname === '/reading/bookapi/video_tab/multi_video_model/v1/') {
           const answer = typeof tabAnswer === 'function' ? tabAnswer(config, calls.length) : tabAnswer;
           return typeof answer === 'string' ? { status: 200, headers: {}, data: answer } : answer;
@@ -109,11 +110,12 @@ test('empty V5 responses recover through the current episode video_tab with the 
 test('empty current routes keep the failure bounded and never accept the preview page', async () => {
   const f = fixture({ status: 200, headers: {}, data: '' });
   await assert.rejects(f.fetch(), { code: 'EMPTY_RESPONSE' });
-  assert.equal(f.calls.length, 15);
+  assert.equal(f.calls.length, 16);
   assert.equal(f.registrations(), 1);
   assert.ok(f.calls.some(call => new URL(call.url).pathname === '/novel/player/video_model/v1/'));
   assert.ok(f.calls.some(call => new URL(call.url).pathname === '/reading/bookapi/video_tab/multi_video_model/v1/'));
-  assert.equal(new URL(f.calls.at(-1).url).pathname, '/novel/player/multi_video_model/v1/');
+  assert.equal(new URL(f.calls.at(-2).url).pathname, '/novel/player/multi_video_model/v1/');
+  assert.equal(new URL(f.calls.at(-1).url).pathname, '/reading/bookapi/video_tab/video_model/v1/');
 });
 
 test('an empty route is reprobed with the same identity instead of registering again', async () => {

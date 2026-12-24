@@ -406,3 +406,40 @@ test('source policy updates apply immediately to race order, fields, auth and ca
   }
 });
 
+
+test('race uses one single-episode fallback only after every planned request returned empty', async () => {
+  const singlePath = '/reading/bookapi/video_tab/video_model/v1/';
+  const run = async (refuse = false) => {
+    const calls = [];
+    const race = createAppRaceSource({
+      registerPacingMs: 0,
+      registerDevice: async () => ({ device_id: '1001', iid: '2001', cdid: 'fixture' }),
+      requestJson: async (url, options, deadline) => {
+        const path = new URL(url).pathname;
+        calls.push({ path, deadline });
+        if (path === singlePath) return { code: 0, data: { video_model: JSON.stringify({ vid: '101' }) } };
+        if (refuse && calls.length === 1) return { code: 403 };
+        throw Object.assign(new Error('empty'), { code: 'EMPTY_RESPONSE' });
+      },
+      resolveAppPlayModel: async model => ({ url: 'https://example.com/' + model.vid }),
+    });
+    const fetch = race.fetchAppRacePlayUrl('101');
+    if (refuse || sourcePolicy.getPolicy().revision > 1) {
+      await assert.rejects(fetch);
+      assert.equal(calls.some(call => call.path === singlePath), false);
+    } else {
+      const result = await fetch;
+      assert.equal(result.url, 'https://example.com/101');
+      assert.equal(result.raceRoute, 'single_tab');
+      assert.equal(calls.length, 4);
+      assert.equal(calls.at(-1).path, singlePath);
+      assert.equal(calls.at(-1).deadline, calls[0].deadline);
+    }
+  };
+  await run();
+  await run(true);
+  try {
+    sourcePolicy.setPolicy({ revision: 2, routes: [{ id: 'video_tab', enabled: false }] });
+    await run();
+  } finally { sourcePolicy.setPolicy(null); }
+});

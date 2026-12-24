@@ -425,7 +425,11 @@ function createAppRaceSource({
         { method: route.method, headers: route.headers, data: route.body },
         deadline,
         waveSignal,
-      );
+      ).catch(error => {
+        // Record only an empty model request, never a registration, media or permission failure.
+        if (error.code === 'EMPTY_RESPONSE') candidate.emptyIdentity = identity;
+        throw error;
+      });
       throwIfAborted(waveSignal);
       const businessCode = Number(response?.Code || response?.code || 0);
       if (businessCode !== 0) {
@@ -583,6 +587,12 @@ function createAppRaceSource({
       outer.dispose();
     };
 
+    const recoverSingleEpisode = async () => {
+      const model = await appSource.fetchSingleEpisodeModel(plan[0].emptyIdentity, vid, deadline, outerSignal, requestJson);
+      const parsed = await resolveAppPlayModel(model, vid, { ...options, sourceProvider: 'app_race' }, deadline, outerSignal);
+      return { ...parsed, source: 'app', sourceProvider: 'app_race', raceRoute: 'single_tab' };
+    };
+
     const racePromise = new Promise((resolve, reject) => {
       const finishOk = (value) => {
         if (settled) return;
@@ -626,6 +636,11 @@ function createAppRaceSource({
                 return;
               }
               if (failed >= plan.length) {
+                if (useDynamicPolicy && plan.every(item => item.emptyIdentity)
+                    && appSource.canTrySingleEpisode() && now() < deadline) {
+                  recoverSingleEpisode().then(finishOk, finishErr);
+                  return;
+                }
                 finishErr(lastError || Object.assign(new Error('App 多节点竞速全部失败'), { code: 'EMPTY_RESPONSE' }));
               }
             },
