@@ -15,21 +15,29 @@ on:
         type: boolean
         required: false
         default: false
+      prune_only:
+        description: Only prune old R2 versions immediately without re-uploading
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: sync-download-page
-  cancel-in-progress: false
-
 jobs:
   sync:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.release.draft == false && github.event.release.prerelease == false)
+      (github.event_name == 'workflow_dispatch' && inputs.prune_only != true) ||
+      (github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == false)
+    concurrency:
+      group: sync-download-page
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      latest_tag: ${{ steps.meta.outputs.latest_tag }}
+      update_page: ${{ steps.meta.outputs.update_page }}
     steps:
       - name: Validate required secrets
         env:
@@ -176,3 +184,202 @@ jobs:
           else
             echo "No changes to push."
           fi
+
+      - name: Enforce R2 storage safety cap (6 GiB)
+        if: steps.meta.outputs.update_page == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_EC2_METADATA_DISABLED: 'true'
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          LATEST_TAG: ${{ steps.meta.outputs.latest_tag }}
+          CURRENT_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          bucket = os.environ["R2_BUCKET"]
+          endpoint = f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
+          keep = {os.environ["LATEST_TAG"], os.environ["CURRENT_TAG"]}
+          max_bytes = 6 * 1024 * 1024 * 1024  # 6 GiB hard cap to stay safely below 10 GB free tier
+
+          line_re = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+(\d+)\s+(.+)$")
+          ver_re = re.compile(r"^v\d+(?:\.\d+)+$")
+
+          def list_bucket():
+              res = subprocess.run(
+                  ["aws", "s3", "ls", f"s3://{bucket}/", "--recursive", "--endpoint-url", endpoint],
+                  capture_output=True, text=True, check=True,
+              )
+              total = 0
+              versions = {}
+              for raw in res.stdout.splitlines():
+                  m = line_re.match(raw.strip())
+                  if not m:
+                      continue
+                  ts, size_s, key = m.group(1), m.group(2), m.group(3)
+                  size = int(size_s)
+                  total += size
+                  prefix = key.split("/", 1)[0] if "/" in key else ""
+                  if ver_re.fullmatch(prefix):
+                      info = versions.setdefault(prefix, {"bytes": 0, "count": 0, "last": "", "has_sums": False})
+                      info["bytes"] += size
+                      info["count"] += 1
+                      if ts > info["last"]:
+                          info["last"] = ts
+                      if key == f"{prefix}/SHA256SUMS.txt" and size > 0:
+                          info["has_sums"] = True
+              return total, versions
+
+          total, versions = list_bucket()
+          print(f"R2 total before cap check: {total / (1024 ** 3):.2f} GiB across {len(versions)} version(s)")
+          if total <= max_bytes:
+              print("Within 6 GiB safety cap; waiting for 30-minute prune job.")
+              sys.exit(0)
+
+          latest = os.environ["LATEST_TAG"]
+          if not versions.get(latest, {}).get("has_sums"):
+              print(f"ERROR: latest tag {latest} missing SHA256SUMS.txt in R2; refusing to prune.", file=sys.stderr)
+              sys.exit(1)
+
+          candidates = [
+              (info["last"], ver, info["bytes"])
+              for ver, info in versions.items()
+              if ver not in keep
+          ]
+          candidates.sort(key=lambda item: (item[0], item[1]))
+
+          for _, ver, sz in candidates:
+              if total <= max_bytes:
+                  break
+              print(f"Safety cap exceeded ({total / (1024 ** 3):.2f} GiB > 6.00 GiB); deleting oldest version {ver} ({sz / (1024 ** 3):.2f} GiB)...")
+              subprocess.run(
+                  ["aws", "s3", "rm", f"s3://{bucket}/{ver}/", "--recursive", "--endpoint-url", endpoint],
+                  check=True,
+              )
+              total -= sz
+
+          after_total, after_versions = list_bucket()
+          print(f"R2 total after cap check: {after_total / (1024 ** 3):.2f} GiB across {len(after_versions)} version(s): {sorted(after_versions)}")
+          PY
+
+  prune:
+    needs: sync
+    if: >-
+      always() && (
+        (github.event_name == 'workflow_dispatch' && inputs.prune_only == true) ||
+        (needs.sync.result == 'success' && needs.sync.outputs.update_page == 'true')
+      )
+    concurrency:
+      group: prune-r2-old-versions
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Validate R2 secrets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          missing=""
+          for key in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            if [ -z "${!key}" ]; then
+              missing="$missing $key"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Secrets:$missing"
+            exit 1
+          fi
+
+      - name: Wait 30 minutes before pruning old versions
+        if: github.event_name != 'workflow_dispatch' || inputs.prune_only != true
+        run: |
+          echo "Waiting 30 minutes (1800s) before deleting old R2 versions..."
+          sleep 1800
+
+      - name: Prune old versions from Cloudflare R2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_EC2_METADATA_DISABLED: 'true'
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          PRUNE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.prune_only == true }}
+          SYNCED_TAG: ${{ needs.sync.outputs.tag }}
+        run: |
+          LATEST_TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')"
+          if ! printf '%s' "$LATEST_TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)+$'; then
+            echo "::error::Invalid latest release tag format: $LATEST_TAG"
+            exit 1
+          fi
+          export LATEST_TAG
+
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          bucket = os.environ["R2_BUCKET"]
+          endpoint = f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
+          latest = os.environ["LATEST_TAG"]
+          prune_only = os.environ.get("PRUNE_ONLY") == "true"
+          synced_tag = os.environ.get("SYNCED_TAG", "")
+
+          if not prune_only and synced_tag and latest != synced_tag:
+              print(f"Newer release {latest} detected (synced {synced_tag}); deferring cleanup to the newer workflow run.")
+              sys.exit(0)
+
+          line_re = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+(\d+)\s+(.+)$")
+          ver_re = re.compile(r"^v\d+(?:\.\d+)+$")
+
+          def list_bucket():
+              res = subprocess.run(
+                  ["aws", "s3", "ls", f"s3://{bucket}/", "--recursive", "--endpoint-url", endpoint],
+                  capture_output=True, text=True, check=True,
+              )
+              total = 0
+              versions = {}
+              for raw in res.stdout.splitlines():
+                  m = line_re.match(raw.strip())
+                  if not m:
+                      continue
+                  ts, size_s, key = m.group(1), m.group(2), m.group(3)
+                  size = int(size_s)
+                  total += size
+                  prefix = key.split("/", 1)[0] if "/" in key else ""
+                  if ver_re.fullmatch(prefix):
+                      info = versions.setdefault(prefix, {"bytes": 0, "count": 0, "has_sums": False})
+                      info["bytes"] += size
+                      info["count"] += 1
+                      if key == f"{prefix}/SHA256SUMS.txt" and size > 0:
+                          info["has_sums"] = True
+              return total, versions
+
+          total, versions = list_bucket()
+          print(f"R2 total before prune: {total / (1024 ** 3):.2f} GiB ({total} bytes) across {len(versions)} version(s): {sorted(versions)}")
+
+          if not versions.get(latest, {}).get("has_sums"):
+              print(f"ERROR: latest tag {latest} missing non-empty SHA256SUMS.txt in R2; refusing to delete old versions.", file=sys.stderr)
+              sys.exit(1)
+
+          stale = sorted(ver for ver in versions if ver != latest)
+          if not stale:
+              print(f"No old versions to delete; only {latest} is present.")
+              sys.exit(0)
+
+          for ver in stale:
+              info = versions[ver]
+              print(f"Deleting old version {ver} ({info['count']} files, {info['bytes'] / (1024 ** 3):.2f} GiB)...")
+              subprocess.run(
+                  ["aws", "s3", "rm", f"s3://{bucket}/{ver}/", "--recursive", "--endpoint-url", endpoint],
+                  check=True,
+              )
+
+          after_total, after_versions = list_bucket()
+          print(f"R2 total after prune: {after_total / (1024 ** 3):.2f} GiB ({after_total} bytes) across {len(after_versions)} version(s): {sorted(after_versions)}")
+          PY
