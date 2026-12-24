@@ -18,29 +18,19 @@ import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
 import ImmersiveFeed from './components/ImmersiveFeed';
 import AccountManagement from './components/AccountManagement';
-import {
-  SIDEBAR_VISIBILITY_EVENT,
-  readHiddenSidebarItems,
-  resolveInitialPage,
-} from './sidebarModules.mjs';
+import * as sidebarModules from './sidebarModules.mjs';
 
-const PURE_WATCH_MODE_STORAGE_KEY = 'hongguo:pure-watch-mode:v1';
-const PURE_WATCH_HIDDEN_IDS = ['feed', 'immersive', 'account'];
-const readPureWatchMode = () => {
-  try { return window.localStorage?.getItem(PURE_WATCH_MODE_STORAGE_KEY) === '1'; } catch { return false; }
-};
-const writePureWatchMode = (enabled) => {
-  try {
-    if (enabled === true) window.localStorage?.setItem(PURE_WATCH_MODE_STORAGE_KEY, '1');
-    else window.localStorage?.removeItem(PURE_WATCH_MODE_STORAGE_KEY);
-  } catch {}
-};
-const isPureWatchHiddenPage = (id) => PURE_WATCH_HIDDEN_IDS.includes(id);
-const getEffectiveHiddenSidebarItems = (hiddenIds, pure) => {
-  const next = new Set(hiddenIds || []);
-  if (pure === true) for (const id of PURE_WATCH_HIDDEN_IDS) next.add(id);
-  return next;
-};
+const SIDEBAR_VISIBILITY_EVENT = sidebarModules.SIDEBAR_VISIBILITY_EVENT || 'hongguo-sidebar-visibility-changed';
+const readHiddenSidebarItems = (...args) => (typeof sidebarModules.readHiddenSidebarItems === 'function' ? sidebarModules.readHiddenSidebarItems(...args) : new Set());
+const readPureWatchMode = (...args) => (typeof sidebarModules.readPureWatchMode === 'function' ? sidebarModules.readPureWatchMode(...args) : false);
+const writePureWatchMode = (...args) => (typeof sidebarModules.writePureWatchMode === 'function' ? sidebarModules.writePureWatchMode(...args) : false);
+const isPureWatchHiddenPage = (...args) => (typeof sidebarModules.isPureWatchHiddenPage === 'function' ? sidebarModules.isPureWatchHiddenPage(...args) : false);
+const getEffectiveHiddenSidebarItems = (hiddenIds, pure) => (
+  typeof sidebarModules.getEffectiveHiddenSidebarItems === 'function'
+    ? sidebarModules.getEffectiveHiddenSidebarItems(hiddenIds, pure)
+    : new Set(hiddenIds || [])
+);
+const resolveInitialPage = (...args) => (typeof sidebarModules.resolveInitialPage === 'function' ? sidebarModules.resolveInitialPage(...args) : 'browse');
 
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
@@ -64,6 +54,7 @@ export default function App({ platformPages = {} }) {
   useEffect(() => { if (mobile) console.info('HG:shared-react:ready'); }, [mobile]);
   const { stealthMode, toggleStealth, stealthError } = useStealthWindow();
   const [wakeRegionFocus, setWakeRegionFocus] = useState(0);
+  const [playbackSettingsFocus, setPlaybackSettingsFocus] = useState(0);
   const [wakeSettingsOpening, setWakeSettingsOpening] = useState(false);
   useLayoutEffect(() => initializeTheme(), []);
   const [layout, setLayout] = useState('landscape');
@@ -329,7 +320,7 @@ export default function App({ platformPages = {} }) {
         return <DiagnosticsSettings standalone />;
       case 'settings':
         if (platformPages.settings) return React.createElement(platformPages.settings, { active: page === id, appInfo });
-        return <SettingsPage active={page === id} preview={appInfo?.preview} appInfo={appInfo} wakeRegionFocus={wakeRegionFocus} />;
+        return <SettingsPage active={page === id} preview={appInfo?.preview} appInfo={appInfo} wakeRegionFocus={wakeRegionFocus} playbackSettingsFocus={playbackSettingsFocus} />;
       case 'download':
       default:
         return <HongguoDownload active={page === id} onNavigate={navigate} />;
@@ -403,6 +394,26 @@ export default function App({ platformPages = {} }) {
           )}
         </nav>
         <div className="sidebar-footer">
+          {!hiddenSidebarItems.has('playback-settings') && (
+            <button
+              type="button"
+              className="sidebar-item"
+              title={t('播放设置')}
+              aria-label={t('跳转播放与缓存设置')}
+              onClick={() => {
+                navigate('settings');
+                setPlaybackSettingsFocus(n => n + 1);
+              }}
+            >
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="4" y1="8" x2="20" y2="8" />
+                <circle cx="9" cy="8" r="2.5" fill="var(--bg-sidebar, var(--bg-card))" />
+                <line x1="4" y1="16" x2="20" y2="16" />
+                <circle cx="15" cy="16" r="2.5" fill="var(--bg-sidebar, var(--bg-card))" />
+              </svg>
+              <span>{t('播放设置')}</span>
+            </button>
+          )}
           {!hiddenSidebarItems.has('theme') && (
             <button
               type="button"

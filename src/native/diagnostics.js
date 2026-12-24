@@ -205,7 +205,7 @@ async function diagnoseLocalPlay({
   const warnCount = checks.filter(c => c.status === 'warn').length;
   const overall = errorCount > 0 ? 'error' : warnCount > 0 ? 'warn' : 'ok';
   const summary = overall === 'ok'
-    ? '当前环境一切正常，可以正常播放与下载，无需担忧。'
+    ? '本地播放环境正常（若仍无法获取剧集或播放，请点击下方「自动获取播放源」测试连通性）。'
     : overall === 'warn'
       ? `可以正常在线播放，无需担忧；以下有 ${warnCount} 项次要提示，可按需查看建议。`
       : `发现 ${errorCount} 项可能影响正常播放的问题，请按下方建议修复。`;

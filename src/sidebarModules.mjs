@@ -15,6 +15,7 @@ export const SIDEBAR_MODULE_ITEMS = [
   { id: 'account', label: '红果账号', group: 'main' },
   { id: 'diagnostics', label: '播放诊断', group: 'main' },
   { id: 'collapse', label: '收起菜单', group: 'tools' },
+  { id: 'playback-settings', label: '播放设置', group: 'tools' },
   { id: 'theme', label: '视觉风格', group: 'tools' },
   { id: 'update', label: '检查更新', group: 'tools' },
 ];

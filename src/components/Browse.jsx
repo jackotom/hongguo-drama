@@ -485,8 +485,8 @@ function Browse({ onNavigate, active = true }) {
         fileUrl: statusMap[ep.vid_index] ? statusMap[ep.vid_index].fileUrl : null,
       }));
       setDetail({ ...data, episodes, completedCount: episodes.filter((e) => e.status === 'completed').length });
-      // 默认全选未下载的
-      setSelectedIdx(new Set(episodes.filter((e) => !e.locked && e.status !== 'completed').map((e) => e.vid_index)));
+      // 默认全选未下载的免费公开集（跳过海外会员付费集 account_locked，防手滑批量抓取封号）
+      setSelectedIdx(new Set(episodes.filter((e) => !e.locked && !e.account_locked && e.status !== 'completed').map((e) => e.vid_index)));
     } catch (e) {
       if (request === detailRequest.current) showToast('打开失败: ' + e.message, 'error');
     } finally {
@@ -502,12 +502,12 @@ function Browse({ onNavigate, active = true }) {
     setSelectedIdx(next);
   };
 
-  // 区间快选：1-50 / 前10 / 后30 / 全选 / 清空
-  const applyRange = (expr) => {
+  // 区间快选：用户手填区间保留精确范围；快捷按钮（前10/前30/后30）默认跳过海外付费集
+  const applyRange = (expr, skipAccountLocked = false) => {
     if (!detail) return;
     try {
       const nums = parseEpisodeRange(expr, detail.episodes.length);
-      setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && nums.has(e.vid_index)).map((e) => e.vid_index)));
+      setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && (!skipAccountLocked || !e.account_locked) && nums.has(e.vid_index)).map((e) => e.vid_index)));
       setRangeError('');
     } catch (error) { setRangeError(error.message); }
   };
@@ -636,7 +636,8 @@ function Browse({ onNavigate, active = true }) {
       {source === 'hongguo' && catalogChannel === 'app' && <p className="browse-source-note" role="status">{t("App 快速线路只显示部分片单；需要更完整的目录时请切换到“官网”。")}</p>}
       {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{mediaSourceLabel(source, mediaSources)}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
       {source === 'xifan' && <p className="browse-source-note">{t("当前提供题材分类，西饭热播榜暂未接入。")}</p>}
-      {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。受地区限制，付费集请在官方平台确认权限。")}</p>}
+      {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。如需按个人会员权限观看，可在「设置 → 内置来源」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
+      {source === 'dramabox' && <p className="browse-source-note">{t("DramaBox 官网公开片单；如需按个人会员权限观看，可在「设置 → 内置来源」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
 
       {/* 题材 chips */}
       <FilterContainer className={mobile ? 'mobile-browse-filters' : undefined}>
@@ -815,6 +816,9 @@ function Browse({ onNavigate, active = true }) {
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
                       {detail.episodes.some((ep) => ep.locked) && <div className="browse-drawer-sub">{t("标记“锁定”的集数需在来源平台解锁，本应用不提供解锁。")}</div>}
+                      {/^(reelshort|dramabox):/.test(String(detail.series_id || '')) && (
+                        <div className="browse-drawer-sub builtin-source-risk-inline" role="note">{t("风险提示：如已登录个人会员账号，请仅按正常观看需求使用，切勿拼命下载或批量抓取付费视频，高频请求极易触发平台风控导致封号，请勿滥用。")}</div>
+                      )}
                       {(!mobile || selectingDownloads) && <>
                       <div className="browse-drawer-sub">{t("选中 ")}{t(selectedIdx.size)}{t(" 集待下载")}</div>
                       <div className="browse-range-row">
@@ -831,10 +835,10 @@ function Browse({ onNavigate, active = true }) {
                       </div>
                       {rangeError && <p className="alert alert-error" role="alert">{t(rangeError)}</p>}
                       <div className="preset-row mt8">
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`)}>{t("前10集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`)}>{t("前30集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`)}>{t("后30集")}</button>
-                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
+                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`, true)}>{t("前10集")}</button>
+                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`, true)}>{t("前30集")}</button>
+                        <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`, true)}>{t("后30集")}</button>
+                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && !e.account_locked).map((e) => e.vid_index)))}>{t("全选")}</button>
                         <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
                       </div>
                       </>}

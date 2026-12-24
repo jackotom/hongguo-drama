@@ -192,6 +192,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportCustomSources: () => ipcRenderer.invoke('export-custom-sources'),
   getMediaSources: () => ipcRenderer.invoke('get-media-sources'),
   setBuiltinSourceEnabled: (id, enabled) => ipcRenderer.invoke('set-builtin-source-enabled', id, enabled),
+  getSiteAuthStatus: () => ipcRenderer.invoke('get-site-auth-status'),
+  openSiteAuthLogin: siteId => ipcRenderer.invoke('open-site-auth-login', siteId),
+  logoutSiteAuth: siteId => ipcRenderer.invoke('logout-site-auth', siteId),
+  onSiteAuthUpdated: cb => {
+    const listener = (_event, status) => cb(status);
+    ipcRenderer.on('site-auth-updated', listener);
+    return () => ipcRenderer.removeListener('site-auth-updated', listener);
+  },
   onMediaSourcesChanged: cb => {
     const listener = () => cb();
     ipcRenderer.on('media-sources-changed', listener);

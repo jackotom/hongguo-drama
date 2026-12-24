@@ -73,6 +73,7 @@ const { registerProxyIpc } = require('./src/native/proxy-ipc');
 const { registerAppUpdateIpc } = require('./src/native/app-update-ipc');
 const { createHistoryService } = require('./src/native/history-service');
 const { createAccountController } = require('./src/native/account-controller');
+const { createSiteAuthManager } = require('./src/native/site-auth');
 const { episodeDisplayTitle } = require('./src/native/xifan');
 const store = require('./src/store');
 const watchHistory = require('./src/native/watch-history');
@@ -250,6 +251,25 @@ async function prepareHlsFile(playInfo, output, options = {}) {
     headers: { ...(playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {}), ...(playInfo.referer ? { Referer: playInfo.referer } : {}) },
     useProxy: !String(playInfo.vid).startsWith('custom:'), ...options, checkAccess: () => checkCustomAccess(playInfo.vid),
   };
+  if (playInfo.source === 'reelshort' && typeof siteAuthManager !== 'undefined' && siteAuthManager) {
+    const reelshortMod = require('./src/native/reelshort');
+    if (reelshortMod.mediaRequestOptions(playInfo.url)) {
+      const validateOfficialCdn = target => {
+        const opt = reelshortMod.mediaRequestOptions(target);
+        if (!opt) throw new Error('ReelShort 片源必须来自官方 HTTPS CDN');
+        return opt;
+      };
+      const transport = siteAuthManager.createTransport('reelshort');
+      common.validateUrl = validateOfficialCdn;
+      common.request = (remote, reqOpts = {}) => transport.fetchStream(remote, {
+        headers: reqOpts.headers,
+        signal: reqOpts.signal,
+        cancelToken: options.cancelToken,
+        timeoutMs: 30000,
+        validateUrl: validateOfficialCdn,
+      });
+    }
+  }
   try {
     return playInfo.format === 'hls'
       ? await hlsMedia.remuxHls(common)
@@ -336,6 +356,7 @@ const publicProxyUrl = proxyConfig.publicUrl;
 const publicProxyError = proxyConfig.publicError;
 const validateProxyDraft = proxyConfig.validateDraft;
 let accountController = null;
+let siteAuthManager = null;
 const proxyManager = createProxyManager({
   config: proxyConfig,
   getSessions: () => [session.defaultSession, appUpdater?.netSession, accountController?.peekWebSession()],
@@ -368,17 +389,27 @@ app.on('login', (event, _webContents, _details, authInfo, callback) => {
 });
 
 /** 统一入口：设置变化或启动时调用 */
-function applyProxySettings(settings) {
-  return proxyManager.apply(settings);
+async function applyProxySettings(settings) {
+  const resolved = await proxyManager.apply(settings);
+  await siteAuthManager?.syncProxy({ settings, resolved, startupFallback: false }).catch(() => {});
+  return resolved;
 }
 
-function applyProxyWithTimeout(settings, timeoutMs) {
-  return proxyManager.withTimeout(settings, timeoutMs);
+async function applyProxyWithTimeout(settings, timeoutMs) {
+  const resolved = await proxyManager.withTimeout(settings, timeoutMs);
+  await siteAuthManager?.syncProxy({ settings, resolved, startupFallback: false }).catch(() => {});
+  return resolved;
 }
 
 /** 启动时先尝试已保存代理；坏配置临时直连，保证窗口能打开让用户修复。 */
-function applyProxyForStartup(settings) {
-  return proxyManager.startup(settings);
+async function applyProxyForStartup(settings) {
+  const result = await proxyManager.startup(settings);
+  await siteAuthManager?.syncProxy({
+    settings,
+    resolved: proxyManager.desired || resolveProxyConfig(settings),
+    startupFallback: result?.fallback === true,
+  }).catch(() => {});
+  return result;
 }
 
 function getCurrentSettings() {
@@ -1954,6 +1985,7 @@ ipcMain.handle('get-media-sources', async () => ({ success: true, sources: requi
 ipcMain.handle('set-builtin-source-enabled', async (_event, id, enabled) => {
   try {
     store.saveSettings(require('./src/native/media-sources').setBuiltinSourceEnabled(getCurrentSettings(), id, enabled));
+    if (enabled === false && typeof siteAuthManager !== 'undefined') siteAuthManager?.closeLoginWindow?.(id);
     for (const win of new Set([mainWindow, ...BrowserWindow.getAllWindows()])) {
       if (win?.webContents && !win.webContents.isDestroyed()) win.webContents.send('media-sources-changed');
     }
@@ -3966,16 +3998,41 @@ async function requestMedia(playInfo, options = {}) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('无效播放地址');
   checkCustomAccess(playInfo.vid);
   const web = playInfo.source === 'web';
+  const isOfficialReelShortCdn = playInfo.source === 'reelshort'
+    && /(?:^|\.)(?:reelshort|crazymaplestudios)\.com$/i.test(url.hostname);
   const safeNetwork = playInfo.source === 'dramabox'
     ? require('./src/native/dramabox').mediaRequestOptions(url.href)
-    : {
-        ...require('./src/native/web-media-guard').webMediaRequestOptions(url.href),
-        ...(String(playInfo.vid).startsWith('custom:') ? { proxy: false } : {}),
+    : isOfficialReelShortCdn
+      ? require('./src/native/reelshort').mediaRequestOptions(url.href)
+      : {
+          ...require('./src/native/web-media-guard').webMediaRequestOptions(url.href),
+          ...(String(playInfo.vid).startsWith('custom:') ? { proxy: false } : {}),
+        };
+  const headers = { 'User-Agent': playInfo.userAgent || (web ? hongguo.WEB_UA : hongguo.UA), 'Accept-Encoding': 'identity',
+    ...((playInfo.referer || web) ? { Referer: playInfo.referer || hongguo.WEB_REFERER } : {}), ...options.headers };
+  if (typeof siteAuthManager !== 'undefined' && siteAuthManager
+    && (playInfo.source === 'dramabox' || isOfficialReelShortCdn)) {
+    const validateUrl = playInfo.source === 'dramabox'
+      ? target => require('./src/native/dramabox').mediaRequestOptions(target)
+      : target => {
+        const opt = require('./src/native/reelshort').mediaRequestOptions(target);
+        if (!opt) throw new Error('ReelShort 片源必须来自官方 HTTPS CDN');
+        return opt;
       };
+    const transport = siteAuthManager.createTransport(playInfo.source);
+    return transport.fetchStream(url.href, {
+      method: options.method || 'GET',
+      headers,
+      signal: options.signal,
+      cancelToken: options.cancelToken,
+      timeoutMs: options.timeout || 60000,
+      validateStatus: options.validateStatus,
+      validateUrl,
+    });
+  }
   const config = { method: 'GET', url: url.href, responseType: 'stream', timeout: 60000, ...options,
     ...safeNetwork,
-    headers: { 'User-Agent': playInfo.userAgent || (web ? hongguo.WEB_UA : hongguo.UA), 'Accept-Encoding': 'identity',
-      ...((playInfo.referer || web) ? { Referer: playInfo.referer || hongguo.WEB_REFERER } : {}), ...options.headers } };
+    headers };
   let response;
   for (let attempt = 0; attempt < 2; attempt++) {
     try { response = await axios(config); break; }
@@ -6220,6 +6277,69 @@ accountController = createAccountController({
   send: (...args) => sendToRenderer(...args),
   applyProxyToSession: ses => applyProxyToSession(proxyManager.desired || resolveProxyConfig(getCurrentSettings()), [ses]),
 });
+
+// ===== 海外来源隔离官网登录态与 Chromium 网络层 =====
+function invalidateSiteAuthCache(siteId) {
+  const prefix = `${siteId}:`;
+  for (const [streamId, sess] of [...onlineSessions]) {
+    if (String(sess?.vid || '').startsWith(prefix)) releaseOnlineSession(streamId);
+  }
+  for (const [key, job] of [...onlinePreparing]) {
+    if (String(key).startsWith(prefix)) { job.controller.abort(); onlinePreparing.delete(key); }
+  }
+  for (const key of [...onlineCache.keys()]) {
+    if (String(key).startsWith(prefix)) deleteOnlineCacheEntry(key);
+  }
+  for (const job of compatPreparing.values()) {
+    if (String(job?.sourceVid || '').startsWith(prefix)) cancelCompatJob(job);
+  }
+  let registryChanged = false;
+  for (const item of seriesRegistry) {
+    if (String(item?.series_id || '').startsWith(prefix) && Array.isArray(item.episodes) && item.episodes.length > 0) {
+      item.episodes = [];
+      registryChanged = true;
+    }
+  }
+  if (registryChanged) {
+    try { saveSeriesRegistry(); } catch (_) {}
+  }
+}
+
+siteAuthManager = createSiteAuthManager({
+  session,
+  BrowserWindow,
+  safeMessage: (err, fallback) => safeErrorText(err, fallback || '操作失败'),
+  send: (...args) => sendToRenderer(...args),
+  ruleForSession: proxyConfig.ruleForSession,
+  getProxyContext: () => ({
+    settings: getCurrentSettings(),
+    resolved: proxyManager.desired || resolveProxyConfig(getCurrentSettings()),
+    startupFallback: proxyStartupFallback,
+  }),
+  onAuthChanged: siteId => invalidateSiteAuthCache(siteId),
+  loadPersistedFlags: () => store.getSettings()?.site_auth_flags || {},
+  savePersistedFlags: flags => {
+    try {
+      const current = store.getSettings() || {};
+      store.saveSettings({ ...current, site_auth_flags: flags });
+    } catch (_) {}
+  },
+});
+require('./src/native/reelshort').setRequestTransport(siteAuthManager.createTransport('reelshort'));
+require('./src/native/dramabox').setRequestTransport(siteAuthManager.createTransport('dramabox'));
+
+function isTrustedMainSender(event) {
+  return Boolean(mainWindow && event?.sender === mainWindow.webContents && event?.senderFrame === mainWindow.webContents.mainFrame);
+}
+ipcMain.handle('get-site-auth-status', event => (
+  isTrustedMainSender(event) ? siteAuthManager.getAllStatus() : { success: false, error: 'Window unavailable' }
+));
+ipcMain.handle('open-site-auth-login', (event, siteId) => (
+  isTrustedMainSender(event) ? siteAuthManager.openLoginWindow(String(siteId || '')) : { success: false, error: 'Window unavailable' }
+));
+ipcMain.handle('logout-site-auth', (event, siteId) => (
+  isTrustedMainSender(event) ? siteAuthManager.logout(String(siteId || '')) : { success: false, error: 'Window unavailable' }
+));
 
 // ===== IPC：设置 =====
 ipcMain.handle('select-folder', async () => {

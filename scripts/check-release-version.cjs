@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { availableRelease } = require('../src/native/app-update');
 
-const ordered = ['1.7', '1.8', '1.9', '1.71', '1.74', '1.75', '1.75.1', '1.76', '1.99', '1.100', '2.0', '2.9', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '4.0', '4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '4.7', '4.8', '4.9', '5.0', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '6.0', '6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8', '6.9', '7.0', '7.1', '7.2', '7.3', '7.4', '7.5', '7.6', '7.7', '7.8', '7.9', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.8', '8.9', '9.0', '9.1', '9.2', '9.3', '9.4', '9.5', '9.6', '9.7', '9.8', '9.9', '9.9.1', '9.9.2', '9.9.3', '9.9.4', '9.9.5', '9.9.6', '9.9.7', '9.9.8', '9.9.9', '10.0', '10.0.1', '10.0.2', '10.0.3', '10.0.4', '10.0.5', '10.0.6', '10.0.7', '10.0.8', '10.0.9', '10.1', '10.2', '10.2.1', '10.2.2', '10.2.3', '10.2.4', '10.2.5', '10.2.6', '10.2.7'];
+const ordered = ['1.7', '1.8', '1.9', '1.71', '1.74', '1.75', '1.75.1', '1.76', '1.99', '1.100', '2.0', '2.9', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '4.0', '4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '4.7', '4.8', '4.9', '5.0', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '6.0', '6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8', '6.9', '7.0', '7.1', '7.2', '7.3', '7.4', '7.5', '7.6', '7.7', '7.8', '7.9', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.8', '8.9', '9.0', '9.1', '9.2', '9.3', '9.4', '9.5', '9.6', '9.7', '9.8', '9.9', '9.9.1', '9.9.2', '9.9.3', '9.9.4', '9.9.5', '9.9.6', '9.9.7', '9.9.8', '9.9.9', '10.0', '10.0.1', '10.0.2', '10.0.3', '10.0.4', '10.0.5', '10.0.6', '10.0.7', '10.0.8', '10.0.9', '10.1', '10.2', '10.2.1', '10.2.2', '10.2.3', '10.2.4', '10.2.5', '10.2.6', '10.2.7', '10.2.8'];
 let checks = 0;
 for (let current = 0; current < ordered.length; current++) {
   for (let next = 0; next < ordered.length; next++) {
@@ -22,7 +22,7 @@ for (const flags of [{ prerelease: true }, { draft: true }]) {
 }
 const pkg = require('../package.json');
 const lock = require('../package-lock.json');
-assert.equal(pkg.version, '10.2.7', 'Current source release target must be 10.2.7');
+assert.equal(pkg.version, '10.2.8', 'Current source release target must be 10.2.8');
 const effectiveBuildVersion = pkg.build.buildVersion ?? pkg.version;
 assert.equal(
   effectiveBuildVersion,
@@ -258,6 +258,8 @@ assert.equal(availableRelease({ tag_name: 'v10.2.6' }, '10.2.5').version, '10.2.
 for (const tag of ['v10.2.6', '10.2.6']) assert.equal(availableRelease({ tag_name: tag }, '10.2.6'), null);
 assert.equal(availableRelease({ tag_name: 'v10.2.7' }, '10.2.6').version, '10.2.7');
 for (const tag of ['v10.2.7', '10.2.7']) assert.equal(availableRelease({ tag_name: tag }, '10.2.7'), null);
+assert.equal(availableRelease({ tag_name: 'v10.2.8' }, '10.2.7').version, '10.2.8');
+for (const tag of ['v10.2.8', '10.2.8']) assert.equal(availableRelease({ tag_name: tag }, '10.2.8'), null);
 
-console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (10.2.7 target)`);
+console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (10.2.8 target)`);
 

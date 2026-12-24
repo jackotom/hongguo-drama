@@ -15,9 +15,9 @@ async function requestHls(url, { signal, headers, useProxy = true }) {
 }
 
 // The bundled FFmpeg has no HTTP transport: stage guarded HLS resources on disk and allow local protocols only.
-async function remuxHls({ url, output, ffmpeg, signal, cancelToken, request = requestHls, checkAccess = () => {}, headers = {}, onProgress, tempCapacityBytes, useProxy = true }) {
+async function remuxHls({ url, output, ffmpeg, signal, cancelToken, request = requestHls, validateUrl = webMediaRequestOptions, checkAccess = () => {}, headers = {}, onProgress, tempCapacityBytes, useProxy = true }) {
   if (!ffmpeg) throw new Error('未找到 FFmpeg，无法准备 HLS 视频');
-  webMediaRequestOptions(url);
+  validateUrl(url);
   const controller = new AbortController(), files = new Map();
   let temporary, child, failure, killed, killTimer, spaceTimer, diskJob, writer;
   let received = 0, lastProgress = 0, stagedBytes = 0, committedBytes = 0, remuxing = false;
@@ -48,7 +48,7 @@ async function remuxHls({ url, output, ffmpeg, signal, cancelToken, request = re
   signal?.addEventListener('abort', abort, { once:true }); cancelToken?.subscribe(abort);
   const deadline = setTimeout(() => fail(new Error('HLS 准备超时，请重试')), 10 * 60 * 1000);
   const stage = async (remote, playlist = false, ancestors = new Set()) => {
-    check(); webMediaRequestOptions(remote);
+    check(); validateUrl(remote);
     if (ancestors.has(remote)) throw new Error('HLS 清单循环引用');
     if (files.has(remote)) return files.get(remote);
     if (files.size >= 10000) throw new Error('HLS 清单过大');
@@ -75,7 +75,7 @@ async function remuxHls({ url, output, ffmpeg, signal, cancelToken, request = re
         if (!text.trimStart().startsWith('#EXTM3U')) throw new Error('无效 HLS 清单');
         if (/#EXTINF:/.test(text) && !/#EXT-X-ENDLIST/.test(text)) throw new Error('暂不支持未结束的直播清单');
         const base = upstream.request?.res?.responseUrl || upstream.url || remote;
-        webMediaRequestOptions(base);
+        validateUrl(base);
         const chain = new Set([...ancestors,remote]);
         let lines = text.split(/\r?\n/);
         // Keep one highest-bandwidth rendition; final media verification enforces the requested resolution.
@@ -175,6 +175,7 @@ async function remuxDirectMedia({
   signal,
   cancelToken,
   request = requestHls,
+  validateUrl = webMediaRequestOptions,
   checkAccess = () => {},
   headers = {},
   onProgress,
@@ -182,7 +183,7 @@ async function remuxDirectMedia({
   useProxy = true,
 }) {
   if (!ffmpeg) throw new Error('未找到 FFmpeg，无法转换该视频格式');
-  webMediaRequestOptions(url);
+  validateUrl(url);
   const safeExt = /^(?:webm|mov|flv|ts|mkv)$/i.test(String(extension || '')) ? String(extension).toLowerCase() : 'mkv';
   const controller = new AbortController();
   let temporary, child, failure, killed, killTimer, spaceTimer, diskJob, writer, upstream;

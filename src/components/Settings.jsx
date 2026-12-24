@@ -76,7 +76,7 @@ function describeProxy(settings) {
   return { on: true, text: '接口/下载跟随启动环境，浏览器跟随系统' };
 }
 
-function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegionFocus = 0 }) {
+function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegionFocus = 0, playbackSettingsFocus = 0 }) {
   useLanguage();
   const danmakuSource = useDanmakuSource();
   const [settings, setSettings] = useState(null);
@@ -100,6 +100,10 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
   const [instantSwitchSaving, setInstantSwitchSaving] = useState({});
   const editedKeys = useRef(new Set());
   const savedTimer = useRef(null);
+  const playbackCardRef = useRef(null);
+  const handledPlaybackFocus = useRef(0);
+  const playbackHighlightTimer = useRef(null);
+  const [playbackHighlighted, setPlaybackHighlighted] = useState(false);
 
   const withSettingsDefaults = value => ({
     download_quality: 'auto',
@@ -222,7 +226,19 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     }
   };
 
-  useEffect(() => () => { testVersion.current++; clearTimeout(savedTimer.current); }, []);
+  useEffect(() => () => { testVersion.current++; clearTimeout(savedTimer.current); clearTimeout(playbackHighlightTimer.current); }, []);
+
+  useEffect(() => {
+    if (!active || !settings || !playbackSettingsFocus || playbackSettingsFocus === handledPlaybackFocus.current) return undefined;
+    handledPlaybackFocus.current = playbackSettingsFocus;
+    const raf = requestAnimationFrame(() => {
+      playbackCardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      setPlaybackHighlighted(true);
+      clearTimeout(playbackHighlightTimer.current);
+      playbackHighlightTimer.current = setTimeout(() => setPlaybackHighlighted(false), 1600);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [active, settings, playbackSettingsFocus]);
 
   useEffect(() => {
     if (!active) {
@@ -588,7 +604,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       <BuiltinSources />
       <CustomSources active={active} />
       <p className="settings-hint">{t("播放页顶部可开启小窗模式：窗口缩小、置顶并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续，Esc 或 Dock 可恢复主窗口。")}</p>
-      <fieldset className="settings-card" disabled={saving}>
+      <fieldset ref={playbackCardRef} id="playback-settings-card" className={`settings-card${playbackHighlighted ? ' settings-card-focused' : ''}`} disabled={saving}>
         <div className="settings-group">
           <span className="settings-label">{t("播放与缓存")}</span>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.cache_next_episode !== false} onChange={event => update('cache_next_episode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存后续 2 集")}<em>{t("开始播放后最多预取接下来两集可在线播放的分集，减少连续切集等待；会使用网络流量。")}</em></span></label>
