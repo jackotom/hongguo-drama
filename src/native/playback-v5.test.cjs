@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Offline synthetic vectors: N3urda/hongguoTV 18c37c2afd0567520135abcae312352542f09083.
+// Offline synthetic vectors: N3urda/hongguoTV 18c37c2 + v5 envelope fixes 69f219e/b993185.
 'use strict';
 
 const test = require('node:test');
@@ -67,7 +67,11 @@ function fields(bytes) {
     const tag = Number(uint()), type = tag & 7;
     let value;
     if (type === 0) value = uint();
-    else {
+    else if (type === 5) {
+      assert.ok(offset + 4 <= bytes.length);
+      value = bytes.subarray(offset, offset + 4);
+      offset += 4;
+    } else {
       assert.equal(type, 2);
       const length = Number(uint());
       assert.ok(offset + length <= bytes.length);
@@ -208,12 +212,12 @@ test('bodyless v5 uses the empty-body digest without body-describing headers', (
   assert.ok(message.get(13).equals(api.__test.hashF13(sm3(Buffer.from(query)), md5(Buffer.alloc(0)), ts)));
 });
 
-test('current-app preload can select wire field21 312 without changing the default profile', () => {
+test('current V5 defaults to wire field21 369 and still accepts explicit overrides', () => {
   const api = load();
   const current = messageFor(api, { field21: 312 });
   assert.equal(sint(current.message, 21), 312);
   const normal = messageFor(api);
-  assert.equal(sint(normal.message, 21), 377);
+  assert.equal(sint(normal.message, 21), 369);
 });
 
 test('registered identity and profile enter both query and serialized Medusa, with no fallback identity', () => {
@@ -228,8 +232,17 @@ test('registered identity and profile enter both query and serialized Medusa, wi
     assert.equal(text(env, 8), identity.channel); assert.equal(text(device, 22), identity.os_version);
     assert.equal(text(device, 30), identity.device_type); assert.equal(text(device, 32), identity.device_type);
     assert.equal(text(message, 6), '646637794'); assert.equal(sint(message, 2), 5);
-    assert.equal(sint(message, 9), 0x040a0300); assert.equal(sint(message, 21), 377);
+    assert.equal(sint(message, 9), 0x040a0300); assert.equal(sint(message, 21), 369);
     assert.ok(message.get(10).equals(Buffer.alloc(8))); assert.equal(sint(device, 25), NOW);
+    const token = 'A' + Buffer.alloc(18, 0x80).toString('base64url');
+    assert.equal(text(device, 5), token); assert.equal(text(message, 16), token);
+    for (const tag of [7, 8, 9, 10, 11, 14, 16, 17, 18, 19, 20, 21, 23, 24, 26, 27, 28, 29, 31, 33, 34, 35, 36, 38]) {
+      assert.ok(device.has(tag), `device field ${tag}`);
+    }
+    for (const tag of [1, 2, 3, 5, 6, 7, 8, 12, 13, 14]) assert.ok(env.has(tag), `env field ${tag}`);
+    const counters = fields(message.get(15));
+    assert.equal(sint(counters, 1), 305); assert.equal(sint(counters, 2), 4);
+    assert.equal(sint(counters, 3), 694367); assert.equal(sint(counters, 5), 1621072674);
   }
 });
 

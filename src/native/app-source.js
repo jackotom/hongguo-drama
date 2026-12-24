@@ -341,7 +341,7 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
             channel: 'update_64', device_platform: 'android', device_type: fp.device_type,
             device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api, ac: 'wifi', language: 'zh',
             host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-        }, body, { ...route, headers: { 'User-Agent': buildProfileUserAgent(identity, '74532'), ...(route.headers || {}) } }, { field21: 312 });
+        }, body, { ...route, headers: { 'User-Agent': buildProfileUserAgent(identity, '74532'), ...(route.headers || {}) } });
 }
 
 function videoTabRequest(identity, videoId, routeId = 'video_tab', defaultAuth = 'player', host = '') {
@@ -1234,7 +1234,7 @@ function videoDetailRequest(identity, seriesId, host = '', auth = 'player') {
         channel: 'update_64', device_platform: 'android', device_type: fp.device_type,
         device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api, ac: 'wifi', language: 'zh',
         host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-    }, body, { auth, headers: { 'User-Agent': buildProfileUserAgent(identity, '74532') } }, auth === 'v5' ? { field21: 312 } : {});
+    }, body, { auth, headers: { 'User-Agent': buildProfileUserAgent(identity, '74532') } });
 }
 
 function safeDetailCover(value) {
@@ -1398,7 +1398,7 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
             channel: 'update_64', device_platform: 'android', device_type: fp.device_type,
             device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api, ac: 'wifi', language: 'zh',
             host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-        }, body, { auth: 'v5', headers: { 'user-agent': buildProfileUserAgent(identity, '74532') } }, { field21: 312 });
+        }, body, { auth: 'v5', headers: { 'user-agent': buildProfileUserAgent(identity, '74532') } });
     }
     if (kind === 'video_tab') {
         const base = withHost(VIDEO_TAB_API);
