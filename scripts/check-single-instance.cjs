@@ -103,13 +103,19 @@ test('update support treats portable marker and fallback modes as manual updates
   assert.equal(h.context.appUpdateSupport().supported, true);
 });
 
-test('portable marker keeps manual updates when an explicit profile skips migration', () => {
+test('portable marker routes to directory portable self-update without running migration under explicit profile', () => {
   const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hongguo-marker-profile-'));
   try {
     fs.writeFileSync(path.join(directory, 'portable.marker'), 'portable');
-    const h = load(true, false, { platform: 'win32', explicitProfile: true, execPath: path.join(directory, 'app.exe') });
+    const execPath = path.join(directory, 'app.exe');
+    const h = load(true, false, { platform: 'win32', explicitProfile: true, execPath });
     h.app.isPackaged = true;
-    assert.equal(h.context.appUpdateSupport().supported, false, 'custom profile must not turn a portable ZIP into an installer');
+    assert.equal(h.context.appUpdateSupport().supported, true, 'portable directory with portable.marker supports in-app directory portable update');
+    assert.equal(
+      require('../src/native/win-portable-updater').resolvePortableUpdateTarget({ platform: 'win32', env: {}, execPath })?.mode,
+      'dir',
+      'custom profile must keep routing a portable ZIP directory to win-portable-updater (not NSIS installer)',
+    );
     assert.equal(fs.existsSync(path.join(directory, 'data')), false, 'explicit profile must still skip migration');
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
