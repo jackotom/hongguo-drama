@@ -1,6 +1,11 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.2.7 社区贡献与问题反馈致谢（2026-12-24）
+
+- **[@xixu-me](https://github.com/xixu-me)**：提交 [PR #293](https://github.com/jackotom/hongguo-drama/pull/293)，移除 `package.json` 中提前递增的 `build.buildVersion` 并补充 macOS `Info.plist` 的 `CFBundleVersion` 一致性校验，修复 Homebrew Cask 误判版本并跳过升级的问题；合并记录保留其原始提交。
+- **[@eric783219](https://github.com/eric783219)**：提交 [Issue #292](https://github.com/jackotom/hongguo-drama/issues/292)，建议将 Windows 便携版 ZIP 改为未打包的解压即用目录版本，推动目录便携版打包与软件内自动更新完善。
+
 ## 10.2.2 社区贡献致谢（2026-12-22）
 
 - **[@Tsing-duan](https://github.com/Tsing-duan)**：提交 [PR #289](https://github.com/jackotom/hongguo-drama/pull/289)，为桌面端「多集合一」新增兼容分集连续音画临时拼接播放（保留原视频帧并按需统一 MP4 时间刻度、平滑音频淡入淡出对齐消除切集停顿与爆音、原集进度与时间轴弹幕换算及组末清理报告），并附完整回归校验；合并记录保留其原始提交。

@@ -216,9 +216,42 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/windows-release | Out-Null
-          $version = (Get-Content package.json | ConvertFrom-Json).version -replace '^(\d+\.\d+)\.0$', '$1'
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $version = $pkg.version -replace '^(\d+\.\d+)\.0$', '$1'
+          $productName = if ($pkg.build.productName) { $pkg.build.productName } else { $pkg.name }
+          $expectedFolder = "$productName-$version"
+          $expectedExe = "$productName.exe"
+          if (-not (Test-Path "dist/win-unpacked/$expectedExe" -PathType Leaf)) { throw "Unpacked Windows executable missing: dist/win-unpacked/$expectedExe" }
+          if (-not (Test-Path "dist/win-unpacked/resources/app.asar" -PathType Leaf)) { throw 'Unpacked Windows app.asar missing' }
+          if (Test-Path 'dist/win-unpacked/data') { throw 'Unexpected data directory inside dist/win-unpacked' }
+          if (Test-Path 'dist/win-unpacked/portable.marker') { Remove-Item -LiteralPath 'dist/win-unpacked/portable.marker' -Force }
+
           Copy-Item "dist/红果短剧-$version-便携版.exe" "dist/windows-release/hongguo-downloader-$version-win-x64.exe"
-          Compress-Archive -LiteralPath "dist/windows-release/hongguo-downloader-$version-win-x64.exe" -DestinationPath "dist/windows-release/hongguo-downloader-$version-win-x64.zip"
+          $portableZip = "dist/windows-release/hongguo-downloader-$version-win-x64.zip"
+          node scripts/make-zip.js --out $portableZip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path 'dist/win-unpacked/portable.marker') { throw 'portable.marker leaked into dist/win-unpacked after zip assembly' }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $portableZip).Path)
+          try {
+            $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            $prefix = "$expectedFolder/"
+            if ($entryNames.Count -eq 0) { throw 'Portable directory ZIP is empty' }
+            $outside = @($entryNames | Where-Object { -not $_.StartsWith($prefix) })
+            if ($outside.Count -gt 0) { throw "Portable ZIP contains unexpected top-level entries: $($outside[0])" }
+            foreach ($required in @("$prefix$expectedExe", "${prefix}portable.marker", "${prefix}resources/app.asar", "${prefix}resources/bin/ffmpeg.exe")) {
+              if ($entryNames -notcontains $required) { throw "Portable directory ZIP missing required entry: $required" }
+            }
+            $leakedData = @($entryNames | Where-Object { $_ -like "${prefix}data/*" -or $_ -eq "${prefix}data/" -or $_ -eq "${prefix}data" })
+            if ($leakedData.Count -gt 0) { throw "Portable directory ZIP leaked data entry: $($leakedData[0])" }
+            $wrappedSingleExe = @($entryNames | Where-Object { $_ -like "*hongguo-downloader-$version-win-x64.exe" })
+            if ($wrappedSingleExe.Count -gt 0) { throw "Portable directory ZIP unexpectedly wrapped single-file portable exe: $($wrappedSingleExe[0])" }
+          } finally {
+            $archive.Dispose()
+          }
+          Write-Output "PASS assembled unpacked portable directory ZIP: $portableZip"
+
           Copy-Item "dist/hongguo-downloader-$version-win-x64-setup.exe" dist/windows-release/
           Copy-Item dist/latest.yml dist/windows-release/
           Copy-Item dist/*.blockmap dist/windows-release/

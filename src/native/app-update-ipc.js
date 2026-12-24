@@ -37,8 +37,8 @@ function registerAppUpdateIpc({
 
   function isWinPortableSelfReplace() {
     if (proc.platform !== 'win32') return false;
-    const { resolvePortableExePath } = require('./win-portable-updater');
-    return Boolean(resolvePortableExePath({ platform: proc.platform, env: proc.env }));
+    const { resolvePortableUpdateTarget } = require('./win-portable-updater');
+    return Boolean(resolvePortableUpdateTarget({ platform: proc.platform, env: proc.env, execPath: proc.execPath }));
   }
 
   function appUpdateSupport() {
@@ -87,6 +87,7 @@ function registerAppUpdateIpc({
           installBlocker: getInstallBlocker,
           emit: state => sendToRenderer('app-update-state', state),
           env: proc.env,
+          execPath: proc.execPath,
           pid: proc.pid,
           ppid: proc.ppid,
           platform: proc.platform,
