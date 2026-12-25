@@ -1747,6 +1747,44 @@ async function mount(file, api, props = {}, storage = null) {
     assert.equal(stored.auto_delete_watched, false, 'successful save clears the earlier edit intent');
     ui.unmount();
   });
+  await test('settings download_codec and concurrency selects save immediately and roll back on failure', async () => {
+    let stored = { root: '/old', download_codec: 'h264', max_concurrent: 3, max_concurrent_transcode: 1 };
+    let failSave = false;
+    const submitted = [];
+    const ui = await mount('Settings', {
+      getSettings: async () => ({ ...stored }),
+      saveSettings: async next => {
+        submitted.push({ ...next });
+        if (failSave) return { success: false, error: '写入失败' };
+        stored = { ...stored, ...next };
+        return { success: true };
+      },
+    });
+    await ui.flush();
+    const codecSelect = () => ui.find(n => n.props.id === 'default-download-codec');
+    const dlSelect = () => ui.find(n => n.props['aria-label'] === '最大并发下载数');
+    const transcodeSelect = () => ui.find(n => n.props.id === 'max-concurrent-transcode');
+    await codecSelect().props.onChange({ target: { value: 'hevc' } }); await ui.flush();
+    assert.deepEqual(submitted.at(-1), { download_codec: 'hevc' });
+    assert.equal(stored.download_codec, 'hevc');
+    assert.equal(codecSelect().props.value, 'hevc');
+
+    await dlSelect().props.onChange({ target: { value: '8' } }); await ui.flush();
+    assert.deepEqual(submitted.at(-1), { max_concurrent: 8 });
+    assert.equal(stored.max_concurrent, 8);
+
+    await transcodeSelect().props.onChange({ target: { value: '6' } }); await ui.flush();
+    assert.deepEqual(submitted.at(-1), { max_concurrent_transcode: 6 });
+    assert.equal(stored.max_concurrent_transcode, 6);
+    assert.equal(transcodeSelect().props.value, 6);
+
+    // Failed save must roll back UI value and show alert.
+    failSave = true;
+    await transcodeSelect().props.onChange({ target: { value: '2' } }); await ui.flush();
+    assert.equal(transcodeSelect().props.value, 6);
+    assert.ok(ui.text().includes('写入失败'));
+    ui.unmount();
+  });
 
   const immersiveItems = [
     { series_id: '100001', series_title: '沉浸甲', episode_count: 3 },

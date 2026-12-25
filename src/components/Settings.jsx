@@ -316,6 +316,41 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     }
   };
 
+  const saveInstantField = async (key, nextValue, fallbackError = '设置保存失败，请重试') => {
+    if (!settings || instantSwitchPending.current.has(key) || savingRef.current) return;
+    const previous = settings[key];
+    if (previous === nextValue) return;
+    instantSwitchPending.current.add(key);
+    editedKeys.current.delete(key);
+    setDirty(editedKeys.current.size > 0);
+    setSettings(prev => (prev ? { ...prev, [key]: nextValue } : prev));
+    setInstantSwitchSaving(prev => ({ ...prev, [key]: true }));
+    setSaveError('');
+    try {
+      const result = await window.electronAPI.saveSettings({ [key]: nextValue });
+      if (!result?.success) throw new Error(result?.error || fallbackError);
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
+      setSettings(prev => {
+        if (!prev) return fresh;
+        const merged = { ...fresh };
+        for (const editedKey of editedKeys.current) {
+          if (Object.hasOwn(prev, editedKey)) merged[editedKey] = prev[editedKey];
+        }
+        for (const pendingKey of instantSwitchPending.current) {
+          if (pendingKey !== key && Object.hasOwn(prev, pendingKey)) merged[pendingKey] = prev[pendingKey];
+        }
+        return merged;
+      });
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: fresh }));
+    } catch (error) {
+      setSettings(prev => (prev ? { ...prev, [key]: previous } : prev));
+      setSaveError(error?.message || fallbackError);
+    } finally {
+      instantSwitchPending.current.delete(key);
+      setInstantSwitchSaving(prev => ({ ...prev, [key]: false }));
+    }
+  };
+
   const mergeFreshSettings = fresh => {
     setSettings(prev => {
       if (!prev) return fresh;
@@ -753,13 +788,14 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <label className="settings-label" htmlFor="default-download-codec">{t("下载编码统一")}</label>
           <select id="default-download-codec" className="input-field select-field"
             value={['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264'}
+            disabled={instantSwitchSaving.download_codec}
             aria-describedby="default-download-codec-hint"
-            onChange={(event) => update('download_codec', event.target.value)}>
+            onChange={(event) => saveInstantField('download_codec', event.target.value, '编码设置保存失败')}>
             <option value="h264">{t("统一 H.264（推荐，支持全集无损合并与广泛兼容）")}</option>
             <option value="hevc">{t("统一 HEVC（H.265，体积更小，支持全集无损合并）")}</option>
             <option value="auto">{t("自动（保持片源原编码，不额外转码）")}</option>
           </select>
-          <p className="settings-hint" id="default-download-codec-hint">{t("默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。Windows/Linux 内置组件默认仅含 H.264 编码器，如选「统一 HEVC」遇非 HEVC 片源需切换为统一 H.264 或关闭编码统一。")}</p>
+          <p className="settings-hint" id="default-download-codec-hint">{t("切换立即生效。默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。Windows/Linux 内置组件默认仅含 H.264 编码器，如选「统一 HEVC」遇非 HEVC 片源需切换为统一 H.264 或关闭编码统一。")}</p>
         </div>
 
         {window.electronAPI.platform !== 'android' && (() => {
@@ -851,13 +887,14 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             className="input-field select-field"
             aria-label={t("最大并发下载数")}
             value={settings.max_concurrent || 3}
-            onChange={(e) => update('max_concurrent', parseInt(e.target.value, 10))}
+            disabled={instantSwitchSaving.max_concurrent}
+            onChange={(e) => saveInstantField('max_concurrent', parseInt(e.target.value, 10), '并发下载数保存失败')}
           >
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
               <option key={n} value={n}>{t(n)}{t(" 个同时下载")}</option>
             ))}
           </select>
-          <p className="settings-hint">{t("同时下载 ")}<b>{settings.max_concurrent || 3}</b>{t(" 集（保存后立即生效）。 并发越高越快，但可能触发接口限流，建议 3~5。")}</p>
+          <p className="settings-hint">{t("同时下载 ")}<b>{settings.max_concurrent || 3}</b>{t(" 集（切换立即生效）。并发越高越快，但可能触发接口限流，建议 3~5。")}</p>
         </div>
 
         <div className="settings-group">
@@ -867,13 +904,14 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             className="input-field select-field"
             aria-label={t("最大并发编码数")}
             value={settings.max_concurrent_transcode || 1}
-            onChange={(e) => update('max_concurrent_transcode', parseInt(e.target.value, 10))}
+            disabled={instantSwitchSaving.max_concurrent_transcode}
+            onChange={(e) => saveInstantField('max_concurrent_transcode', parseInt(e.target.value, 10), '并发编码数保存失败')}
           >
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
               <option key={n} value={n}>{t(n)}{t(" 个同时编码")}</option>
             ))}
           </select>
-          <p className="settings-hint">{t("同时编码 ")}<b>{settings.max_concurrent_transcode || 1}</b>{t(" 个视频（保存后立即生效）。多核 CPU 可适当调高以加快下载编码统一速度，建议 1~4。")}</p>
+          <p className="settings-hint">{t("同时编码 ")}<b>{settings.max_concurrent_transcode || 1}</b>{t(" 个视频（切换立即生效）。多核 CPU 或显卡加速可适当调高以加快下载编码统一速度，建议 1~4；ByteVC2 片源因解码内存占用高固定单路转换。")}</p>
         </div>
 
 
@@ -912,13 +950,15 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
 
         {!preview && <AnnouncementSettings />}
 
-        <div className="settings-footer">
-          {dirty && <span className="settings-hint" role="status">{t("有未保存的修改")}</span>}
-          <button className="btn btn-primary" onClick={save}>
-            {t(saving ? '正在保存…' : saved ? <><Check size={16} />{t(" 已保存")}</> : '保存设置')}
-          </button>
+        <div className={`settings-footer-bar${(dirty || saving || saved || (saveError && !proxyOpen)) ? ' is-sticky' : ''}`}>
+          <div className="settings-footer">
+            {dirty && <span className="settings-hint" role="status">{t("有未保存的修改")}</span>}
+            <button className="btn btn-primary" onClick={save}>
+              {t(saving ? '正在保存…' : saved ? <><Check size={16} />{t(" 已保存")}</> : '保存设置')}
+            </button>
+          </div>
+          {saveError && !proxyOpen && <p className="alert alert-error" role="alert">{t(saveError)}</p>}
         </div>
-        {saveError && !proxyOpen && <p className="alert alert-error" role="alert">{t(saveError)}</p>}
       </fieldset>
 
       {proxyOpen && proxyDraft && (

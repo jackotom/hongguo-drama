@@ -73,6 +73,15 @@
   color: var(--text-secondary);
 }
 
+.settings-footer-bar.is-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  background: var(--bg-card);
+  padding-bottom: 12px;
+  margin-top: 8px;
+}
+
 .settings-footer {
   display: flex;
   align-items: center;

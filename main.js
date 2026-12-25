@@ -970,6 +970,9 @@ function pauseAllTasks() {
  */
 function resumeAllTasks() {
   let count = 0;
+  const currentDownloadCodec = typeof normalizeDownloadCodec === 'function'
+    ? normalizeDownloadCodec(getCurrentSettings().download_codec)
+    : 'h264';
   const changed = downloadTasks.filter((task) => task.status === 'stopped' || task.status === 'failed' || task.status === 'pending'
     || (task.status === 'completed' && !hasCompleteTaskFile(task)));
   const snapshot = snapshotQueueTasks(changed);
@@ -977,6 +980,7 @@ function resumeAllTasks() {
     clearSourceRetry(task);
     repairTaskDestination(task);
     task.status = 'pending';
+    task.downloadCodec = currentDownloadCodec;
     task.progress = 0;
     task.receivedBytes = 0;
     task.totalBytes = 0;
@@ -6679,6 +6683,23 @@ async function saveSettings(settings) {
       sendToRenderer('app-update-preference', merged.app_updates_enabled !== false);
     }
     getCurrentSettings(); // 刷新并发数
+    if (Object.prototype.hasOwnProperty.call(settings || {}, 'download_codec')
+      && typeof downloadTasks !== 'undefined' && Array.isArray(downloadTasks)) {
+      let pendingCodecChanged = false;
+      for (const task of downloadTasks) {
+        if (task?.status === 'pending'
+          && !(typeof runningDownloads !== 'undefined' && runningDownloads.has(task.id))
+          && task.downloadCodec !== latest.download_codec) {
+          task.downloadCodec = latest.download_codec;
+          pendingCodecChanged = true;
+        }
+      }
+      if (pendingCodecChanged && typeof saveDownloadTasks === 'function') {
+        try { saveDownloadTasks(); } catch (_) {}
+      }
+    }
+    if (typeof pumpQueue === 'function') pumpQueue();
+    if (typeof sendToRenderer === 'function') sendToRenderer('download-queue-changed', {});
     const wasFallback = proxyStartupFallback;
     proxyStartupFallback = false;
     if (wasFallback) ensureBackgroundSchedules();
@@ -7157,6 +7178,9 @@ ipcMain.handle('retry-task', async (event, taskId) => {
   repairTaskDestination(task);
 
   task.status = 'pending';
+  task.downloadCodec = typeof normalizeDownloadCodec === 'function'
+    ? normalizeDownloadCodec(getCurrentSettings().download_codec)
+    : 'h264';
   task.progress = 0;
   task.receivedBytes = 0;
   task.totalBytes = 0;
@@ -7176,6 +7200,9 @@ ipcMain.handle('retry-task', async (event, taskId) => {
 ipcMain.handle('retry-tasks', async (event, taskIds) => {
   if (!Array.isArray(taskIds) || taskIds.length === 0) return { success: false, error: '没有要重试的任务' };
   let count = 0;
+  const currentDownloadCodec = typeof normalizeDownloadCodec === 'function'
+    ? normalizeDownloadCodec(getCurrentSettings().download_codec)
+    : 'h264';
   const changed = [];
   for (const taskId of taskIds) {
     const task = downloadTasks.find((t) => t.id === taskId);
@@ -7187,6 +7214,7 @@ ipcMain.handle('retry-tasks', async (event, taskIds) => {
     clearSourceRetry(task);
     repairTaskDestination(task);
     task.status = 'pending';
+    task.downloadCodec = currentDownloadCodec;
     task.progress = 0;
     task.receivedBytes = 0;
     task.totalBytes = 0;
