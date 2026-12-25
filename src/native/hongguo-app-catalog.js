@@ -5,9 +5,19 @@ const { normalizeCoverUrl } = require('./cover-url');
 const SITE = 'https://hongguoduanju.com';
 const CATEGORY_API = '/reading/distribution/category/landpage/v/';
 const RANK_API = '/reading/bookapi/bookmall/cell/change/v';
-const CATEGORIES = { 'real-drama': ['default', 'short_play'], 'comic-drama': ['comic_series', 'comic_series'], 'ai-drama': ['ai_series', 'ai_series'] };
-const RANKS = { 'hot-drama': ['all', 'ranklist_hot_play_sc'], 'hot-real-drama': ['human', 'human_hot_play'],
-  'hot-comic-drama': ['comic_series_rank', 'comic_series_hot_play'], 'hot-ai-drama': ['ai_playlet', 'ai_playlet_hot_play'] };
+const CATEGORIES = {
+  'real-drama': ['default', 'short_play'],
+  'new-drama': ['default', 'short_play'],
+  'comic-drama': ['comic_series', 'comic_series'],
+  'ai-drama': ['ai_series', 'ai_series'],
+};
+const RANKS = {
+  'hot-drama': ['all', 'ranklist_hot_play_sc'],
+  'new-drama-rank': ['all', 'ranklist_new_rank_sc'],
+  'hot-real-drama': ['human', 'human_hot_play'],
+  'hot-comic-drama': ['comic_series_rank', 'comic_series_hot_play'],
+  'hot-ai-drama': ['ai_playlet', 'ai_playlet_hot_play'],
+};
 const TIMEOUT_MS = 4000, CACHE_MS = 120000, MAX_SESSIONS = 32, MAX_PAGES = 8;
 const sessions = new Map();
 const appError = (message, code = 'APP_SCHEMA') => Object.assign(new Error(message), { code });
@@ -30,7 +40,16 @@ function cards(rows, contentTypes) {
     const id = String(rawId || ''), title = cleanTitle(video?.title || video?.series_title || video?.series_name);
     if (!/^\d{1,30}$/.test(id) || !title || seen.has(id) || !contentTypes.includes(Number(video.content_type))) return [];
     seen.add(id);
-    const tags = Array.isArray(video.sub_title_list) ? video.sub_title_list.map(item => cleanTitle(item?.content)).filter(Boolean).slice(0, 4) : [];
+    const tags = [];
+    const tagBadge = cleanTitle(video.tag_info?.text);
+    if (tagBadge) tags.push(tagBadge);
+    if (Array.isArray(video.sub_title_list)) {
+      for (const item of video.sub_title_list) {
+        const text = cleanTitle(item?.content);
+        if (text && !tags.includes(text)) tags.push(text);
+        if (tags.length >= 4) break;
+      }
+    }
     return [{ series_id: id, series_title: title, cover: catalogCover(video.cover), episode_count: parseSearchInteger(video.episode_cnt) || 0,
       description: cleanTitle(video.video_desc || video.series_intro), tags, completion_status: 'unknown',
       source: 'hongguo', url: `${SITE}/detail?series_id=${id}` }];
@@ -65,8 +84,8 @@ function parsePage(payload, category, genre, page, cursor, state, sourceUrl) {
       if (genre && !genres.some(item => item.slug === genre)) throw appError('App 题材已变化，请重新加载分类', 'APP_INPUT');
     }
   }
-  const liveAction = category === 'real-drama' || category === 'hot-real-drama';
-  const results = cards(rows, category === 'hot-drama' ? [1, 1004] : liveAction ? [1] : [1004]);
+  const liveAction = category === 'real-drama' || category === 'new-drama' || category === 'hot-real-drama';
+  const results = cards(rows, category === 'hot-drama' || category === 'new-drama-rank' ? [1, 1004] : liveAction ? [1] : [1004]);
   if (rows.length && !results.length) throw appError('App 目录未返回有效短剧');
   const more = (data.has_more ?? view?.has_more) === true;
   const offset = parseSearchInteger(data.next_offset ?? view?.next_offset);
@@ -81,7 +100,9 @@ function parsePage(payload, category, genre, page, cursor, state, sourceUrl) {
 async function browseList(options = {}) {
   const { category = 'real-drama', genre = '', page = 1, forceRefresh = false, catalogScope = 'default' } = options || {};
   const pg = parseSearchInteger(page), ranking = RANKS[category];
-  const sourceUrl = `${SITE}/${ranking ? 'rank' : 'category'}/${encodeURIComponent(category)}${pg > 1 ? `?page=${pg}` : ''}`;
+  const sourcePath = category === 'new-drama' || category === 'new-drama-rank'
+    ? 'rank/new-drama' : `${ranking ? 'rank' : 'category'}/${encodeURIComponent(category)}`;
+  const sourceUrl = `${SITE}/${sourcePath}${pg > 1 ? `?page=${pg}` : ''}`;
   if ((!Object.hasOwn(CATEGORIES, category) && !Object.hasOwn(RANKS, category) && category !== 'comic') ||
       !['default', 'browse'].includes(catalogScope) || typeof genre !== 'string' || (genre && (!/^cate_\d{1,8}$/.test(genre) || ranking)) || pg === null || pg < 1 || pg > 50) {
     return fail(appError('App 分类、题材或页码无效', 'APP_INPUT'), sourceUrl);
@@ -126,9 +147,10 @@ async function browseList(options = {}) {
         category_id: '0', limit: '20', cell_sub_id: '0', gender: '2', cell_id: '7470092475068071998', selected_items: ranking[0],
         sub_selected_items: ranking[1], panel_selected_items: '', offset: String(cursor.offset), session_id: cursor.sessionId, filter_ids: '', unlimited_selector_change_type: '0' };
     } else {
+      const isNewDrama = category === 'new-drama';
       body = { filter_ids: '', req_scene: CATEGORIES[category][0], offset: cursor.offset, need_selector_panel: pg === 1, limit: 15,
-        select_items: { genre: [CATEGORIES[category][1]], sort: ['hot_score'], category_dim_theme: genre ? [genre] : [],
-          category_dim_role: [], category_dim_epoch: [], gender: [], online_time: [], creation_status: [] },
+        select_items: { genre: [CATEGORIES[category][1]], sort: [isNewDrama ? 'online_time' : 'hot_score'], category_dim_theme: genre ? [genre] : [],
+          category_dim_role: [], category_dim_epoch: [], gender: [], online_time: isNewDrama && !genre ? ['days_7'] : [], creation_status: [] },
         session_id: cursor.sessionId, req_type: pg === 1 ? 'default' : 'only_content', client_req_type: 3 };
     }
     const signed = signedMetadataRequest(ranking ? RANK_API : CATEGORY_API, values, body);

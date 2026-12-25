@@ -16,6 +16,11 @@ const DATA_FILES = Object.freeze([
   'source-packs.json',
   'hongguo.db',
 ]);
+const SQLITE_SIDECARS = Object.freeze([
+  'hongguo.db-wal',
+  'hongguo.db-shm',
+]);
+const ALLOWED_MIGRATION_FILES = new Set([...DATA_FILES, ...SQLITE_SIDECARS]);
 const PORTABLE_DATA_FOLDER = 'data';
 const PORTABLE_MARKER = 'portable.marker';
 const MIGRATION_SENTINEL = '.migration-incomplete';
@@ -51,7 +56,7 @@ function recoverIncompleteMigration(toDir) {
   if (!names) return { ok: false };
   const stuck = [];
   for (const name of names) {
-    if (!DATA_FILES.includes(name)) continue;
+    if (!ALLOWED_MIGRATION_FILES.has(name)) continue;
     const file = path.join(toDir, name);
     try {
       if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -78,6 +83,18 @@ function migrateDataFiles(fromDir, toDir) {
       try { fs.unlinkSync(temporary); } catch (_) { /* 没有残留临时文件 */ }
       fs.copyFileSync(source, temporary);
       pending.push({ name, target, temporary });
+      // WAL/SHM 附属文件必须与 hongguo.db 同批迁移，且目标库已存在时绝不覆盖或混入旧 WAL。
+      if (name === 'hongguo.db') {
+        for (const sidecar of SQLITE_SIDECARS) {
+          const sidecarSource = path.join(fromDir, sidecar);
+          const sidecarTarget = path.join(toDir, sidecar);
+          const sidecarTemp = `${sidecarTarget}.importing`;
+          if (!fs.existsSync(sidecarSource) || fs.existsSync(sidecarTarget)) continue;
+          try { fs.unlinkSync(sidecarTemp); } catch (_) { /* 没有残留临时文件 */ }
+          fs.copyFileSync(sidecarSource, sidecarTemp);
+          pending.push({ name: sidecar, target: sidecarTarget, temporary: sidecarTemp });
+        }
+      }
     }
   } catch (_) {
     for (const item of pending) { try { fs.unlinkSync(item.temporary); } catch (_) { /* 已不存在 */ } }
@@ -179,6 +196,7 @@ function applyPortableDataDir({ app, env, platform, execPath, defaultUserData } 
 
 module.exports = {
   DATA_FILES,
+  SQLITE_SIDECARS,
   PORTABLE_DATA_FOLDER,
   PORTABLE_MARKER,
   MIGRATION_SENTINEL,

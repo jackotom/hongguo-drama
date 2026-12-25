@@ -11,7 +11,7 @@ function safeError(error) {
   if (error?.code === 'ENOSPC') return '存储空间不足';
   if (['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) return '存储目录不可写，请检查挂载权限';
   if (['ENOENT', 'ENOTDIR', 'ESTALE'].includes(error?.code)) return '存储路径不可用，请检查挂载';
-  return String(error?.message || '操作失败').replace(/https?:\/\/[^\s"'）]+/gi, '[来源地址]').replace(/(?:Bearer\s+|decryption_key\s+)\S+/gi, '[已隐藏]').slice(0, 300);
+  return String(error?.message || '操作失败').replace(/https?:\/\/[^\s"'）]+/gi, '[来源地址]').replace(/(?:Bearer\s+|Basic\s+|decryption_key\s+)\S+/gi, '[已隐藏]').slice(0, 300);
 }
 function mountChanged(message) { return fail(message, 409, 'MOUNT_CHANGED'); }
 function invalidArtifact() { return fail('已完成视频不可用，请重新下载', 409, 'ARTIFACT_INVALID'); }

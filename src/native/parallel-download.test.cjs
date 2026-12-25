@@ -222,3 +222,59 @@ test('global semaphore caps concurrent chunk fetches and abort settles cleanly w
     fs.rmSync(dir2, { recursive: true, force: true });
   }
 });
+
+test('small file remainder validates HTTP 206 + Content-Range and fails over on 200 or mismatched range', async () => {
+  const payload = crypto.randomBytes(600 * 1024); // < minParallelBytes (1 MiB)
+  const { dir, file } = makeTempFile('small-failover.mp4');
+  let remainderAttempts = 0;
+  try {
+    const res = await downloadMediaToFile({
+      playInfo: {
+        url: 'https://cdn-flaky.fqnovelvod.com/s.mp4',
+        codec: 'h264',
+        contentKey: null,
+        variants: [
+          { url: 'https://cdn-flaky.fqnovelvod.com/s.mp4', codec: 'h264', contentKey: null },
+          { url: 'https://cdn-ok.fqnovelvod.com/s.mp4', codec: 'h264', contentKey: null },
+        ],
+      },
+      tmpPath: file,
+      chunkSize: 256 * 1024,
+      minParallelBytes: 1024 * 1024,
+      concurrency: 3,
+      maxRetries: 2,
+      cdnPicker: createCdnLinePicker(),
+      requestMedia: async (_info, opts) => {
+        const m = /^bytes=(\d+)-(\d+)$/.exec(opts.headers?.Range || '');
+        const start = Number(m[1]);
+        const end = Math.min(payload.length - 1, Number(m[2]));
+        if (start > 0) {
+          remainderAttempts += 1;
+          if (remainderAttempts === 1) {
+            // Simulate broken CDN returning 200 full body on range request
+            return { status: 200, headers: {}, data: Readable.from([payload]) };
+          }
+          if (remainderAttempts === 2) {
+            // Simulate mismatched Content-Range offset
+            return {
+              status: 206,
+              headers: { 'content-range': `bytes 0-${end - start}/${payload.length}` },
+              data: Readable.from([payload.subarray(0, end - start + 1)]),
+            };
+          }
+        }
+        const slice = payload.subarray(start, end + 1);
+        return {
+          status: 206,
+          headers: { 'content-range': `bytes ${start}-${end}/${payload.length}` },
+          data: Readable.from([slice]),
+        };
+      },
+    });
+    assert.equal(res.parallel, false);
+    assert.equal(remainderAttempts, 3);
+    assert.deepEqual(fs.readFileSync(file), payload);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

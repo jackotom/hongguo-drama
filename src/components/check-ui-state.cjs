@@ -883,17 +883,18 @@ async function mount(file, api, props = {}, storage = null) {
     assert.equal(calls.at(-1).catalogChannel, undefined, 'other providers must not receive the Hongguo route');
     ui.unmount();
   });
-  await test('browse category clicks advance each discovery catalog while four heat rankings stay fixed', async () => {
+  await test('browse category clicks advance each discovery catalog while heat and new-drama rankings stay fixed', async () => {
     const calls = [];
-    const slugs = ['real-drama', 'comic-drama', 'ai-drama'];
-    const ranks = ['hot-drama', 'hot-real-drama', 'hot-comic-drama', 'hot-ai-drama'];
+    const slugs = ['real-drama', 'new-drama', 'comic-drama', 'ai-drama'];
+    const ranks = ['hot-drama', 'new-drama-rank', 'hot-real-drama', 'hot-comic-drama', 'hot-ai-drama'];
     const ui = await mount('Browse', {
       getSeriesList: async () => [],
       browseCategories: async () => [...slugs, ...ranks].map(slug => ({ slug, label: slug })),
       browseList: async request => {
         calls.push(request);
+        const isRank = request.category.startsWith('hot-') || request.category === 'new-drama-rank';
         return { success: true, results: [{ series_id: `${request.category}:${request.genre}:${request.page}`, series_title: `${request.category}第${request.page}批` }],
-          hasMore: request.page < 3, genres: request.category.startsWith('hot-') ? [] : [{ slug: 'cate_165', label: '悬疑' }] };
+          hasMore: request.page < 3, genres: isRank ? [] : [{ slug: 'cate_165', label: '悬疑' }] };
       },
     });
     await ui.flush();

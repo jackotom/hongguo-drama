@@ -7,7 +7,9 @@ services:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
     environment:
-      HONGGUO_TOKEN: "${HONGGUO_TOKEN:?请设置至少32字符的随机访问令牌}"
+      HONGGUO_USER: "${HONGGUO_USER:-}"
+      HONGGUO_PASSWORD: "${HONGGUO_PASSWORD:-}"
+      HONGGUO_TOKEN: "${HONGGUO_TOKEN:-}"
     volumes:
       - "${HONGGUO_DATA:-./docker-data}:/data"
       - "${HONGGUO_DOWNLOADS:?请设置已挂载NAS的绝对路径}:/downloads"

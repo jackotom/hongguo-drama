@@ -14,8 +14,9 @@ const categoryPayload = (id, next = 37, more = true, contentType = 1) => ({ code
     { type: 'category_dim_theme', items: [{ selector_item_id: 'cate_165', show_name: '悬疑' }, { selector_item_id: 'cate_1219', show_name: '恐怖' }] },
     { type: 'category_dim_role', items: [{ selector_item_id: 'cate_36', show_name: '重生' }] },
   ] } });
-const ranks = { 'hot-drama': ['all', 'ranklist_hot_play_sc'], 'hot-real-drama': ['human', 'human_hot_play'],
-  'hot-comic-drama': ['comic_series_rank', 'comic_series_hot_play'], 'hot-ai-drama': ['ai_playlet', 'ai_playlet_hot_play'] };
+const ranks = { 'hot-drama': ['all', 'ranklist_hot_play_sc'], 'new-drama-rank': ['all', 'ranklist_new_rank_sc'],
+  'hot-real-drama': ['human', 'human_hot_play'], 'hot-comic-drama': ['comic_series_rank', 'comic_series_hot_play'],
+  'hot-ai-drama': ['ai_playlet', 'ai_playlet_hot_play'] };
 const rankPayload = (category, more = true) => ({ code: 0, data: { has_more: more, next_offset: 29, session_id: 'rank-session',
   cell_view: { cell_data: [{ video_data: { ...video(), content_type: category === 'hot-real-drama' ? 1 : 1004 } }], cell_selector: { outer_row: { items: [{ selector_item_id: ranks[category][0], is_selected: true,
     sub_cell_selector: { outer_row: { items: [{ selector_item_id: ranks[category][1], is_selected: true }] } } }] } } } } });
@@ -113,6 +114,21 @@ const checks = [
       assert.deepEqual(h.calls[1].body.select_items.category_dim_theme, ['cate_1219']);
       assert.deepEqual(h.calls[1].body.select_items.category_dim_role, []);
     }
+    const newDrama = fixture(() => {
+      const p = categoryPayload(undefined, 37, true, 1);
+      p.data.video_data[0].tag_info = { text: '红果首发' };
+      p.data.video_data[0].sub_title_list = [{ content: '今日上新' }, { content: '都市' }];
+      return p;
+    });
+    const ndFirst = await newDrama.browse({ category: 'new-drama' });
+    assert.equal(ndFirst.success, true, ndFirst.error);
+    assert.deepEqual(newDrama.calls[0].body.select_items.sort, ['online_time']);
+    assert.deepEqual(newDrama.calls[0].body.select_items.online_time, ['days_7']);
+    assert.equal(ndFirst.sourceUrl, 'https://hongguoduanju.com/rank/new-drama');
+    assert.deepEqual(clone(ndFirst.results[0].tags), ['红果首发', '今日上新', '都市']);
+    await newDrama.browse({ category: 'new-drama', genre: 'cate_1219' });
+    assert.deepEqual(newDrama.calls[1].body.select_items.sort, ['online_time']);
+    assert.deepEqual(newDrama.calls[1].body.select_items.online_time, []);
   }],
   ['four rankings select their explicit hot-play lists and reject wrong types', async () => {
     for (const category of Object.keys(ranks)) {
@@ -139,8 +155,8 @@ const checks = [
     const mixed = await h.browse({ category: 'hot-drama' });
     assert.equal(mixed.success, true, mixed.error);
     assert.deepEqual(mixed.results.map(item => item.series_id).join(','), '7000001,7000002');
-    for (const [category, type] of [['real-drama', 1004], ['comic-drama', 1], ['ai-drama', 1],
-      ['hot-real-drama', 1004], ['hot-comic-drama', 1], ['hot-ai-drama', 1], ['hot-drama', 99], ['hot-drama', undefined]]) {
+    for (const [category, type] of [['real-drama', 1004], ['new-drama', 1004], ['comic-drama', 1], ['ai-drama', 1],
+      ['hot-real-drama', 1004], ['hot-comic-drama', 1], ['hot-ai-drama', 1], ['hot-drama', 99], ['hot-drama', undefined], ['new-drama-rank', 99]]) {
       const wrong = fixture(() => {
         const p = ranks[category] ? rankPayload(category) : categoryPayload();
         const v = ranks[category] ? p.data.cell_view.cell_data[0].video_data : p.data.video_data[0];

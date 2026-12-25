@@ -145,6 +145,28 @@ check('an unrecoverable incomplete migration falls back to the system directory'
   assert.match(result.reason, /迁移未完成/);
 });
 
+check('SQLite WAL sidecars migrate with hongguo.db and never mix into an existing portable DB', () => {
+  const walAppData = path.join(root, 'wal-appdata');
+  const walPortable = path.join(root, 'wal-portable');
+  fs.mkdirSync(walAppData, { recursive: true });
+  fs.mkdirSync(walPortable, { recursive: true });
+  fs.writeFileSync(path.join(walAppData, 'hongguo.db'), 'db-bytes');
+  fs.writeFileSync(path.join(walAppData, 'hongguo.db-wal'), 'wal-bytes');
+  fs.writeFileSync(path.join(walAppData, 'hongguo.db-shm'), 'shm-bytes');
+  const first = resolvePortableDataDir({ platform: 'win32', env: { PORTABLE_EXECUTABLE_DIR: walPortable }, defaultUserData: walAppData });
+  assert.equal(first.mode, 'portable');
+  assert.equal(fs.readFileSync(path.join(first.dir, 'hongguo.db-wal'), 'utf8'), 'wal-bytes');
+  assert.equal(fs.readFileSync(path.join(first.dir, 'hongguo.db-shm'), 'utf8'), 'shm-bytes');
+
+  // If portable already has hongguo.db (after clean checkpoint removed wal), never copy stale source wal!
+  fs.unlinkSync(path.join(first.dir, 'hongguo.db-wal'));
+  fs.unlinkSync(path.join(first.dir, 'hongguo.db-shm'));
+  const second = resolvePortableDataDir({ platform: 'win32', env: { PORTABLE_EXECUTABLE_DIR: walPortable }, defaultUserData: walAppData });
+  assert.equal(second.mode, 'portable');
+  assert.equal(fs.existsSync(path.join(second.dir, 'hongguo.db-wal')), false);
+  assert.equal(fs.existsSync(path.join(second.dir, 'hongguo.db-shm')), false);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 if (failures) { console.error(`FAIL ${failures} portable configuration check(s)`); process.exitCode = 1; }
 else console.log('PASS portable configuration directories and migration');

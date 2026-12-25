@@ -677,3 +677,133 @@ test('paused tasks cannot be deleted/archived, and cancelled merges do not block
   assert.equal(retryMerge.status, 409);
   assert.match(retryMerge.body.error, /原分集/);
 });
+
+test('password mode supports cookie login, restart persistence, password change invalidation, logout revocation, and Basic Auth', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-pass-auth-'));
+  const dataRoot = path.join(root, 'data');
+  const downloadRoot = path.join(root, 'downloads');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const start = async (opts) => {
+    const app = createApp({ dataRoot, downloadRoot, autoStart: false, media: { series: async () => detail }, ...opts });
+    app.server.listen(0, '127.0.0.1');
+    await once(app.server, 'listening');
+    return { app, base: `http://127.0.0.1:${app.server.address().port}` };
+  };
+
+  let { app, base } = await start({ username: 'admin', password: 'my-secret-password' });
+  t.after(async () => { await app.close(); });
+
+  // Mode endpoint exposes only enabled modes and current cookie session status
+  const modeBefore = await (await fetch(`${base}/api/auth/mode`)).json();
+  assert.deepEqual(modeBefore, { success: true, passwordLogin: true, tokenLogin: false, authenticated: false });
+
+  // Cross-origin login is rejected
+  const crossOrigin = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ username: 'admin', password: 'my-secret-password' }),
+  });
+  assert.equal(crossOrigin.status, 403);
+
+  // Wrong password fails with 401
+  const badLogin = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'wrong' }),
+  });
+  assert.equal(badLogin.status, 401);
+
+  // Valid login issues HttpOnly SameSite=Strict cookie
+  const loginRes = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'my-secret-password' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const setCookie = loginRes.headers.get('set-cookie') || '';
+  assert.match(setCookie, /^hongguo_session=[^;]+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=\d+$/);
+  const cookiePair = setCookie.split(';')[0];
+
+  const modeAfter = await (await fetch(`${base}/api/auth/mode`, { headers: { Cookie: cookiePair } })).json();
+  assert.equal(modeAfter.authenticated, true);
+
+  const statusCookie = await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } });
+  assert.equal(statusCookie.status, 200);
+  const statusJson = await statusCookie.json();
+  assert.deepEqual(statusJson.authModes, { password: true, token: false });
+
+  // Basic Auth also works for scripts
+  const basicAuth = `Basic ${Buffer.from('admin:my-secret-password', 'utf8').toString('base64')}`;
+  assert.equal((await fetch(`${base}/api/tasks`, { headers: { Authorization: basicAuth } })).status, 200);
+  // Bearer is rejected in password-only mode
+  assert.equal((await fetch(`${base}/api/tasks`, { headers: { Authorization: AUTH } })).status, 401);
+
+  // Cookie survives container restart with persisted /data/.session-secret
+  await app.close();
+  ({ app, base } = await start({ username: 'admin', password: 'my-secret-password' }));
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 200);
+
+  // Second device cookie + unauthenticated logout must not rotate secret
+  const loginOther = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'my-secret-password' }),
+  });
+  const otherCookie = (loginOther.headers.get('set-cookie') || '').split(';')[0];
+  assert.equal((await fetch(`${base}/api/logout`, { method: 'POST' })).status, 200);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 200);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 200);
+
+  // Authenticated logout rotates /data/.session-secret: invalidates all devices and does not resurrect after restart
+  const logoutRes = await fetch(`${base}/api/logout`, { method: 'POST', headers: { Cookie: cookiePair } });
+  assert.equal(logoutRes.status, 200);
+  assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 401);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 401);
+  await app.close();
+  ({ app, base } = await start({ username: 'admin', password: 'my-secret-password' }));
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 401);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 401);
+
+  // New login cookie is invalidated when password changes on restart
+  const login2 = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'my-secret-password' }),
+  });
+  const cookie2 = (login2.headers.get('set-cookie') || '').split(';')[0];
+  await app.close();
+  ({ app, base } = await start({ username: 'admin', password: 'rotated-password' }));
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookie2 } })).status, 401);
+});
+
+test('dual mode accepts Cookie, Basic Auth, and Bearer HONGGUO_TOKEN simultaneously; token-only creates no session secret', async t => {
+  const { root: tokenRoot, base: tokenBase } = await setup(t);
+  assert.equal(fs.existsSync(path.join(tokenRoot, 'data', '.session-secret')), false);
+  const tokenMode = await (await fetch(`${tokenBase}/api/auth/mode`)).json();
+  assert.deepEqual(tokenMode, { success: true, passwordLogin: false, tokenLogin: true, authenticated: false });
+  const tokenLoginAttempt = await fetch(`${tokenBase}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'secret' }),
+  });
+  assert.equal(tokenLoginAttempt.status, 400);
+
+  const { base: dualBase } = await setup(t, { token: TOKEN, username: 'admin', password: 'dual-password' });
+  const dualMode = await (await fetch(`${dualBase}/api/auth/mode`)).json();
+  assert.deepEqual(dualMode, { success: true, passwordLogin: true, tokenLogin: true, authenticated: false });
+
+  const loginRes = await fetch(`${dualBase}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'dual-password' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const cookiePair = (loginRes.headers.get('set-cookie') || '').split(';')[0];
+  const basicAuth = `Basic ${Buffer.from('admin:dual-password', 'utf8').toString('base64')}`;
+
+  assert.equal((await fetch(`${dualBase}/api/status`, { headers: { Cookie: cookiePair } })).status, 200);
+  assert.equal((await fetch(`${dualBase}/api/status`, { headers: { Authorization: basicAuth } })).status, 200);
+  assert.equal((await fetch(`${dualBase}/api/status`, { headers: { Authorization: AUTH } })).status, 200);
+});

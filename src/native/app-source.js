@@ -1431,7 +1431,16 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
 }
 
 const RACE_POLICY_ROUTES = new Set(['preload_current', 'video_tab', 'player_b', 'player_a', 'model_0', 'model_1', 'legacy']);
-function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', batchVids = null) {
+const DEFAULT_PLAYBACK_ROUTES = Object.freeze([
+    Object.freeze({ id: 'preload_current', order: 10, auth: 'v5', enabled: true }),
+    Object.freeze({ id: 'video_tab', order: 20, auth: 'player', enabled: true }),
+    Object.freeze({ id: 'player_b', order: 30, auth: 'v5', enabled: true }),
+    Object.freeze({ id: 'player_a', order: 40, auth: 'v5', enabled: true }),
+    Object.freeze({ id: 'model_0', order: 50, auth: 'v5', enabled: true }),
+    Object.freeze({ id: 'model_1', order: 60, auth: 'v5', enabled: true }),
+    Object.freeze({ id: 'legacy', order: 70, auth: 'player', enabled: true }),
+]);
+function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', batchVids = null, policyOverride = null) {
     const cleanHost = str(host).toLowerCase();
     const withHost = (baseUrl) => {
         if (!cleanHost) return baseUrl;
@@ -1442,8 +1451,8 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
     const routeId = RACE_POLICY_ROUTES.has(kind) ? kind : ({
         preload: 'preload_current', player: 'player_b', model: 'model_0', legacy: 'legacy',
     }[kind] || 'video_tab');
-    const policy = sourcePolicy.getPolicy();
-    const configured = sourcePolicy.route(routeId) || {};
+    const policy = policyOverride || sourcePolicy.getPolicy();
+    const configured = sourcePolicy.route(routeId, policy) || {};
     const policyRoute = configured && policy.revision <= 1 && routeId === 'video_tab' && configured.auth === 'v5'
         ? { ...configured, auth: 'player' } : configured;
     const routeWith = (defaults) => {
@@ -1621,4 +1630,155 @@ async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now
     }
 }
 
-module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+async function probePolicyRoutes(vid, candidatePolicy = null, options = {}) {
+    const episodeVid = String(vid || '').trim();
+    if (!/^\d{1,30}$/.test(episodeVid)) {
+        throw Object.assign(new Error('沙盒试播分集编号无效'), { code: 'INVALID_OPTIONS' });
+    }
+    const normalizedPolicy = candidatePolicy
+        ? sourcePolicy.normalizePolicy({
+            revision: Math.max(2, Number(candidatePolicy.revision) || 2),
+            routes: candidatePolicy.routes,
+        })
+        : sourcePolicy.getPolicy();
+    const contentType = String(options.contentType || '1004');
+    const probeAll = options.probeAll === true;
+    const perRouteTimeoutMs = Math.max(2000, Math.min(12000, Number(options.perRouteTimeoutMs) || 6000));
+    const totalTimeoutMs = Math.max(perRouteTimeoutMs, Math.min(30000, Number(options.totalTimeoutMs) || (probeAll ? 18000 : 14000)));
+    const reqFn = typeof options.request === 'function' ? options.request : requestJson;
+    const resolveModelFn = typeof options.resolveModel === 'function' ? options.resolveModel : resolveAppPlayModel;
+    const overallStart = Date.now();
+    const overallDeadline = overallStart + totalTimeoutMs;
+    const overallBudget = boundedSignal(options.signal, totalTimeoutMs);
+    const { signal } = overallBudget;
+    try {
+        const getIdentity = typeof options.getIdentity === 'function'
+            ? options.getIdentity
+            : (playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice);
+        const identity = options.identity || await getIdentity(reqFn, { signal });
+        throwIfAborted(signal);
+        const defaults = DEFAULT_PLAYBACK_ROUTES.map(item => ({ ...item }));
+        const activeRoutes = sourcePolicy.applyRoutes(defaults, normalizedPolicy);
+        const activeIds = new Set(activeRoutes.map(item => item.id));
+        const routeResults = [];
+        let matched = null;
+
+        for (const routeCandidate of activeRoutes) {
+            throwIfAborted(signal);
+            const remaining = overallDeadline - Date.now();
+            if (remaining < 600) break;
+            const routeStart = Date.now();
+            const routeDeadline = Math.min(overallDeadline, routeStart + Math.min(perRouteTimeoutMs, remaining));
+            const routeBudget = boundedSignal(signal, Math.max(500, routeDeadline - routeStart));
+            try {
+                const req = buildRaceRequest(routeCandidate.id, identity, episodeVid, contentType, '', null, normalizedPolicy);
+                const response = await reqFn(req.url, {
+                    method: req.method,
+                    headers: req.headers,
+                    data: req.body,
+                }, routeDeadline, routeBudget.signal);
+                throwIfAborted(routeBudget.signal);
+                const businessCode = Number(response?.Code || response?.code || 0);
+                if (businessCode !== 0) {
+                    routeResults.push({
+                        id: routeCandidate.id,
+                        enabled: true,
+                        auth: routeCandidate.auth,
+                        order: routeCandidate.order,
+                        ok: false,
+                        elapsedMs: Date.now() - routeStart,
+                        code: 'BUSINESS_REJECTED',
+                        status: 200,
+                        businessCode,
+                        error: `业务拒绝 (${businessCode})`,
+                    });
+                    continue;
+                }
+                const entries = response?.data?.[contentType] ?? response?.data?.video_model_data ?? response?.data;
+                const entry = entries?.[episodeVid];
+                const rawModel = typeof entry?.video_model === 'string' ? jsonBody(entry.video_model) : entry?.video_model;
+                if (!rawModel || typeof rawModel !== 'object' || Array.isArray(rawModel)) {
+                    routeResults.push({
+                        id: routeCandidate.id,
+                        enabled: true,
+                        auth: routeCandidate.auth,
+                        order: routeCandidate.order,
+                        ok: false,
+                        elapsedMs: Date.now() - routeStart,
+                        code: entry?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL',
+                        status: 200,
+                        error: '未返回有效视频模型',
+                    });
+                    continue;
+                }
+                const parsed = await resolveModelFn(rawModel, episodeVid, { quality: 'auto' }, routeDeadline, routeBudget.signal);
+                const shortSide = parsed?.width && parsed?.height ? Math.min(Number(parsed.width), Number(parsed.height)) : 0;
+                const quality = parsed?.quality || (shortSide > 0 ? `${shortSide}p` : '');
+                const resultRow = {
+                    id: routeCandidate.id,
+                    enabled: true,
+                    auth: routeCandidate.auth,
+                    order: routeCandidate.order,
+                    ok: Boolean(parsed?.url),
+                    elapsedMs: Date.now() - routeStart,
+                    status: 200,
+                    code: parsed?.url ? 'OK' : 'MISSING_URL',
+                    quality,
+                    codec: parsed?.codec || '',
+                };
+                routeResults.push(resultRow);
+                if (resultRow.ok && !matched) {
+                    matched = resultRow;
+                    if (!probeAll) break;
+                }
+            } catch (error) {
+                throwIfAborted(signal);
+                routeResults.push({
+                    id: routeCandidate.id,
+                    enabled: true,
+                    auth: routeCandidate.auth,
+                    order: routeCandidate.order,
+                    ok: false,
+                    elapsedMs: Date.now() - routeStart,
+                    code: String(error?.code || 'REQUEST_FAILED'),
+                    status: Number(error?.status || error?.response?.status || 0) || 0,
+                    businessCode: Number(error?.businessCode || 0) || 0,
+                    error: String(error?.message || '探测失败').slice(0, 160),
+                });
+            } finally {
+                routeBudget.dispose();
+            }
+        }
+
+        if (probeAll) {
+            for (const item of DEFAULT_PLAYBACK_ROUTES) {
+                if (activeIds.has(item.id)) continue;
+                const configured = sourcePolicy.route(item.id, normalizedPolicy);
+                routeResults.push({
+                    id: item.id,
+                    enabled: false,
+                    auth: configured?.auth || item.auth,
+                    order: configured?.order ?? item.order,
+                    ok: false,
+                    skipped: true,
+                    elapsedMs: 0,
+                    code: 'DISABLED',
+                });
+            }
+        }
+
+        return {
+            ok: Boolean(matched),
+            matchedRoute: matched?.id || '',
+            quality: matched?.quality || '',
+            codec: matched?.codec || '',
+            elapsedMs: Date.now() - overallStart,
+            routeResults,
+            ...(matched ? {} : { error: routeResults.find(r => r.error)?.error || '候选策略未取得可播放视频流' }),
+        };
+    } finally {
+        overallBudget.dispose();
+    }
+}
+
+module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

@@ -15,6 +15,7 @@ const PAGE_CACHE_KEY = 'hongguo.catalog.page.v1';
 const CATALOG_CHANNEL_KEY = 'hongguo.catalog.channel.v1';
 const PAGE_CACHE_MAX = 8;
 const PAGE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const isRankingCategory = slug => typeof slug === 'string' && (slug.startsWith('hot-') || slug === 'new-drama-rank');
 
 function readPageCacheFile() {
   try {
@@ -195,7 +196,7 @@ function Browse({ onNavigate, active = true }) {
       // page the user is already on when refreshing another page or after an expired back.
       const useCached = cached && (!appCatalog || !sameView || samePage);
       const fallbackUrl = source === 'hongguo' && catalogChannel === 'web'
-        ? `https://hongguoduanju.com/${cat.startsWith('hot-') ? 'rank' : 'category'}/${encodeURIComponent(cat)}${gen ? `/${encodeURIComponent(gen)}` : ''}${pg > 1 ? `?page=${pg}` : ''}` : '';
+        ? `https://hongguoduanju.com/${cat === 'new-drama' || cat === 'new-drama-rank' ? 'rank/new-drama' : `${isRankingCategory(cat) ? 'rank' : 'category'}/${encodeURIComponent(cat)}`}${gen ? `/${encodeURIComponent(gen)}` : ''}${pg > 1 ? `?page=${pg}` : ''}` : '';
       setUnsupported(false);
       setError('');
       setRefreshNotice('');
@@ -252,7 +253,7 @@ function Browse({ onNavigate, active = true }) {
         setMeta(next.meta);
         setSourceUrl(next.sourceUrl);
         if (next.results.length) {
-          if (!cat.startsWith('hot-')) {
+          if (!isRankingCategory(cat)) {
             discoveryPages.delete(queryKey);
             discoveryPages.set(queryKey, next);
             if (discoveryPages.size > 24) discoveryPages.delete(discoveryPages.keys().next().value);
@@ -264,7 +265,7 @@ function Browse({ onNavigate, active = true }) {
             const sameOrder = previousResults.length === next.results.length
               && previousResults.every((item, index) => String(item.series_id) === String(next.results[index]?.series_id));
             setRefreshNotice(sameOrder
-              ? cat.startsWith('hot-')
+              ? isRankingCategory(cat)
                 ? `刷新完成：来源榜单顺序未变化（${next.results.length} 部）。`
                 : `刷新完成：来源返回的短剧及顺序未变化（${next.results.length} 部）。`
               : `刷新完成：片单已更新（${next.results.length} 部）。`);
@@ -404,7 +405,7 @@ function Browse({ onNavigate, active = true }) {
   };
 
   const switchCategory = (slug) => {
-    if (!slug.startsWith('hot-') && slug !== 'comic') return selectDiscoveryBatch(slug, '');
+    if (!isRankingCategory(slug) && slug !== 'comic') return selectDiscoveryBatch(slug, '');
     if (slug === category) return;
     invalidateList();
     refreshFirstPage.current = false;
@@ -419,7 +420,7 @@ function Browse({ onNavigate, active = true }) {
   };
 
   const switchGenre = (slug) => {
-    if (!category.startsWith('hot-') && category !== 'comic') return selectDiscoveryBatch(category, slug);
+    if (!isRankingCategory(category) && category !== 'comic') return selectDiscoveryBatch(category, slug);
     if (slug === genre) return;
     invalidateList();
     refreshToFirstPage.current = false;
@@ -616,7 +617,7 @@ function Browse({ onNavigate, active = true }) {
       {/* 分类 tab */}
       {source === 'hongguo' && [false, true].map(ranking => {
         const group = (categories.length ? categories : [{ slug: 'real-drama', label: '真人剧' }])
-          .filter(c => c.slug.startsWith('hot-') === ranking);
+          .filter(c => (c.group === 'rank' || isRankingCategory(c.slug)) === ranking);
         return group.length > 0 && <div className="browse-cats" role="group" aria-label={t(ranking ? '热播榜单' : '短剧分类')} key={String(ranking)}>
         <span className="browse-nav-label">{t(ranking ? '热播榜' : '分类')}</span>
         {group.map((c) => (

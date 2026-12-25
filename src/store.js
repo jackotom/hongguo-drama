@@ -19,11 +19,16 @@ let writeError = false;
 let safeStorage = null;
 let runtimeProxyPassword = '';
 let proxyPasswordWarning = '';
+let runtimeAiApiKey = '';
+let aiApiKeyWarning = '';
 let maxBytes = 32 * 1024 * 1024;
 let playbackMaxBytes = 16 * 1024 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
+const AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
 const SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；代理密码仅在本次运行期间保留，重启后需要重新输入。';
 const PROXY_PASSWORD_DECRYPT_FAILED = '已保存的代理密码无法解密；原密文已保留，可重新输入密码或清除。';
+const AI_SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；AI API Key 仅在本次运行期间保留，重启后需要重新输入。';
+const AI_KEY_DECRYPT_FAILED = '已保存的 AI API Key 无法解密；原密文已保留，可重新输入或清除。';
 const READ_ERROR_MESSAGE = '读取本地数据失败，已保留原文件并暂停保存；请检查文件或目录权限，恢复数据后重启应用。';
 const PLAYBACK_READ_ERROR_MESSAGE = '读取播放进度失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
 
@@ -81,6 +86,48 @@ function stripPublicSecretFields(settings) {
   delete settings.clear_proxy_password;
 }
 
+function stripPublicAiSecretFields(config) {
+  if (!config || typeof config !== 'object') return;
+  delete config.api_key;
+  delete config.api_key_set;
+  delete config.api_key_warning;
+  delete config.clear_api_key;
+}
+
+function hydrateAiApiKey(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  let changed = false;
+  if (Object.prototype.hasOwnProperty.call(config, 'api_key')) changed = true;
+  const plaintext = typeof config.api_key === 'string' ? config.api_key : '';
+  const storedCipher = typeof config[AI_API_KEY_CIPHER] === 'string' ? config[AI_API_KEY_CIPHER] : '';
+  stripPublicAiSecretFields(config);
+  delete config[AI_API_KEY_CIPHER];
+  runtimeAiApiKey = '';
+  aiApiKeyWarning = '';
+
+  if (plaintext) {
+    runtimeAiApiKey = plaintext;
+    const encrypted = encryptProxyPassword(plaintext);
+    if (encrypted) config[AI_API_KEY_CIPHER] = encrypted;
+    else aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
+    return true;
+  }
+  if (!storedCipher) return changed;
+  config[AI_API_KEY_CIPHER] = storedCipher;
+  if (!encryptionAvailable()) {
+    aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
+    return changed;
+  }
+  try {
+    const decrypted = safeStorage.decryptString(Buffer.from(storedCipher, 'base64'));
+    if (typeof decrypted !== 'string') throw new TypeError('Invalid decrypted AI API key');
+    runtimeAiApiKey = decrypted;
+  } catch {
+    aiApiKeyWarning = AI_KEY_DECRYPT_FAILED;
+  }
+  return changed;
+}
+
 function hydrateProxyPassword(settings) {
   let changed = false;
   const embeddedPassword = extractEmbeddedProxyPassword(settings);
@@ -123,6 +170,10 @@ function serializableCache() {
   if (copy.settings) {
     stripPublicSecretFields(copy.settings);
     if (!copy.settings[PROXY_PASSWORD_CIPHER]) delete copy.settings[PROXY_PASSWORD_CIPHER];
+  }
+  if (copy.aiConfig && typeof copy.aiConfig === 'object' && !Array.isArray(copy.aiConfig)) {
+    stripPublicAiSecretFields(copy.aiConfig);
+    if (!copy.aiConfig[AI_API_KEY_CIPHER]) delete copy.aiConfig[AI_API_KEY_CIPHER];
   }
   return copy;
 }
@@ -224,13 +275,17 @@ function loadCache() {
     if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
       throw new TypeError('Invalid store document');
     }
-    for (const key of ['tasks', 'series', 'mergeTasks']) {
+    for (const key of ['tasks', 'series', 'mergeTasks', 'customStrategies']) {
       if (key in cache && !Array.isArray(cache[key])) throw new TypeError(`Invalid store ${key}`);
     }
-    for (const key of ['settings', 'playback']) {
+    for (const key of ['settings', 'playback', 'aiConfig']) {
       if (key in cache && (!cache[key] || typeof cache[key] !== 'object' || Array.isArray(cache[key]))) {
         throw new TypeError(`Invalid store ${key}`);
       }
+    }
+    if ('localStrategyOverride' in cache && cache.localStrategyOverride !== null
+        && (typeof cache.localStrategyOverride !== 'object' || Array.isArray(cache.localStrategyOverride))) {
+      throw new TypeError('Invalid store localStrategyOverride');
     }
     if (oversizedRecovery) {
       const payload = serializableCache();
@@ -252,7 +307,9 @@ function loadCache() {
   }
   if (!Array.isArray(cache.tasks)) cache.tasks = [];
   if (!cache.settings || typeof cache.settings !== 'object') cache.settings = {};
+  if (!cache.aiConfig || typeof cache.aiConfig !== 'object' || Array.isArray(cache.aiConfig)) cache.aiConfig = {};
   secretsChanged = hydrateProxyPassword(cache.settings);
+  if (hydrateAiApiKey(cache.aiConfig)) secretsChanged = true;
   durable = JSON.stringify(serializableCache());
   if (secretsChanged && !readError) flush();
   return cache;
@@ -368,6 +425,8 @@ function init(filePath, {
   writeError = false;
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
+  runtimeAiApiKey = '';
+  aiApiKeyWarning = '';
   loadCache();
   try { loadPlaybackCache(); }
   catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
@@ -442,6 +501,96 @@ function getAnnouncementState() {
 function saveAnnouncementState(patch) {
   loadCache().announcement = { ...getAnnouncementState(), ...patch };
   flush();
+}
+
+function getAiConfig({ includeSecret = false } = {}) {
+  const raw = loadCache().aiConfig;
+  const config = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  const hasStoredKey = Object.prototype.hasOwnProperty.call(config, AI_API_KEY_CIPHER) && Boolean(config[AI_API_KEY_CIPHER]);
+  delete config[AI_API_KEY_CIPHER];
+  stripPublicAiSecretFields(config);
+  config.api_key_set = Boolean(runtimeAiApiKey) || hasStoredKey;
+  if (aiApiKeyWarning) config.api_key_warning = aiApiKeyWarning;
+  if (includeSecret === true) config.api_key = runtimeAiApiKey;
+  return config;
+}
+
+function saveAiConfig(patch, { clearApiKey = false } = {}) {
+  const current = loadCache();
+  const previousCache = structuredClone(current);
+  const previousKey = runtimeAiApiKey;
+  const previousWarning = aiApiKeyWarning;
+  const base = current.aiConfig && typeof current.aiConfig === 'object' && !Array.isArray(current.aiConfig)
+    ? structuredClone(current.aiConfig)
+    : {};
+  const incoming = patch && typeof patch === 'object' && !Array.isArray(patch) ? structuredClone(patch) : {};
+  const shouldClear = clearApiKey === true || incoming.clear_api_key === true;
+  const requestedKey = typeof incoming.api_key === 'string' ? incoming.api_key.trim() : '';
+  const currentCipher = typeof base[AI_API_KEY_CIPHER] === 'string' ? base[AI_API_KEY_CIPHER] : '';
+
+  stripPublicAiSecretFields(incoming);
+  delete incoming[AI_API_KEY_CIPHER];
+  const merged = { ...base, ...incoming };
+  stripPublicAiSecretFields(merged);
+  delete merged[AI_API_KEY_CIPHER];
+
+  let nextKey = runtimeAiApiKey;
+  let nextCipher = currentCipher;
+  let nextWarning = aiApiKeyWarning;
+  if (shouldClear) {
+    nextKey = '';
+    nextCipher = '';
+    nextWarning = '';
+  } else if (requestedKey) {
+    if (requestedKey === nextKey && nextCipher) {
+      nextWarning = aiApiKeyWarning;
+    } else {
+      nextKey = requestedKey;
+      nextCipher = encryptProxyPassword(requestedKey) || '';
+      nextWarning = nextCipher ? '' : AI_SECURE_STORAGE_UNAVAILABLE;
+    }
+  } else if (nextKey && !nextCipher) {
+    nextCipher = encryptProxyPassword(nextKey) || '';
+    if (nextCipher) nextWarning = '';
+  }
+
+  if (nextCipher) merged[AI_API_KEY_CIPHER] = nextCipher;
+  current.aiConfig = merged;
+  runtimeAiApiKey = nextKey;
+  aiApiKeyWarning = nextWarning;
+  try {
+    flush();
+  } catch (error) {
+    cache = previousCache;
+    runtimeAiApiKey = previousKey;
+    aiApiKeyWarning = previousWarning;
+    throw error;
+  }
+  return getAiConfig();
+}
+
+function getLocalStrategyOverride() {
+  const state = loadCache().localStrategyOverride;
+  return state && typeof state === 'object' && !Array.isArray(state) ? structuredClone(state) : null;
+}
+
+function saveLocalStrategyOverride(override) {
+  loadCache().localStrategyOverride = override && typeof override === 'object' && !Array.isArray(override)
+    ? structuredClone(override)
+    : null;
+  flush();
+  return getLocalStrategyOverride();
+}
+
+function getCustomStrategies() {
+  const list = loadCache().customStrategies;
+  return Array.isArray(list) ? structuredClone(list) : [];
+}
+
+function saveCustomStrategies(list) {
+  loadCache().customStrategies = Array.isArray(list) ? structuredClone(list) : [];
+  flush();
+  return getCustomStrategies();
 }
 
 function getTasks() {
@@ -544,6 +693,12 @@ module.exports = {
   saveSettings,
   getAnnouncementState,
   saveAnnouncementState,
+  getAiConfig,
+  saveAiConfig,
+  getLocalStrategyOverride,
+  saveLocalStrategyOverride,
+  getCustomStrategies,
+  saveCustomStrategies,
   getTasks,
   saveTasks,
   getSeries,

@@ -7,10 +7,15 @@ const { safeError } = require('./storage.cjs');
 async function main() {
   const base = process.env.HONGGUO_URL || 'http://127.0.0.1:3000';
   const token = process.env.HONGGUO_TOKEN;
-  if (!token) throw new Error('HONGGUO_TOKEN required');
+  const user = process.env.HONGGUO_USER;
+  const password = process.env.HONGGUO_PASSWORD;
+  const authHeader = token
+    ? `Bearer ${token}`
+    : (user && password ? `Basic ${Buffer.from(`${user}:${password}`, 'utf8').toString('base64')}` : '');
+  if (!authHeader) throw new Error('HONGGUO_TOKEN or HONGGUO_USER + HONGGUO_PASSWORD required');
   const receipt = { startedAt: new Date().toISOString(), source: 'hongguo', audio: 'No audio playback; decode-only checks', steps: [] };
   const api = async (route, payload) => {
-    const response = await fetch(base + route, { method: payload ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}), signal: AbortSignal.timeout(65000) });
+    const response = await fetch(base + route, { method: payload ? 'POST' : 'GET', headers: { Authorization: authHeader, ...(payload ? { 'Content-Type': 'application/json' } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}), signal: AbortSignal.timeout(65000) });
     const value = await response.json(); if (!response.ok || !value.success) throw new Error(value.error || `HTTP ${response.status}`); return value;
   };
   try {
@@ -58,7 +63,7 @@ async function main() {
     const [merged] = await wait([task.id]); receipt.steps.push('merge');
     receipt.tasks = [];
     for (const item of [...downloads, merged]) {
-      const response = await fetch(base + `/api/files/${item.id}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(180000) });
+      const response = await fetch(base + `/api/files/${item.id}`, { headers: { Authorization: authHeader }, signal: AbortSignal.timeout(180000) });
       if (!response.ok) throw new Error('完成文件读取失败');
       const hash = crypto.createHash('sha256'); let bytes = 0;
       for await (const chunk of response.body) { bytes += chunk.length; hash.update(chunk); }
