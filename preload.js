@@ -84,6 +84,45 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('source-pack-status', listener);
     return () => ipcRenderer.removeListener('source-pack-status', listener);
   },
+  // AI 与本机 Agent 播放诊断自愈、本地受控桥接、策略导入与去重上传
+  aiDetectEngines: () => ipcRenderer.invoke('ai-detect-engines'),
+  aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
+  aiSaveConfig: payload => ipcRenderer.invoke('ai-save-config', payload),
+  aiTestEngine: draft => ipcRenderer.invoke('ai-test-engine', draft),
+  aiDiagnoseStrategy: options => ipcRenderer.invoke('ai-diagnose-strategy', options),
+  aiCancelDiagnose: () => ipcRenderer.invoke('ai-diagnose-cancel'),
+  onAiDiagnoseProgress: cb => {
+    const listener = (_event, progress) => cb(progress);
+    ipcRenderer.on('ai-diagnose-progress', listener);
+    return () => ipcRenderer.removeListener('ai-diagnose-progress', listener);
+  },
+  strategyTestCandidate: payload => ipcRenderer.invoke('strategy-test-candidate', payload),
+  strategyApplyOverride: payload => ipcRenderer.invoke('strategy-apply-override', payload),
+  strategyRestoreOfficial: () => ipcRenderer.invoke('strategy-restore-official'),
+  strategyGetWorkspace: () => ipcRenderer.invoke('strategy-get-workspace'),
+  strategyBuildExternalPrompt: options => ipcRenderer.invoke('strategy-build-external-prompt', options),
+  strategySaveCustom: payload => ipcRenderer.invoke('strategy-save-custom', payload),
+  strategyDeleteCustom: id => ipcRenderer.invoke('strategy-delete-custom', id),
+  strategyParseImport: input => ipcRenderer.invoke('strategy-parse-import', input),
+  strategyPickImportFile: () => ipcRenderer.invoke('strategy-pick-import-file'),
+  strategyCheckDuplicate: payload => ipcRenderer.invoke('strategy-check-duplicate', payload),
+  strategyUpload: payload => ipcRenderer.invoke('strategy-upload', payload),
+  strategyGetPendingDraft: () => ipcRenderer.invoke('strategy-get-pending-draft'),
+  strategyDismissPendingDraft: () => ipcRenderer.invoke('strategy-dismiss-pending-draft'),
+  localBridgeStatus: () => ipcRenderer.invoke('local-bridge-status'),
+  localBridgeStart: () => ipcRenderer.invoke('local-bridge-start'),
+  localBridgeStop: () => ipcRenderer.invoke('local-bridge-stop'),
+  localBridgeRotateToken: () => ipcRenderer.invoke('local-bridge-rotate-token'),
+  onStrategyDraftReceived: cb => {
+    const listener = (_event, draft) => cb(draft);
+    ipcRenderer.on('strategy-draft-received', listener);
+    return () => ipcRenderer.removeListener('strategy-draft-received', listener);
+  },
+  onLocalBridgeStatus: cb => {
+    const listener = (_event, status) => cb(status);
+    ipcRenderer.on('local-bridge-status', listener);
+    return () => ipcRenderer.removeListener('local-bridge-status', listener);
+  },
   checkAppUpdate: () => ipcRenderer.invoke('check-app-update'),
   openAppUpdate: () => ipcRenderer.invoke('open-app-update'),
   openDownloadPage: () => ipcRenderer.invoke('open-download-page'),

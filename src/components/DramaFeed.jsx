@@ -10,7 +10,7 @@ import './DramaFeed.css';
 
 const CATALOG_CHANNEL_KEY = 'hongguo.feed.catalog.channel.v1';
 const RANKINGS = [
-  ['hot-drama', '热播总榜'], ['hot-real-drama', '真人短剧'],
+  ['hot-drama', '热播总榜'], ['new-drama-rank', '新剧榜'], ['hot-real-drama', '真人短剧'],
   ['hot-comic-drama', '漫剧'], ['hot-ai-drama', 'AI 短剧'],
 ];
 

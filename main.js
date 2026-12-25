@@ -18,9 +18,28 @@ if (IS_PREVIEW) {
     app.setPath('userData', path.join(app.getPath('appData'), 'hongguo-experience-preview'));
   }
 }
+let pendingProtocolUrl = '';
+function extractProtocolUrl(argv) {
+  if (!Array.isArray(argv)) return '';
+  return argv.find(arg => typeof arg === 'string' && /^hongguo-drama:\/\//i.test(arg.trim()))?.trim() || '';
+}
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
-else app.on('second-instance', () => app.emit('activate'));
+else app.on('second-instance', (_event, argv) => {
+  const url = extractProtocolUrl(argv);
+  if (url) {
+    if (typeof strategyHub !== 'undefined' && strategyHub) void strategyHub.handleProtocolUrl(url);
+    else pendingProtocolUrl = url;
+  }
+  app.emit('activate');
+});
+app.on?.('open-url', (event, url) => {
+  event?.preventDefault?.();
+  const clean = typeof url === 'string' ? url.trim() : '';
+  if (!/^hongguo-drama:\/\//i.test(clean)) return;
+  if (typeof strategyHub !== 'undefined' && strategyHub) void strategyHub.handleProtocolUrl(clean);
+  else pendingProtocolUrl = clean;
+});
 // Windows 便携版：资料跟随程序目录，移动程序时一起带走。
 // 迁移必须发生在取得单实例锁之后，避免同一便携目录的两个进程互相清理临时文件。
 const { applyPortableDataDir, getPortableDirectory } = require('./src/native/portable-data');
@@ -86,6 +105,7 @@ const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
 const { createAnnouncementService } = require('./src/native/app-announcements');
 const { createSourcePackService } = require('./src/native/source-pack');
+const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
 const playbackSourceOrder = require('./src/native/source-order');
 const { fetchPublicDetails } = require('./src/native/public-details');
 const { fetchEpisodeComments } = require('./src/native/episode-comments');
@@ -1959,10 +1979,12 @@ async function runSearchSniff(keyword, options = {}) {
 // ===== 浏览：分类页（含题材筛选与分页）=====
 const BROWSE_CATEGORIES = [
   { slug: 'real-drama', label: '真人剧' },
+  { slug: 'new-drama', label: '新剧' },
   { slug: 'comic-drama', label: '漫剧' },
   { slug: 'ai-drama', label: 'AI剧' },
   { slug: 'comic', label: '漫画' },
   { slug: 'hot-drama', label: '综合热播榜', group: 'rank' },
+  { slug: 'new-drama-rank', label: '新剧榜', group: 'rank' },
   { slug: 'hot-real-drama', label: '真人热播榜', group: 'rank' },
   { slug: 'hot-comic-drama', label: '漫剧热播榜', group: 'rank' },
   { slug: 'hot-ai-drama', label: 'AI 热播榜', group: 'rank' },
@@ -7261,28 +7283,32 @@ ipcMain.handle('set-announcement-preferences', (_event, patch) => {
 
 // ===== 动态取源策略：签名包热更新，只允许声明式官方请求配置 =====
 let appSourcePacks = null;
+let strategyHub = null;
 function sourcePackUnavailable() {
   return { success: false, error: '动态取源服务尚未初始化，请稍后重试' };
 }
-ipcMain.handle('get-source-pack-status', () => appSourcePacks?.status() || sourcePackUnavailable());
+function formatSourcePackStatus(status) {
+  return strategyHub ? strategyHub.decorateSourcePackStatus(status) : status;
+}
+ipcMain.handle('get-source-pack-status', () => (appSourcePacks ? formatSourcePackStatus(appSourcePacks.status()) : sourcePackUnavailable()));
 ipcMain.handle('set-source-pack-enabled', async (_event, enabled) => {
   if (!appSourcePacks) return sourcePackUnavailable();
-  const result = await appSourcePacks.setEnabled(enabled !== false);
+  const result = formatSourcePackStatus(await appSourcePacks.setEnabled(enabled !== false));
   sendToRenderer('source-pack-status', result);
   return result;
 });
 ipcMain.handle('check-source-pack', async () => {
   if (!appSourcePacks) return sourcePackUnavailable();
   if (proxyStartupFallback) {
-    return { ...appSourcePacks.status(), success: false, error: '请先修复或明确关闭代理。' };
+    return { ...formatSourcePackStatus(appSourcePacks.status()), success: false, error: '请先修复或明确关闭代理。' };
   }
-  const result = await appSourcePacks.check({ force: true });
+  const result = formatSourcePackStatus(await appSourcePacks.check({ force: true }));
   sendToRenderer('source-pack-status', result);
   return result;
 });
 ipcMain.handle('rollback-source-pack', async () => {
   if (!appSourcePacks) return sourcePackUnavailable();
-  const result = await appSourcePacks.rollback();
+  const result = formatSourcePackStatus(await appSourcePacks.rollback());
   sendToRenderer('source-pack-status', result);
   return result;
 });
@@ -7395,32 +7421,54 @@ ipcMain.handle('rotate-device-fingerprint', async (event) => {
   }
 });
 
+async function collectLocalPlayDiagnostics() {
+  let ffmpegInfo = null;
+  try {
+    const ffmpegPath = resolveFfmpeg('ffmpeg');
+    if (ffmpegPath) {
+      const isBundled = (process.resourcesPath && ffmpegPath.startsWith(process.resourcesPath))
+        || ffmpegPath.includes('app.asar.unpacked')
+        || ffmpegPath.includes(`${path.sep}bin${path.sep}`);
+      ffmpegInfo = { ffmpeg: ffmpegPath, source: isBundled ? '内置组件' : '系统环境' };
+    }
+  } catch (_) {}
+  let gpuStatus = {};
+  try { gpuStatus = app.getGPUFeatureStatus?.() || {}; } catch (_) {}
+  return diagnoseLocalPlay({
+    settings: getCurrentSettings(),
+    gpuStatus,
+    ffmpegInfo,
+    hevcCache: sqliteStore?.getKV('hevc_cache') || null,
+    streamStats: mediaStreamCache.getStats(),
+    sqliteStatus: sqliteStore?.getStatus() || null,
+  });
+}
+
 ipcMain.handle('diagnose-local-play', async () => {
   try {
-    let ffmpegInfo = null;
-    try {
-      const ffmpegPath = resolveFfmpeg('ffmpeg');
-      if (ffmpegPath) {
-        const isBundled = (process.resourcesPath && ffmpegPath.startsWith(process.resourcesPath))
-          || ffmpegPath.includes('app.asar.unpacked')
-          || ffmpegPath.includes(`${path.sep}bin${path.sep}`);
-        ffmpegInfo = { ffmpeg: ffmpegPath, source: isBundled ? '内置组件' : '系统环境' };
-      }
-    } catch (_) {}
-    let gpuStatus = {};
-    try { gpuStatus = app.getGPUFeatureStatus?.() || {}; } catch (_) {}
-    return await diagnoseLocalPlay({
-      settings: getCurrentSettings(),
-      gpuStatus,
-      ffmpegInfo,
-      hevcCache: sqliteStore?.getKV('hevc_cache') || null,
-      streamStats: mediaStreamCache.getStats(),
-      sqliteStatus: sqliteStore?.getStatus() || null,
-    });
+    return await collectLocalPlayDiagnostics();
   } catch (error) {
     return { success: false, error: safeErrorText(error, '诊断失败') };
   }
 });
+
+strategyHub = createStrategyHubController({
+  ipcMain,
+  dialog,
+  store,
+  hongguo,
+  appVersion: APP_VERSION,
+  getMainWindow: () => mainWindow,
+  isTrustedSender: (event, win) => rendererSecurity.isTrustedSender(event, win),
+  sendToRenderer,
+  getCurrentSettings,
+  getLocalDiagnostics: collectLocalPlayDiagnostics,
+  pickPlaybackTestSample,
+  getSourcePackService: () => appSourcePacks,
+  getProxyStartupFallback: () => proxyStartupFallback,
+  clearHongguoSourceBackoff,
+});
+strategyHub.registerIpc();
 
 ipcMain.handle('fix-loopback-proxy', async (event) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return { success: false, error: 'Window unavailable' };
@@ -7744,6 +7792,7 @@ ipcMain.handle('set-boss-key', (_event, value) => {
   return result;
 });
 app.on('will-quit', () => {
+  strategyHub?.dispose?.();
   clearGroupMovies();
   bossKey.dispose();
   desktopUx.dispose();
@@ -7913,6 +7962,7 @@ function createWindow() {
   });
   mainWindow.webContents.once('did-finish-load', () => {
     if (storageError) sendToRenderer('storage-error', storageError);
+    strategyHub?.flushPendingDraft?.();
   });
 
   // 开发模式加载 vite dev server，生产模式加载打包产物
@@ -7958,9 +8008,9 @@ function ensureBackgroundSchedules() {
   if (proxyStartupFallback) return;
   if (appSourcePacks && !sourcePackTimerStarted) {
     sourcePackTimerStarted = true;
-    void appSourcePacks.check().then(result => sendToRenderer('source-pack-status', result)).catch(() => {});
+    void appSourcePacks.check().then(result => sendToRenderer('source-pack-status', formatSourcePackStatus(result))).catch(() => {});
     setInterval(() => {
-      if (!proxyStartupFallback) void appSourcePacks.check().then(result => sendToRenderer('source-pack-status', result)).catch(() => {});
+      if (!proxyStartupFallback) void appSourcePacks.check().then(result => sendToRenderer('source-pack-status', formatSourcePackStatus(result))).catch(() => {});
     }, 6 * 60 * 60 * 1000).unref();
   }
   if (!watchHistoryTimerStarted) {
@@ -8024,6 +8074,22 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     } catch (error) {
       console.warn('[SourcePack] 内置动态取源包不可用:', error.message);
     }
+    strategyHub?.restoreSavedOverride?.();
+
+    if (typeof app.setAsDefaultProtocolClient === 'function' && !IS_PREVIEW) {
+      try {
+        if (process.defaultApp && process.argv.length >= 2) {
+          app.setAsDefaultProtocolClient('hongguo-drama', process.execPath, [path.resolve(process.argv[1])]);
+        } else {
+          app.setAsDefaultProtocolClient('hongguo-drama');
+        }
+      } catch (_) {}
+    }
+    const launchProtocolUrl = pendingProtocolUrl || extractProtocolUrl(process.argv);
+    if (launchProtocolUrl) {
+      pendingProtocolUrl = '';
+      void strategyHub?.handleProtocolUrl?.(launchProtocolUrl);
+    }
 
     app.on('activate', () => {
       if (bossKey.hidden && bossKey.restore()) return;
@@ -8076,6 +8142,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', event => {
+  strategyHub?.dispose?.();
   casting.close();
   if (quitCleanup) { event.preventDefault(); return; }
   const jobs = [...compatPreparing.values()];

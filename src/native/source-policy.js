@@ -10,7 +10,11 @@ const HEADER_NAMES = new Set(['user-agent', 'accept']);
 const PROTECTED_QUERY_FIELDS = new Set(['iid', 'cdid', 'device_id', 'ts', '_rticket']);
 const MAX_VALUE_LENGTH = 256;
 
-let activePolicy = Object.freeze({ revision: 0, routes: Object.freeze([]) });
+const EMPTY_POLICY = Object.freeze({ revision: 0, routes: Object.freeze([]) });
+const OVERRIDE_SOURCES = new Set(['ai-heal', 'community-import', 'local-agent', 'manual']);
+
+let officialPolicy = EMPTY_POLICY;
+let localOverride = null;
 
 function safeUrl(value) {
   const url = new URL(String(value || ''));
@@ -78,29 +82,68 @@ function normalizePolicy(input = {}) {
       ...(route.values ? { values: safeMap(route.values, '查询字段') } : {}),
       ...(route.body ? { body: safeMap(route.body, '请求正文字段') } : {}),
       ...(route.headers ? { headers: safeHeaders(route.headers) } : {}),
-      ...(route.field21 != null ? { field21: Math.max(0, Math.min(1_000_000, Number(route.field21) || 0)) } : {}),
+      ...(route.field21 != null ? { field21: Math.max(0, Math.min(1_000_000, Math.trunc(Number(route.field21) || 0))) } : {}),
     };
   });
   return Object.freeze({ revision, routes: Object.freeze(normalized) });
 }
 
 function setPolicy(policy) {
-  activePolicy = policy ? normalizePolicy(policy) : Object.freeze({ revision: 0, routes: Object.freeze([]) });
-  return activePolicy;
+  officialPolicy = policy ? normalizePolicy(policy) : EMPTY_POLICY;
+  return getPolicy();
+}
+
+function getOfficialPolicy() {
+  return officialPolicy;
+}
+
+function getLocalOverride() {
+  return localOverride;
+}
+
+function setLocalOverride(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('本机临时策略格式无效');
+  }
+  const rawPolicy = input.policy && typeof input.policy === 'object' ? input.policy : input;
+  const fallbackRevision = Math.max(2, Number(officialPolicy.revision || 0) + 1);
+  const revision = Number(rawPolicy.revision) >= 2 ? Number(rawPolicy.revision) : fallbackRevision;
+  const normalized = normalizePolicy({ revision, routes: rawPolicy.routes });
+  const source = OVERRIDE_SOURCES.has(input.source) ? input.source : 'manual';
+  const label = String(input.label || '').replace(/[\r\n\0]+/g, ' ').trim().slice(0, 120);
+  const fingerprint = String(input.fingerprint || '').trim().slice(0, 128);
+  const appliedAt = Number.isFinite(Number(input.appliedAt)) && Number(input.appliedAt) > 0
+    ? Number(input.appliedAt)
+    : Date.now();
+  localOverride = Object.freeze({
+    source,
+    label,
+    fingerprint,
+    appliedAt,
+    policy: normalized,
+  });
+  return localOverride;
+}
+
+function clearLocalOverride() {
+  localOverride = null;
+  return officialPolicy;
 }
 
 function getPolicy() {
-  return activePolicy;
+  return localOverride ? localOverride.policy : officialPolicy;
 }
 
-function route(id) {
-  return activePolicy.routes.find(item => item.id === id) || null;
+function route(id, policyOverride = null) {
+  const policy = policyOverride || getPolicy();
+  return (policy?.routes || []).find(item => item.id === id) || null;
 }
 
-function applyRoutes(defaults) {
+function applyRoutes(defaults, policyOverride = null) {
   if (!Array.isArray(defaults)) throw new Error('默认取源入口无效');
+  const policy = policyOverride || getPolicy();
   const defaultsById = new Map(defaults.map(item => [item.id, item]));
-  for (const item of activePolicy.routes) {
+  for (const item of policy?.routes || []) {
     if (defaultsById.has(item.id)) defaultsById.set(item.id, { ...defaultsById.get(item.id), ...item });
   }
   const seen = new Set();
@@ -114,4 +157,43 @@ function applyRoutes(defaults) {
     });
 }
 
-module.exports = { normalizePolicy, setPolicy, getPolicy, route, applyRoutes, ROUTE_IDS };
+function getPolicySchema() {
+  return {
+    routeIds: [...ROUTE_IDS],
+    safeHosts: [...SAFE_HOSTS],
+    authModes: [...AUTH_MODES],
+    headerNames: [...HEADER_NAMES],
+    protectedQueryFields: [...PROTECTED_QUERY_FIELDS],
+    maxValueLength: MAX_VALUE_LENGTH,
+    fields: {
+      id: 'one of routeIds',
+      enabled: 'boolean (optional, default true)',
+      order: 'integer 0..1000 (smaller runs first)',
+      auth: 'one of authModes (v5 | player | none)',
+      url: 'optional HTTPS URL under safeHosts with no query string',
+      field21: 'optional integer 0..1000000 for v5 signature',
+      values: 'optional flat key/value map (no protectedQueryFields)',
+      body: 'optional flat dot-path key/value map for JSON body overrides',
+      headers: 'optional map allowing only user-agent / accept',
+    },
+  };
+}
+
+module.exports = {
+  normalizePolicy,
+  setPolicy,
+  getPolicy,
+  getOfficialPolicy,
+  getLocalOverride,
+  setLocalOverride,
+  clearLocalOverride,
+  route,
+  applyRoutes,
+  getPolicySchema,
+  ROUTE_IDS,
+  SAFE_HOSTS,
+  AUTH_MODES,
+  HEADER_NAMES,
+  PROTECTED_QUERY_FIELDS,
+  MAX_VALUE_LENGTH,
+};

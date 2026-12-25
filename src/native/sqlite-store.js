@@ -125,14 +125,18 @@ function createSqliteStore(userDataDir, { filename = DB_FILENAME } = {}) {
     VALUES (?, ?, ?, ?, 0, '')
     ON CONFLICT(kind, target_id) DO UPDATE SET
       payload = excluded.payload,
-      created_at = excluded.created_at,
+      created_at = MAX(pending_sync.created_at + 1, excluded.created_at),
+      attempts = 0,
       last_error = ''
   `);
   const stmtListPendingAll = db.prepare('SELECT id, kind, target_id, payload, created_at, attempts, last_error FROM pending_sync ORDER BY created_at ASC');
   const stmtListPendingKind = db.prepare('SELECT id, kind, target_id, payload, created_at, attempts, last_error FROM pending_sync WHERE kind = ? ORDER BY created_at ASC');
   const stmtCountPending = db.prepare('SELECT COUNT(*) AS cnt FROM pending_sync');
   const stmtDeletePending = db.prepare('DELETE FROM pending_sync WHERE kind = ? AND target_id = ?');
-  const stmtFailPending = db.prepare('UPDATE pending_sync SET attempts = attempts + 1, last_error = ? WHERE kind = ? AND target_id = ?');
+  const stmtDeletePendingIfMatch = db.prepare('DELETE FROM pending_sync WHERE kind = ? AND target_id = ? AND created_at = ?');
+  const stmtFailPendingIfMatch = db.prepare('UPDATE pending_sync SET attempts = attempts + 1, last_error = ? WHERE kind = ? AND target_id = ? AND created_at = ?');
+  const stmtListDownloadIds = db.prepare('SELECT id FROM downloads');
+  const stmtDeleteDownload = db.prepare('DELETE FROM downloads WHERE id = ?');
 
   const stmtUpsertDownload = db.prepare(`
     INSERT INTO downloads(id, series_id, vid, vid_index, status, save_path, has_danmaku, has_comments, updated_at, payload)
@@ -209,12 +213,15 @@ function createSqliteStore(userDataDir, { filename = DB_FILENAME } = {}) {
   function syncDownloadsSnapshot(tasks) {
     if (closed || !Array.isArray(tasks)) return;
     const now = Date.now();
+    const keepIds = new Set();
     db.exec('BEGIN');
     try {
       for (const t of tasks) {
         if (!t?.id) continue;
+        const id = String(t.id);
+        keepIds.add(id);
         stmtUpsertDownload.run(
-          String(t.id),
+          id,
           String(t.hongguoInfo?.series_id || ''),
           String(t.hongguoInfo?.vid || ''),
           Number(t.hongguoInfo?.vid_index || 0),
@@ -233,6 +240,9 @@ function createSqliteStore(userDataDir, { filename = DB_FILENAME } = {}) {
             hasComments: Boolean(t.hasComments),
           }),
         );
+      }
+      for (const row of stmtListDownloadIds.all()) {
+        if (!keepIds.has(row.id)) stmtDeleteDownload.run(row.id);
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -276,14 +286,17 @@ function createSqliteStore(userDataDir, { filename = DB_FILENAME } = {}) {
     let synced = 0;
     let failed = 0;
     for (const item of items) {
+      if (closed) break;
       const handler = handlers[item.kind];
       if (typeof handler !== 'function') continue;
       try {
         await handler(item);
-        stmtDeletePending.run(item.kind, item.targetId);
+        if (closed) break;
+        stmtDeletePendingIfMatch.run(item.kind, item.targetId, item.createdAt);
         synced += 1;
       } catch (error) {
-        stmtFailPending.run(String(error?.message || '同步失败').slice(0, 200), item.kind, item.targetId);
+        if (closed) break;
+        stmtFailPendingIfMatch.run(String(error?.message || '同步失败').slice(0, 200), item.kind, item.targetId, item.createdAt);
         failed += 1;
       }
     }

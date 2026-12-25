@@ -84,3 +84,57 @@ test('createSqliteStore imports legacy data.json and data.playback.json without 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('flushPending preserves newer updates enqueued mid-flight and handles close() safely', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-race-'));
+  const store = createSqliteStore(dir);
+  try {
+    store.enqueuePending('progress', 's1', { position: 10 });
+    await store.flushPending({
+      progress: async () => {
+        // Newer progress arrives before the old sync request finishes.
+        store.enqueuePending('progress', 's1', { position: 55 });
+      },
+    });
+    const pending = store.listPending('progress');
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].payload.position, 55);
+
+    // Closing mid-flush must not throw database-not-open errors.
+    const res = await store.flushPending({
+      progress: async () => {
+        store.close();
+      },
+    });
+    assert.equal(res.failed, 0);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('syncDownloadsSnapshot removes deleted task rows from downloads table', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-dl-'));
+  const store = createSqliteStore(dir);
+  try {
+    store.syncDownloadsSnapshot([
+      { id: 't1', status: 'completed', savePath: '/tmp/1.mp4', hongguoInfo: { series_id: 's1', vid: 'v1', vid_index: 1 } },
+      { id: 't2', status: 'completed', savePath: '/tmp/2.mp4', hongguoInfo: { series_id: 's1', vid: 'v2', vid_index: 2 } },
+    ]);
+    store.syncDownloadsSnapshot([
+      { id: 't2', status: 'completed', savePath: '/tmp/2.mp4', hongguoInfo: { series_id: 's1', vid: 'v2', vid_index: 2 } },
+    ]);
+    store.close();
+    const db = new DatabaseSync(path.join(dir, DB_FILENAME));
+    try {
+      const ids = db.prepare('SELECT id FROM downloads ORDER BY id').all().map(r => r.id);
+      assert.deepEqual(ids, ['t2']);
+    } finally {
+      db.close();
+    }
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

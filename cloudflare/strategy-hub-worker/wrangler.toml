@@ -1,0 +1,15 @@
+name = "hongguo-strategy-hub"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+OFFICIAL_PAYLOAD_URL = "https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.payload.json"
+
+[[kv_namespaces]]
+binding = "STRATEGIES_KV"
+id = "c2b444da4fff4d9bbce48f426ac16c24"
+
+# 当 jaoktom.cv 的 DNS 迁入 Cloudflare（免费计划）后，取消下方注释即可通过同域 jaoktom.cv/api/strategies* 访问：
+# [[routes]]
+# pattern = "jaoktom.cv/api/strategies*"
+# zone_name = "jaoktom.cv"

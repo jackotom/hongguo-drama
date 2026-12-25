@@ -129,6 +129,14 @@ async function checkBrowserTransport() {
   const ranking = await browseList({ category: 'hot-drama' });
   assert.equal(ranking.success, true);
   assert.equal(ranking.results[0].series_title, '热播测试');
+  respond = async () => new Response('<article><h2 id="rank-title-7654321">新剧测试</h2><a href="/detail?series_id=7654321">详情</a><span>1</span></article><nav aria-label="榜单分页"><a href="/rank/new-drama?page=2">2</a></nav>');
+  for (const newCat of ['new-drama-rank', 'new-drama']) {
+    const newRank = await browseList({ category: newCat, forceRefresh: true });
+    assert.equal(newRank.success, true, `${newCat} should map to official /rank/new-drama`);
+    assert.equal(calls.at(-1).url, 'https://hongguoduanju.com/rank/new-drama');
+    assert.equal(newRank.results[0].series_title, '新剧测试');
+    assert.equal(newRank.totalPages, 2);
+  }
 
   respond = () => new Promise(() => {});
   axiosHtml = html();

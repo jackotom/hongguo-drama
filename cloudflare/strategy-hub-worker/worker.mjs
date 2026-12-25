@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cloudflare Worker for jaoktom.cv live Strategy Hub API (/api/strategies)
+// Bindings:
+//   - STRATEGIES_KV (KV Namespace)
+//   - ADMIN_TOKEN (optional secret for DELETE /api/strategies/:id)
+//   - OFFICIAL_PAYLOAD_URL (optional var, defaults to GitHub raw payload.json)
+
+const ROUTE_IDS = new Set([
+  'preload_current', 'video_tab', 'player_b', 'player_a', 'model_0', 'model_1', 'legacy',
+]);
+const SAFE_HOSTS = ['fqnovel.com', 'snssdk.com'];
+const AUTH_MODES = new Set(['v5', 'player', 'none']);
+const HEADER_NAMES = new Set(['user-agent', 'accept']);
+const PROTECTED_QUERY_FIELDS = new Set(['iid', 'cdid', 'device_id', 'ts', '_rticket']);
+
+const MAX_VALUE_LENGTH = 256;
+const MAX_BODY_BYTES = 32 * 1024;
+const MAX_STORED_STRATEGIES = 100;
+const RATE_LIMIT_PER_HOUR = 5;
+const OFFICIAL_CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_OFFICIAL_URLS = [
+  'https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.payload.json',
+  'https://cdn.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.payload.json',
+];
+const FALLBACK_OFFICIAL_PAYLOAD = {
+  revision: 2,
+  issuedAt: '2026-12-25T03:52:00.000Z',
+  routes: [
+    { id: 'preload_current', order: 10, enabled: true, auth: 'v5', field21: 369, url: 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1', values: { version_code: '74532', version_name: '7.4.5.32', update_version_code: '74532', manifest_version_code: '74532' }, body: { 'biz_param.device_level': 2, 'biz_param.video_platform': 1024 } },
+    { id: 'video_tab', order: 20, enabled: true, auth: 'v5', field21: 369, url: 'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/', values: { version_code: '74332', version_name: '7.4.3.32', update_version_code: '74332' } },
+    { id: 'player_b', order: 30, enabled: true, auth: 'v5', field21: 369, url: 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1', values: { version_code: '74332', version_name: '7.4.3.32', update_version_code: '74332' } },
+    { id: 'player_a', order: 40, enabled: true, auth: 'v5', field21: 369, url: 'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1' },
+    { id: 'model_0', order: 50, enabled: true, auth: 'v5', field21: 369, url: 'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/' },
+    { id: 'model_1', order: 60, enabled: true, auth: 'v5', field21: 369, url: 'https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/' },
+    { id: 'legacy', order: 70, enabled: true, auth: 'player', url: 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/' },
+  ],
+};
+
+const KV_STRATEGIES_KEY = 'strategies:v1';
+const KV_STRATEGY_PREFIX = 'st:';
+const KV_OFFICIAL_CACHE_KEY = 'official:cache:v1';
+
+const CORS_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Max-Age': '86400',
+});
+
+function jsonResponse(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...CORS_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+export function canonicalize(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function safeUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    throw new Error('动态取源地址格式无效');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')
+      || url.search
+      || !SAFE_HOSTS.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+    throw new Error('动态取源地址不是受支持的红果官方 HTTPS 域名');
+  }
+  url.hash = '';
+  return url.href;
+}
+
+function safeMap(value, label) {
+  if (value == null) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label}必须为对象`);
+  const entries = Object.entries(value);
+  if (entries.length > 40) throw new Error(`${label}字段过多`);
+  const result = {};
+  for (const [key, raw] of entries) {
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(key)) throw new Error(`${label}字段名无效`);
+    if (key.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part))) {
+      throw new Error(`${label}字段名无效`);
+    }
+    if (label === '查询字段' && PROTECTED_QUERY_FIELDS.has(key)) {
+      throw new Error(`不允许动态覆盖身份或时间字段 ${key}`);
+    }
+    if (!['string', 'number', 'boolean'].includes(typeof raw)) throw new Error(`${label}字段值类型无效`);
+    const text = String(raw);
+    if (text.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(text)) throw new Error(`${label}字段值无效`);
+    result[key] = raw;
+  }
+  return result;
+}
+
+function safeHeaders(value) {
+  const map = safeMap(value, '请求头');
+  const result = {};
+  for (const [key, raw] of Object.entries(map)) {
+    const name = key.toLowerCase();
+    if (!HEADER_NAMES.has(name)) throw new Error(`不允许动态修改请求头 ${key}`);
+    result[name] = String(raw);
+  }
+  return result;
+}
+
+export function normalizeRoutes(rawRoutes) {
+  if (!Array.isArray(rawRoutes) || rawRoutes.length === 0) {
+    throw new Error('策略必须包含至少 1 条有效路由');
+  }
+  if (rawRoutes.length > ROUTE_IDS.size) {
+    throw new Error('动态取源入口数量过多');
+  }
+  const seen = new Set();
+  const normalized = rawRoutes.map(route => {
+    if (!route || typeof route !== 'object' || !ROUTE_IDS.has(route.id)) {
+      throw new Error('动态取源入口不支持');
+    }
+    if (seen.has(route.id)) throw new Error('动态取源入口重复');
+    seen.add(route.id);
+    const order = Number(route.order ?? 100);
+    if (!Number.isSafeInteger(order) || order < 0 || order > 1000) {
+      throw new Error('动态取源入口顺序无效');
+    }
+    const auth = String(route.auth || 'v5');
+    if (!AUTH_MODES.has(auth)) throw new Error('动态取源签名方式不支持');
+    const values = route.values ? safeMap(route.values, '查询字段') : null;
+    const body = route.body ? safeMap(route.body, '请求正文字段') : null;
+    const headers = route.headers ? safeHeaders(route.headers) : null;
+    return {
+      id: route.id,
+      enabled: route.enabled !== false,
+      order,
+      auth,
+      ...(route.url ? { url: safeUrl(route.url) } : {}),
+      ...(route.field21 != null ? { field21: Math.max(0, Math.min(1_000_000, Math.trunc(Number(route.field21) || 0))) } : {}),
+      ...(values && Object.keys(values).length ? { values } : {}),
+      ...(body && Object.keys(body).length ? { body } : {}),
+      ...(headers && Object.keys(headers).length ? { headers } : {}),
+    };
+  });
+  return normalized.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function computeStrategyFingerprint(rawRoutes) {
+  const routes = normalizeRoutes(rawRoutes);
+  const canonical = canonicalize({ routes });
+  const fingerprint = await sha256Hex(canonical);
+  return {
+    fingerprint,
+    shortFingerprint: fingerprint.slice(0, 12),
+    routes,
+  };
+}
+
+function sanitizeText(value, maxLen = 80, fallback = '') {
+  const clean = String(value || '')
+    .replace(/[\r\n\t\0<>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+  return clean || fallback;
+}
+
+function timingSafeEqualString(a, b) {
+  const ab = new TextEncoder().encode(String(a || ''));
+  const bb = new TextEncoder().encode(String(b || ''));
+  if (ab.length !== bb.length || ab.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i += 1) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
+async function readStrategies(env) {
+  const byFingerprint = new Map();
+  if (typeof env.STRATEGIES_KV.list === 'function') {
+    const listed = await env.STRATEGIES_KV.list({ prefix: KV_STRATEGY_PREFIX, limit: MAX_STORED_STRATEGIES });
+    const keys = Array.isArray(listed?.keys) ? listed.keys : [];
+    const loaded = await Promise.all(keys.map(k => env.STRATEGIES_KV.get(k.name, 'json')));
+    for (const item of loaded) {
+      if (item && typeof item === 'object' && item.fingerprint) {
+        byFingerprint.set(item.fingerprint, item);
+      }
+    }
+  }
+  const legacy = await env.STRATEGIES_KV.get(KV_STRATEGIES_KEY, 'json');
+  if (Array.isArray(legacy)) {
+    for (const item of legacy) {
+      if (item && typeof item === 'object' && item.fingerprint && !byFingerprint.has(item.fingerprint)) {
+        byFingerprint.set(item.fingerprint, item);
+      }
+    }
+  }
+  return [...byFingerprint.values()]
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, MAX_STORED_STRATEGIES);
+}
+
+async function putStrategyEntry(env, entry, existingStrategies) {
+  if (typeof env.STRATEGIES_KV.list === 'function') {
+    await env.STRATEGIES_KV.put(`${KV_STRATEGY_PREFIX}${entry.fingerprint}`, JSON.stringify(entry));
+    return;
+  }
+  await env.STRATEGIES_KV.put(KV_STRATEGIES_KEY, JSON.stringify([entry, ...existingStrategies].slice(0, MAX_STORED_STRATEGIES)));
+}
+
+async function deleteStrategyEntry(env, target) {
+  if (typeof env.STRATEGIES_KV.delete === 'function' && target?.fingerprint) {
+    await env.STRATEGIES_KV.delete(`${KV_STRATEGY_PREFIX}${target.fingerprint}`);
+  }
+  const legacy = await env.STRATEGIES_KV.get(KV_STRATEGIES_KEY, 'json');
+  if (Array.isArray(legacy)) {
+    const filtered = legacy.filter(item => item?.id !== target?.id);
+    if (filtered.length !== legacy.length) {
+      await env.STRATEGIES_KV.put(KV_STRATEGIES_KEY, JSON.stringify(filtered));
+    }
+  }
+}
+
+async function getOfficialPack(env, fetchImpl = fetch) {
+  const now = Date.now();
+  try {
+    const cached = await env.STRATEGIES_KV.get(KV_OFFICIAL_CACHE_KEY, 'json');
+    if (cached?.official && Number(cached.fetchedAt) > now - OFFICIAL_CACHE_TTL_MS) {
+      return cached.official;
+    }
+  } catch {}
+
+  const urls = [
+    ...(env.OFFICIAL_PAYLOAD_URL ? [String(env.OFFICIAL_PAYLOAD_URL).trim()] : []),
+    ...DEFAULT_OFFICIAL_URLS,
+  ].filter((u, i, arr) => u && arr.indexOf(u) === i);
+
+  for (const url of urls) {
+    try {
+      const res = await fetchImpl(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'jaoktom-strategy-hub/1' },
+      });
+      if (!res.ok) continue;
+      const text = await res.text();
+      const payload = JSON.parse(text);
+      const routes = payload?.policy?.routes || payload?.routes;
+      if (Array.isArray(routes) && routes.length) {
+        const fp = await computeStrategyFingerprint(routes);
+        const official = {
+          revision: Number(payload.revision || 0),
+          issuedAt: String(payload.issuedAt || ''),
+          fingerprint: fp.fingerprint,
+          shortFingerprint: fp.shortFingerprint,
+          routes: fp.routes,
+        };
+        try {
+          await env.STRATEGIES_KV.put(KV_OFFICIAL_CACHE_KEY, JSON.stringify({ fetchedAt: now, official }));
+        } catch {}
+        return official;
+      }
+    } catch {}
+  }
+
+  try {
+    const stale = await env.STRATEGIES_KV.get(KV_OFFICIAL_CACHE_KEY, 'json');
+    if (stale?.official) return stale.official;
+  } catch {}
+
+  const fallbackFp = await computeStrategyFingerprint(FALLBACK_OFFICIAL_PAYLOAD.routes);
+  return {
+    revision: FALLBACK_OFFICIAL_PAYLOAD.revision,
+    issuedAt: FALLBACK_OFFICIAL_PAYLOAD.issuedAt,
+    fingerprint: fallbackFp.fingerprint,
+    shortFingerprint: fallbackFp.shortFingerprint,
+    routes: fallbackFp.routes,
+  };
+}
+
+// shortcut: KV rate limit is eventually consistent and client verifiedMeta is self-reported; upgrade to Durable Object/D1 + Turnstile before high-traffic public launch.
+async function checkAndIncrementRateLimit(env, request) {
+  const ip = request.headers.get('CF-Connecting-IP')?.trim() || 'unknown';
+  const hourBucket = Math.floor(Date.now() / (60 * 60 * 1000));
+  const key = `rl:${hourBucket}:${(await sha256Hex(ip)).slice(0, 20)}`;
+  const count = Number((await env.STRATEGIES_KV.get(key)) || '0');
+  if (count >= RATE_LIMIT_PER_HOUR) return false;
+  await env.STRATEGIES_KV.put(key, String(count + 1), { expirationTtl: 3900 });
+  return true;
+}
+
+async function handleGet(env, fetchImpl) {
+  const [official, strategies] = await Promise.all([
+    getOfficialPack(env, fetchImpl),
+    readStrategies(env),
+  ]);
+  return jsonResponse({
+    official,
+    strategies,
+    items: strategies,
+    updatedAt: strategies[0]?.createdAt || official?.issuedAt || new Date().toISOString(),
+  });
+}
+
+async function handlePost(request, env, fetchImpl) {
+  const contentLength = Number(request.headers.get('content-length') || 0);
+  if (contentLength > MAX_BODY_BYTES) {
+    return jsonResponse({ ok: false, error: '请求体积超过 32 KB 上限' }, 413);
+  }
+  const rawText = await request.text();
+  if (!rawText || new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
+    return jsonResponse({ ok: false, error: '策略内容为空或超过 32 KB 上限' }, 400);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse({ ok: false, error: '策略请求格式无效' }, 400);
+  }
+
+  let computed;
+  try {
+    computed = await computeStrategyFingerprint(body.routes || body.policy?.routes);
+  } catch (error) {
+    return jsonResponse({ ok: false, error: error?.message || '策略未通过服务端白名单校验' }, 400);
+  }
+
+  const [official, strategies, directHit] = await Promise.all([
+    getOfficialPack(env, fetchImpl),
+    readStrategies(env),
+    env.STRATEGIES_KV.get(`${KV_STRATEGY_PREFIX}${computed.fingerprint}`, 'json'),
+  ]);
+
+  if (official?.fingerprint && official.fingerprint === computed.fingerprint) {
+    const label = official.revision ? `线上官方策略包 v${official.revision}` : '线上官方策略包';
+    return jsonResponse({
+      ok: false,
+      duplicate: true,
+      existing: { source: 'official', id: official.revision ? `official-v${official.revision}` : 'official', label },
+      error: `线上已有该策略（${label}），无需重复上传`,
+    }, 409);
+  }
+
+  const existing = directHit || strategies.find(item => item.fingerprint === computed.fingerprint);
+  if (existing) {
+    const existingLabel = existing.label || existing.summary || existing.id;
+    return jsonResponse({
+      ok: false,
+      duplicate: true,
+      existing: { source: 'community', id: existing.id, label: existingLabel, summary: existing.summary || '' },
+      error: `线上已有该策略（${existingLabel}），无需重复上传`,
+    }, 409);
+  }
+
+  if (strategies.length >= MAX_STORED_STRATEGIES) {
+    return jsonResponse({ ok: false, error: '策略中心容量已满，请联系维护者清理后再试' }, 503);
+  }
+
+  const allowed = await checkAndIncrementRateLimit(env, request);
+  if (!allowed) {
+    return jsonResponse({ ok: false, error: '当前上传过于频繁，请 1 小时后再试' }, 429);
+  }
+
+  const routeIdSet = new Set(computed.routes.map(r => r.id));
+  const verifiedMeta = body.verifiedMeta && typeof body.verifiedMeta === 'object' ? {
+    matchedRoute: routeIdSet.has(body.verifiedMeta.matchedRoute) ? body.verifiedMeta.matchedRoute : '',
+    quality: sanitizeText(body.verifiedMeta.quality, 24, ''),
+    codec: sanitizeText(body.verifiedMeta.codec, 24, ''),
+  } : { matchedRoute: '', quality: '', codec: '' };
+
+  const label = sanitizeText(body.label || body.name, 60, '');
+  const summary = sanitizeText(body.summary, 120, label ? '' : '社区验证可用取源策略');
+  const id = `st_${Date.now().toString(36)}_${computed.shortFingerprint.slice(0, 6)}`;
+  const entry = {
+    id,
+    fingerprint: computed.fingerprint,
+    shortFingerprint: computed.shortFingerprint,
+    ...(label ? { label } : {}),
+    summary,
+    routes: computed.routes,
+    verifiedMeta,
+    createdAt: new Date().toISOString(),
+  };
+
+  await putStrategyEntry(env, entry, strategies);
+  return jsonResponse({
+    ok: true,
+    id: entry.id,
+    status: 'published',
+    fingerprint: entry.fingerprint,
+    shortFingerprint: entry.shortFingerprint,
+    message: '策略已实时发布至官网策略中心',
+  }, 201);
+}
+
+async function handleDelete(request, env, targetId) {
+  const token = String(env.ADMIN_TOKEN || '').trim();
+  const auth = String(request.headers.get('Authorization') || '');
+  const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!token || !timingSafeEqualString(provided, token)) {
+    return jsonResponse({ ok: false, error: '未授权操作' }, 401);
+  }
+  const strategies = await readStrategies(env);
+  const target = strategies.find(item => item.id === targetId);
+  if (!target) {
+    return jsonResponse({ ok: false, error: '未找到指定策略' }, 404);
+  }
+  await deleteStrategyEntry(env, target);
+  return jsonResponse({ ok: true, deleted: targetId, remaining: strategies.length - 1 });
+}
+
+export function createWorkerHandler({ fetchImpl = fetch } = {}) {
+  return {
+    async fetch(request, env) {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: CORS_HEADERS });
+      }
+      if (!env?.STRATEGIES_KV) {
+        return jsonResponse({ ok: false, error: '未绑定 STRATEGIES_KV 存储' }, 500);
+      }
+      const url = new URL(request.url);
+      const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+      if (pathname === '/api/strategies') {
+        if (request.method === 'GET') return handleGet(env, fetchImpl);
+        if (request.method === 'POST') return handlePost(request, env, fetchImpl);
+        return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
+      }
+
+      const deleteMatch = pathname.match(/^\/api\/strategies\/([A-Za-z0-9_-]{1,64})$/);
+      if (deleteMatch && request.method === 'DELETE') {
+        return handleDelete(request, env, deleteMatch[1]);
+      }
+
+      return jsonResponse({ ok: false, error: 'Not Found' }, 404);
+    },
+  };
+}
+
+export default createWorkerHandler();

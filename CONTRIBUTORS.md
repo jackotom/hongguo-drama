@@ -1,6 +1,11 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.4 社区贡献与问题反馈致谢（2026-12-25）
+
+- **[@Wong-Harry](https://github.com/Wong-Harry)**：提交 [PR #299](https://github.com/jackotom/hongguo-drama/pull/299)，为 NAS Web/API 新增账号密码与 7 天 `HttpOnly; SameSite=Strict` 会话 Cookie 登录（支持与 `HONGGUO_TOKEN` 双模式平滑兼容、持久化密钥与退出轮换防复活、`Basic` 鉴权、日志脱敏与完整测试）；合并记录保留其 3 个原始提交。
+- **[@boomanjing](https://github.com/boomanjing)**：提交 [Issue #300](https://github.com/jackotom/hongguo-drama/issues/300)，建议在导航/分类栏新增官方「新剧」分类，推动 10.4 补齐「新剧」分类与「新剧榜」。
+
 ## 10.2.7 社区贡献与问题反馈致谢（2026-12-24）
 
 - **[@xixu-me](https://github.com/xixu-me)**：提交 [PR #293](https://github.com/jackotom/hongguo-drama/pull/293)，移除 `package.json` 中提前递增的 `build.buildVersion` 并补充 macOS `Info.plist` 的 `CFBundleVersion` 一致性校验，修复 Homebrew Cask 误判版本并跳过升级的问题；合并记录保留其原始提交。

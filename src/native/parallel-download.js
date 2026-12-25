@@ -307,37 +307,16 @@ async function downloadMediaToFile({
       return { receivedBytes: totalBytes, totalBytes, parallel: false };
     }
 
-    // Small file below parallel threshold: fetch remainder in one single Range request.
-    if (totalBytes < minParallelBytes || concurrency <= 1) {
-      const fh = await fsp.open(tmpPath, 'w');
-      try {
-        await fh.write(firstBuf, 0, firstBuf.length, 0);
-        const restStart = firstBuf.length;
-        const restLen = totalBytes - restStart;
-        const t0 = Date.now();
-        const restRes = await requestMedia(probeInfo, {
-          cancelToken,
-          signal,
-          headers: { Range: `bytes=${restStart}-${totalBytes - 1}` },
-        });
-        const restBuf = await streamToBuffer(restRes.data, restLen, signal, (delta) => {
-          receivedBytes += delta;
-          emitProgress(false);
-        });
-        await fh.write(restBuf, 0, restBuf.length, restStart);
-        cdnPicker.noteRate(probeInfo.url, restBuf.length, Date.now() - t0);
-      } finally {
-        await fh.close();
-      }
-      emitProgress(true);
-      return { receivedBytes: totalBytes, totalBytes, parallel: false };
-    }
-
-    // Parallel chunked download: pre-allocate/write chunks concurrently at exact offsets.
+    // Build chunk jobs: single remaining range for small files / concurrency <= 1, or chunked parallel jobs.
+    const isParallel = totalBytes >= minParallelBytes && concurrency > 1;
     const jobs = [];
-    for (let offset = firstBuf.length; offset < totalBytes; offset += chunkSize) {
-      const end = Math.min(totalBytes - 1, offset + chunkSize - 1);
-      jobs.push({ start: offset, end, length: end - offset + 1 });
+    if (!isParallel) {
+      jobs.push({ start: firstBuf.length, end: totalBytes - 1, length: totalBytes - firstBuf.length });
+    } else {
+      for (let offset = firstBuf.length; offset < totalBytes; offset += chunkSize) {
+        const end = Math.min(totalBytes - 1, offset + chunkSize - 1);
+        jobs.push({ start: offset, end, length: end - offset + 1 });
+      }
     }
 
     const fh = await fsp.open(tmpPath, 'w');
@@ -366,6 +345,11 @@ async function downloadMediaToFile({
               try { res.data?.destroy?.(); } catch (_) {}
               throw new Error(`分块请求未返回 206（HTTP ${res.status}）`);
             }
+            const chunkRange = parseContentRangeTotal(res.headers?.['content-range']);
+            if (!chunkRange || chunkRange.start !== job.start || chunkRange.end !== job.end || chunkRange.total !== totalBytes) {
+              try { res.data?.destroy?.(); } catch (_) {}
+              throw new Error('分块 Content-Range 与请求范围不匹配');
+            }
             const buf = await streamToBuffer(res.data, job.length, signal, (delta) => {
               chunkDelta += delta;
               receivedBytes += delta;
@@ -389,7 +373,7 @@ async function downloadMediaToFile({
         throw lastErr;
       };
 
-      const workerCount = Math.max(1, Math.min(concurrency, jobs.length));
+      const workerCount = isParallel ? Math.max(1, Math.min(concurrency, jobs.length)) : 1;
       const workers = Array.from({ length: workerCount }, async () => {
         try {
           while (!firstError) {
@@ -416,7 +400,7 @@ async function downloadMediaToFile({
 
     checkCancelled();
     emitProgress(true);
-    return { receivedBytes, totalBytes, parallel: true };
+    return { receivedBytes, totalBytes, parallel: isParallel };
   } finally {
     if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
     if (unsubscribeCancel) unsubscribeCancel();

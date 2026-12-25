@@ -6,7 +6,15 @@ const { normalizeCoverUrl } = require('./cover-url');
 
 const SITE = 'https://hongguoduanju.com';
 const CATEGORIES = new Set(['real-drama', 'comic-drama', 'ai-drama', 'comic']);
-const RANKINGS = new Set(['hot-drama', 'hot-real-drama', 'hot-comic-drama', 'hot-ai-drama']);
+// 官网未提供 /category/new-drama（404），统一映射至官网公开新剧榜 /rank/new-drama。
+const RANKING_PATHS = {
+  'hot-drama': 'hot-drama',
+  'new-drama-rank': 'new-drama',
+  'new-drama': 'new-drama',
+  'hot-real-drama': 'hot-real-drama',
+  'hot-comic-drama': 'hot-comic-drama',
+  'hot-ai-drama': 'hot-ai-drama',
+};
 const TIMEOUT_MS = 10000;
 const MAX_PAGE_BYTES = 8 * 1024 * 1024;
 // 分类页与热播页共用同一份目录缓存；30 秒过短会让每次切页都直连来源。
@@ -219,10 +227,11 @@ async function fetchCatalogPage(url, signal, proxyLogin, allowTrustedDns, parse)
 }
 async function browseList(options = {}, proxyLogin) {
   const { category = 'real-drama', genre = '', page = 1, forceRefresh = false } = options || {};
-  const ranking = RANKINGS.has(category);
+  const rankPath = Object.hasOwn(RANKING_PATHS, category) ? RANKING_PATHS[category] : '';
+  const ranking = Boolean(rankPath);
   if ((!CATEGORIES.has(category) && !ranking) || (genre && (!/^[a-z0-9-]+$/.test(genre) || ranking))) return { success: false, error: '无效的目录分类或题材' };
   const pg = Math.max(1, Number.parseInt(page, 10) || 1);
-  const url = `${SITE}/${ranking ? 'rank' : 'category'}/${category}${genre ? `/${genre}` : ''}${pg > 1 ? `?page=${pg}` : ''}`;
+  const url = `${SITE}/${ranking ? `rank/${rankPath}` : `category/${category}`}${genre ? `/${genre}` : ''}${pg > 1 ? `?page=${pg}` : ''}`;
   if (!forceRefresh && cache.get(url)?.expires > Date.now()) return cache.get(url).data;
   if (pending.has(url)) return pending.get(url);
 
@@ -235,7 +244,7 @@ async function browseList(options = {}, proxyLogin) {
         timer = setTimeout(() => { controller.abort(); reject(new Error('目录加载超时，请重试')); }, TIMEOUT_MS);
       });
       const data = await Promise.race([fetchCatalogPage(url, controller.signal, proxyLogin, options.allowTrustedDns === true,
-        html => (ranking ? parseRanking : parseCatalog)(html, category, pg, url)), timeout]);
+        html => (ranking ? parseRanking : parseCatalog)(html, ranking ? rankPath : category, pg, url)), timeout]);
       cache.set(url, { expires: Date.now() + CACHE_MS, data });
       // Bound memory while retaining the latest category/filter pages.
       if (cache.size > 32) cache.delete(cache.keys().next().value);
