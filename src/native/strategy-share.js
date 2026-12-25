@@ -69,12 +69,15 @@ function canonicalizePolicyRoutes(policyInput) {
       id: route.id,
       enabled: route.enabled !== false,
       order: Number(route.order ?? 100),
-      auth: String(route.auth || 'v5'),
+      auth: String(route.auth || (sourcePolicy.isCustomRouteId(route.id) ? 'none' : 'v5')),
+      ...(route.method ? { method: route.method } : {}),
+      ...(typeof route.gzipBody === 'boolean' ? { gzipBody: route.gzipBody } : {}),
       ...(route.url ? { url: route.url } : {}),
       ...(route.field21 != null ? { field21: Number(route.field21) } : {}),
       ...(route.values && Object.keys(route.values).length ? { values: route.values } : {}),
       ...(route.body && Object.keys(route.body).length ? { body: route.body } : {}),
       ...(route.headers && Object.keys(route.headers).length ? { headers: route.headers } : {}),
+      ...(route.extract ? { extract: route.extract } : {}),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
   return sortedRoutes;

@@ -40,3 +40,55 @@ test('active policy reorders and disables routes without changing the default se
   assert.deepEqual(routes.map(route => route.id), ['legacy', 'video_tab']);
   policy.setPolicy(null);
 });
+
+test('v2 custom routes allow public HTTPS with auth=none + extract, block SSRF and third-party signing', () => {
+  const normalized = policy.normalizePolicy({
+    revision: 5,
+    routes: [
+      {
+        id: 'custom_pub_1',
+        order: 5,
+        auth: 'none',
+        method: 'GET',
+        url: 'https://api.example.org/play',
+        values: { vid: '{{vid}}', ct: '{{contentType}}' },
+        headers: { referer: 'https://api.example.org/', 'x-client-ver': '2' },
+        extract: {
+          playUrlPath: 'data.list[0].url',
+          playHeaders: { referer: 'https://cdn.example.org/' },
+        },
+      },
+    ],
+  });
+  assert.equal(normalized.routes[0].id, 'custom_pub_1');
+  assert.equal(normalized.routes[0].extract.playUrlPath, 'data.list[0].url');
+
+  // applyRoutes includes custom_* routes in order
+  const applied = policy.applyRoutes([{ id: 'video_tab', order: 20 }], normalized);
+  assert.deepEqual(applied.map(r => r.id), ['custom_pub_1', 'video_tab']);
+
+  // extractByPath handles templates and array indices safely
+  const sample = { data: { 1004: { 9988: { list: [{ url: 'https://cdn.example.org/v.mp4' }] } } } };
+  assert.equal(
+    policy.extractByPath(sample, 'data.{{contentType}}.{{vid}}.list[0].url', { vid: '9988', contentType: '1004' }),
+    'https://cdn.example.org/v.mp4',
+  );
+  assert.equal(policy.extractByPath(sample, '__proto__.polluted'), undefined);
+
+  // Security rejections: SSRF, non-HTTPS, third-party signed, sensitive headers, bad extract path
+  for (const bad of [
+    { id: 'custom_no_url', auth: 'none' },
+    { id: 'custom_ssrf_1', auth: 'none', url: 'https://127.0.0.1/internal' },
+    { id: 'custom_ssrf_2', auth: 'none', url: 'https://169.254.169.254/latest/meta-data' },
+    { id: 'custom_ssrf_3', auth: 'none', url: 'https://localhost/secret' },
+    { id: 'custom_ssrf_4', auth: 'none', url: 'https://10.0.0.5/admin' },
+    { id: 'custom_ssrf_5', auth: 'none', url: 'https://[::1]/secret' },
+    { id: 'custom_ssrf_6', auth: 'none', url: 'https://service.local/api' },
+    { id: 'custom_http', auth: 'none', url: 'http://api.example.org/play' },
+    { id: 'custom_leak_sign', auth: 'v5', url: 'https://api.example.org/play' },
+    { id: 'custom_bad_hdr', auth: 'none', url: 'https://api.example.org/play', headers: { Authorization: 'Bearer x' } },
+    { id: 'custom_bad_ext', auth: 'none', url: 'https://api.example.org/play', extract: { playUrlPath: '__proto__.x' } },
+  ]) {
+    assert.throws(() => policy.normalizePolicy({ revision: 2, routes: [bad] }), `Expected rejection for ${bad.id}`);
+  }
+});

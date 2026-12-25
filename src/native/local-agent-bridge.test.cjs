@@ -43,6 +43,14 @@ test('local agent bridge binds 127.0.0.1, enforces token auth, blocks Origin CSR
       officialRevision: 2,
       policy: { revision: 2, routes: [{ id: 'preload_current', order: 10, auth: 'v5' }] },
     }),
+    probeUpstream: async (spec) => ({
+      ok: true,
+      status: 200,
+      host: new URL(spec.url).hostname,
+      bodyKind: 'json',
+      topKeys: ['code', 'data'],
+      sample: '{"code":0}',
+    }),
     testCandidatePolicy: async (policy) => (sandboxPass
       ? {
         ok: true,
@@ -110,6 +118,18 @@ test('local agent bridge binds 127.0.0.1, enforces token auth, blocks Origin CSR
     });
     assert.equal(pol.status, 200);
     assert.ok(pol.json.schema.safeHosts.includes('fqnovel.com'));
+
+    // 5b. Authorized POST /v1/upstream/probe works & returns sanitized probe summary
+    const up = await rawRequest({
+      port: started.port,
+      method: 'POST',
+      path: '/v1/upstream/probe',
+      headers: { Authorization: `Bearer ${started.token}` },
+      body: { url: 'https://api.example.org/play', method: 'GET', auth: 'none' },
+    });
+    assert.equal(up.status, 200);
+    assert.equal(up.json.ok, true);
+    assert.equal(up.json.host, 'api.example.org');
 
     // 6. Whitelist rejection on POST /v1/policy/test & /v1/policy/apply -> 400
     const badRoute = await rawRequest({

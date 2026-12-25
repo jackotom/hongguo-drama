@@ -206,3 +206,74 @@ test('app-source progressively upgrades inline 360p to fallback 720p even when 1
   assert.equal(autoRes.url, 'https://qznovelvod.com/fb-720.mp4');
   assert.equal(autoRes.height, 720);
 });
+
+test('app-source swaps inline 1080p ByteVC2 to native 1080p H.265/H.264 via fallback_api across quality modes', async () => {
+  const inline1080Vc2 = {
+    video_id: 'same-1080-vc2',
+    video_duration: 136.998,
+    fallback_api: fallbackUrl,
+    video_list: [
+      { codec_type: 'bytevc2', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/inline-1080-vc2.mp4', encrypt_info: { encrypt: false } },
+    ],
+  };
+  const f = loadAppSourceFixture(inline1080Vc2, url => ({
+    video_id: 'same-1080-vc2',
+    video_duration: 136.998,
+    video_list: url.searchParams.get('codec_type') === '1'
+      ? [{ codec_type: 'h265', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/fb-1080-h265.mp4', encrypt_info: { encrypt: false } }]
+      : url.searchParams.get('codec_type') === '0'
+      ? [{ codec_type: 'h264', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/fb-1080-h264.mp4', encrypt_info: { encrypt: false } }]
+      : [{ codec_type: 'bytevc2', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/fb-1080-vc2.mp4', encrypt_info: { encrypt: false } }],
+  }));
+
+  const onlineAuto = await f.fetch({ quality: '1080p', allowLowerQuality: true });
+  assert.equal(onlineAuto.codec, 'h265');
+  assert.equal(onlineAuto.url, 'https://qznovelvod.com/fb-1080-h265.mp4');
+
+  const fixed1080 = await f.fetch({ quality: '1080p', allowLowerQuality: false });
+  assert.equal(fixed1080.codec, 'h265');
+  assert.equal(fixed1080.url, 'https://qznovelvod.com/fb-1080-h265.mp4');
+
+  const preferH264 = await f.fetch({ quality: 'auto', preferH264: true });
+  assert.equal(preferH264.codec, 'h264');
+  assert.equal(preferH264.url, 'https://qznovelvod.com/fb-1080-h264.mp4');
+});
+
+test('app-source non-inline fallback swaps default ByteVC2 to native H.265 without transcoding', async () => {
+  const noInline = {
+    video_id: 'no-inline-vc2',
+    video_duration: 90,
+    fallback_api: fallbackUrl,
+  };
+  const f = loadAppSourceFixture(noInline, url => ({
+    video_id: 'no-inline-vc2',
+    video_duration: 90,
+    video_list: url.searchParams.get('codec_type') === '1'
+      ? [{ codec_type: 'h265', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/no-inline-h265.mp4', encrypt_info: { encrypt: false } }]
+      : [{ codec_type: 'bytevc2', quality_desc: '1080p', vwidth: 1920, vheight: 1080, main_url: 'https://qznovelvod.com/no-inline-vc2.mp4', encrypt_info: { encrypt: false } }],
+  }));
+  const res = await f.fetch({ quality: '1080p', allowLowerQuality: true });
+  assert.equal(res.codec, 'h265');
+  assert.equal(res.url, 'https://qznovelvod.com/no-inline-h265.mp4');
+});
+
+test('fetchPlayUrlSingle prefers native 1080p from later provider over ByteVC2 from app_race without falling back to web', async () => {
+  const calls = [];
+  const hongguo = loadHongguoFixture({
+    appRace: {
+      async fetchAppRacePlayUrl() {
+        calls.push('app_race');
+        return { url: 'https://cdn.example/race-1080-vc2.mp4', codec: 'bytevc2', source: 'app', sourceProvider: 'app_race', width: 1080, height: 1920, quality: '1080p' };
+      },
+    },
+    appSource: {
+      async fetchAppPlayUrl() {
+        calls.push('app');
+        return { url: 'https://cdn.example/app-1080-hevc.mp4', codec: 'hevc', source: 'app', sourceProvider: 'official', width: 1080, height: 1920, quality: '1080p' };
+      },
+    },
+  });
+  const res = await hongguo.fetchPlayUrlSingle('201', '300', { quality: '1080p', allowLowerQuality: true, sourceOrder: ['app_race', 'app', 'web'] });
+  assert.equal(res.url, 'https://cdn.example/app-1080-hevc.mp4');
+  assert.deepEqual(calls, ['app_race', 'app']);
+});

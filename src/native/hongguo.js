@@ -1132,8 +1132,14 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
   const deferLowerQuality = allowLowerQuality || (quality === 'auto' && !preferH264);
   const acceptOrDefer = result => {
     if (!result?.url) return null;
-    if (!deferLowerQuality || meetsRequestedQuality(result, quality, preferH264)) return result;
-    if (!bestLower || resultShortSide(result) > resultShortSide(bestLower)) bestLower = result;
+    const isBytevc2 = String(result.codec || '').toLowerCase() === 'bytevc2';
+    if (!isBytevc2 && (!deferLowerQuality || meetsRequestedQuality(result, quality, preferH264))) return result;
+    const resultPixels = resultShortSide(result);
+    const bestPixels = bestLower ? resultShortSide(bestLower) : -1;
+    const bestIsBytevc2 = bestLower ? String(bestLower.codec || '').toLowerCase() === 'bytevc2' : false;
+    if (!bestLower || resultPixels > bestPixels || (resultPixels === bestPixels && bestIsBytevc2 && !isBytevc2)) {
+      bestLower = result;
+    }
     return null;
   };
 
