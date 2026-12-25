@@ -13,11 +13,20 @@ const BACKEND_LABELS = {
 };
 
 const DIAGNOSE_STAGES = [
-  { id: 'collect', label: '采集脱敏诊断与 7 路由探活' },
-  { id: 'invoke', label: '调用 AI 引擎分析根因' },
-  { id: 'parse', label: '解析结论与白名单校验' },
-  { id: 'sandbox', label: '内存沙盒试播验证' },
+  { id: 'collect', label: '采集脱敏诊断与路由探活' },
+  { id: 'invoke', label: 'AI 多轮上游探测与试错' },
+  { id: 'parse', label: '解析结论与安全校验' },
+  { id: 'sandbox', label: '沙盒试播与真流验收' },
 ];
+
+const AGENT_ACTION_LABELS = {
+  probe_upstream: '探测上游',
+  test_policy: '沙盒验策',
+  rotate_device: '切换指纹',
+  finish: '输出方案',
+  parse_error: '格式修正',
+  finish_rejected: '安全修正',
+};
 
 function createInitialSteps() {
   return DIAGNOSE_STAGES.map(stage => ({
@@ -85,6 +94,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
           currentStage: progress.stage,
           currentDetail: progress.detail || prev?.currentDetail || '',
           routeProbes: progress.routeProbes || prev?.routeProbes || [],
+          agentTrace: Array.isArray(progress.agentTrace) ? progress.agentTrace : (prev?.agentTrace || []),
           steps,
         };
       });
@@ -350,6 +360,17 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
               ))}
             </div>
           )}
+          {aiProgress.agentTrace?.length > 0 && (
+            <ul className="strategy-trace-list" aria-label={t('AI 自主探测记录')}>
+              {aiProgress.agentTrace.map((item, idx) => (
+                <li key={`${item.turn}-${idx}`} className={item.ok ? 'is-ok' : 'is-fail'}>
+                  <span className="strategy-trace-tag">{`#${item.turn} ${t(AGENT_ACTION_LABELS[item.action] || item.action)}`}</span>
+                  <span className="strategy-trace-summary">{item.summary}</span>
+                  {item.elapsedMs > 0 && <small>{`${item.elapsedMs}ms`}</small>}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -380,6 +401,20 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
             </div>
           )}
           <p className="strategy-ai-diagnosis">{aiResult.diagnosis}</p>
+          {aiResult.agentTrace?.length > 1 && (
+            <details className="strategy-trace-details">
+              <summary>{t('查看 AI {0} 轮自主探测与试错记录', [aiResult.turnsUsed || aiResult.agentTrace.length])}</summary>
+              <ul className="strategy-trace-list">
+                {aiResult.agentTrace.map((item, idx) => (
+                  <li key={`${item.turn}-${idx}`} className={item.ok ? 'is-ok' : 'is-fail'}>
+                    <span className="strategy-trace-tag">{`#${item.turn} ${t(AGENT_ACTION_LABELS[item.action] || item.action)}`}</span>
+                    <span className="strategy-trace-summary">{item.summary}</span>
+                    {item.elapsedMs > 0 && <small>{`${item.elapsedMs}ms`}</small>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {aiResult.suggestions?.length > 0 && (
             <ul className="strategy-ai-suggestions">
               {aiResult.suggestions.map((item, idx) => <li key={idx}>{item}</li>)}
@@ -403,9 +438,10 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                   {aiResult.sandbox.ok ? <Check size={14} /> : <AlertCircle size={14} />}
                   <span>
                     {aiResult.sandbox.ok
-                      ? t('内存沙盒试播通过：命中 {0}{1}（{2}ms）', [
+                      ? t('内存沙盒试播通过：命中 {0}{1}{2}（{3}ms）', [
                         aiResult.sandbox.playback?.matchedRoute || 'app',
                         aiResult.sandbox.playback?.quality ? ` · ${aiResult.sandbox.playback.quality}` : '',
+                        aiResult.sandbox.playback?.streamVerified ? ' · 真流已验通' : '',
                         aiResult.sandbox.playback?.elapsedMs || 0,
                       ])
                       : t('内存沙盒试播未通过：{0}', [aiResult.sandbox.error || t('未取得有效视频流')])}

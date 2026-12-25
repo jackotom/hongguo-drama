@@ -93,6 +93,15 @@
 .strategy-route-pill.is-ok em { color: var(--success, #16a34a); }
 .strategy-route-pill.is-fail { border-color: var(--danger-border, rgba(220, 38, 38, .3)); background: var(--danger-bg, rgba(220, 38, 38, .06)); }
 .strategy-route-pill.is-fail em { color: var(--danger, #dc2626); }
+.strategy-trace-details { border: 1px solid var(--border-muted); border-radius: 8px; padding: 6px 10px; background: var(--bg-card); font-size: 11.5px; }
+.strategy-trace-details summary { cursor: pointer; font-weight: 600; color: var(--text-secondary); user-select: none; }
+.strategy-trace-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.strategy-trace-list li { display: flex; align-items: baseline; gap: 7px; font-size: 11px; color: var(--text-secondary); line-height: 1.45; }
+.strategy-trace-list li small { margin-left: auto; flex: 0 0 auto; font-size: 10px; opacity: .75; }
+.strategy-trace-tag { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: var(--bg-inset, var(--border-muted)); color: var(--text-primary); font-weight: 600; font-size: 10px; }
+.strategy-trace-list li.is-ok .strategy-trace-tag { background: var(--success-bg, rgba(22, 163, 74, .12)); color: var(--success, #16a34a); }
+.strategy-trace-list li.is-fail .strategy-trace-tag { background: var(--danger-bg, rgba(220, 38, 38, .12)); color: var(--danger, #dc2626); }
+.strategy-trace-summary { flex: 1; min-width: 0; word-break: break-word; }
 .strategy-ai-head strong { font-size: 13px; }
 .strategy-ai-head small { font-size: 11px; color: var(--text-secondary); }
 .strategy-ai-diagnosis { margin: 0; font-size: 13px; line-height: 1.65; color: var(--text-primary); }

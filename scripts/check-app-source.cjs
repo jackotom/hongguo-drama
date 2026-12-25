@@ -129,6 +129,7 @@ function fixture({ wrongVid = false, fallback = 'https://vod.snssdk.com/info', m
       if (name === './download-quality') return require(path.join(nativeDir, 'download-quality'));
       if (name === './cover-url') return require(path.join(nativeDir, 'cover-url'));
       if (name === './source-policy') return require(path.join(nativeDir, 'source-policy'));
+      if (name === './upstream-probe') return require(path.join(nativeDir, 'upstream-probe'));
       if (name === './request-signal') return require(path.join(nativeDir, 'request-signal'));
       if (name === 'node:zlib') return zlib;
       if (name === 'node:timers/promises') return require(name);

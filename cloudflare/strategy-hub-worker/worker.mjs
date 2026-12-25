@@ -8,10 +8,19 @@
 const ROUTE_IDS = new Set([
   'preload_current', 'video_tab', 'player_b', 'player_a', 'model_0', 'model_1', 'legacy',
 ]);
-const SAFE_HOSTS = ['fqnovel.com', 'snssdk.com'];
+const CUSTOM_ROUTE_ID_RE = /^custom_[a-z0-9][a-z0-9_-]{0,31}$/;
+const MAX_ROUTES = 12;
+const SAFE_HOSTS = ['fqnovel.com', 'snssdk.com', 'toutiaoapi.com', 'bytedance.com'];
 const AUTH_MODES = new Set(['v5', 'player', 'none']);
-const HEADER_NAMES = new Set(['user-agent', 'accept']);
+const HTTP_METHODS = new Set(['GET', 'POST']);
+const HEADER_NAMES = new Set([
+  'user-agent', 'accept', 'accept-language', 'referer', 'origin', 'content-type', 'cache-control', 'pragma',
+]);
+const FORBIDDEN_HEADER_RE = /^(?:cookie|set-cookie|authorization|proxy-authorization|host|connection|content-length|transfer-encoding|upgrade|te|trailer|keep-alive|x-forwarded-.*|x-real-ip|x-client-ip)$|(?:cookie|auth|token|secret|key|session)/i;
+const SAFE_CUSTOM_HEADER_RE = /^x-[a-z0-9-]{1,40}$/;
 const PROTECTED_QUERY_FIELDS = new Set(['iid', 'cdid', 'device_id', 'ts', '_rticket']);
+const EXTRACT_PATH_RE = /^[A-Za-z0-9_.\[\]{}-]{1,160}$/;
+const FORBIDDEN_PATH_PARTS = new Set(['__proto__', 'prototype', 'constructor']);
 
 const MAX_VALUE_LENGTH = 256;
 const MAX_BODY_BYTES = 32 * 1024;
@@ -68,7 +77,45 @@ export function canonicalize(value) {
   return JSON.stringify(value);
 }
 
-function safeUrl(value) {
+function isCustomRouteId(id) {
+  return typeof id === 'string' && CUSTOM_ROUTE_ID_RE.test(id);
+}
+
+function isOfficialHost(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  return Boolean(host && SAFE_HOSTS.some(domain => host === domain || host.endsWith(`.${domain}`)));
+}
+
+function isPrivateOrReservedIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && parts[2] === 100) return true;
+  if (a === 203 && b === 0 && parts[2] === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPublicHostname(rawHost) {
+  const host = String(rawHost || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').trim().toLowerCase();
+  if (!host || host.length > 253 || /[\s/\\@:?#]/.test(host)) return false;
+  if (host === 'localhost' || /\.(?:localhost|local|internal|lan|home\.arpa|localdomain|corp|intranet)$/i.test(host)) {
+    return false;
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return !isPrivateOrReservedIpv4(host);
+  if (host.includes(':')) return false;
+  if (!host.includes('.')) return false;
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host);
+}
+
+function safeUrl(value, { allowAnyPublicHost = false } = {}) {
   let url;
   try {
     url = new URL(String(value || ''));
@@ -76,8 +123,16 @@ function safeUrl(value) {
     throw new Error('动态取源地址格式无效');
   }
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')
-      || url.search
-      || !SAFE_HOSTS.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+      || url.search) {
+    throw new Error(allowAnyPublicHost
+      ? '自定义取源地址必须使用标准 HTTPS 且不得含查询参数'
+      : '动态取源地址不是受支持的红果官方 HTTPS 域名');
+  }
+  if (allowAnyPublicHost) {
+    if (!isPublicHostname(url.hostname)) {
+      throw new Error('自定义取源地址必须是合法的公网 HTTPS 地址（禁止内网与回环地址）');
+    }
+  } else if (!isOfficialHost(url.hostname)) {
     throw new Error('动态取源地址不是受支持的红果官方 HTTPS 域名');
   }
   url.hash = '';
@@ -92,7 +147,7 @@ function safeMap(value, label) {
   const result = {};
   for (const [key, raw] of entries) {
     if (!/^[A-Za-z0-9_.-]{1,80}$/.test(key)) throw new Error(`${label}字段名无效`);
-    if (key.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part))) {
+    if (key.split('.').some(part => FORBIDDEN_PATH_PARTS.has(part))) {
       throw new Error(`${label}字段名无效`);
     }
     if (label === '查询字段' && PROTECTED_QUERY_FIELDS.has(key)) {
@@ -111,45 +166,87 @@ function safeHeaders(value) {
   const result = {};
   for (const [key, raw] of Object.entries(map)) {
     const name = key.toLowerCase();
-    if (!HEADER_NAMES.has(name)) throw new Error(`不允许动态修改请求头 ${key}`);
+    if (FORBIDDEN_HEADER_RE.test(name) || (!HEADER_NAMES.has(name) && !SAFE_CUSTOM_HEADER_RE.test(name))) {
+      throw new Error(`不允许动态修改请求头 ${key}`);
+    }
     result[name] = String(raw);
   }
   return result;
+}
+
+function safeExtract(value) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('响应提取规则 extract 必须为对象');
+  }
+  const out = {};
+  for (const field of ['videoModelPath', 'playUrlPath', 'backupUrlPath', 'codecPath', 'qualityPath']) {
+    if (value[field] != null && String(value[field]).trim()) {
+      const text = String(value[field]).trim();
+      if (!EXTRACT_PATH_RE.test(text) || text.split(/[.\[\]]+/).some(p => FORBIDDEN_PATH_PARTS.has(p))) {
+        throw new Error(`提取路径 ${field} 格式无效`);
+      }
+      out[field] = text;
+    }
+  }
+  if (value.base64Decode === true) out.base64Decode = true;
+  if (value.playHeaders != null) {
+    const ph = safeHeaders(value.playHeaders);
+    if (Object.keys(ph).length) out.playHeaders = ph;
+  }
+  if (!out.videoModelPath && !out.playUrlPath) {
+    throw new Error('响应提取规则 extract 必须至少包含 videoModelPath 或 playUrlPath');
+  }
+  return out;
 }
 
 export function normalizeRoutes(rawRoutes) {
   if (!Array.isArray(rawRoutes) || rawRoutes.length === 0) {
     throw new Error('策略必须包含至少 1 条有效路由');
   }
-  if (rawRoutes.length > ROUTE_IDS.size) {
+  if (rawRoutes.length > MAX_ROUTES) {
     throw new Error('动态取源入口数量过多');
   }
   const seen = new Set();
   const normalized = rawRoutes.map(route => {
-    if (!route || typeof route !== 'object' || !ROUTE_IDS.has(route.id)) {
+    if (!route || typeof route !== 'object' || (!ROUTE_IDS.has(route.id) && !isCustomRouteId(route.id))) {
       throw new Error('动态取源入口不支持');
     }
     if (seen.has(route.id)) throw new Error('动态取源入口重复');
     seen.add(route.id);
+    const custom = isCustomRouteId(route.id);
     const order = Number(route.order ?? 100);
     if (!Number.isSafeInteger(order) || order < 0 || order > 1000) {
       throw new Error('动态取源入口顺序无效');
     }
-    const auth = String(route.auth || 'v5');
+    const auth = String(route.auth || (custom ? 'none' : 'v5'));
     if (!AUTH_MODES.has(auth)) throw new Error('动态取源签名方式不支持');
+    if (custom && !route.url) throw new Error('自定义取源路由必须提供 url');
+    const allowAnyPublicHost = custom && auth === 'none';
+    let method;
+    if (route.method != null && String(route.method).trim()) {
+      const m = String(route.method).trim().toUpperCase();
+      if (!HTTP_METHODS.has(m)) throw new Error('动态取源请求方法仅支持 GET 或 POST');
+      method = m;
+    }
+    const gzipBody = typeof route.gzipBody === 'boolean' ? route.gzipBody : undefined;
     const values = route.values ? safeMap(route.values, '查询字段') : null;
     const body = route.body ? safeMap(route.body, '请求正文字段') : null;
     const headers = route.headers ? safeHeaders(route.headers) : null;
+    const extract = route.extract != null ? safeExtract(route.extract) : null;
     return {
       id: route.id,
       enabled: route.enabled !== false,
       order,
       auth,
-      ...(route.url ? { url: safeUrl(route.url) } : {}),
+      ...(method ? { method } : {}),
+      ...(gzipBody !== undefined ? { gzipBody } : {}),
+      ...(route.url ? { url: safeUrl(route.url, { allowAnyPublicHost }) } : {}),
       ...(route.field21 != null ? { field21: Math.max(0, Math.min(1_000_000, Math.trunc(Number(route.field21) || 0))) } : {}),
       ...(values && Object.keys(values).length ? { values } : {}),
       ...(body && Object.keys(body).length ? { body } : {}),
       ...(headers && Object.keys(headers).length ? { headers } : {}),
+      ...(extract ? { extract } : {}),
     };
   });
   return normalized.sort((a, b) => a.id.localeCompare(b.id));

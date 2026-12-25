@@ -4678,8 +4678,10 @@ async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, si
       if (!received || (total && received !== total)) throw mediaTransferError('视频下载不完整，请重试');
       if (playInfo.codec === 'bytevc2') {
         let conversionMeta;
+        const currentSettings = getCurrentSettings();
         await convertBytevc2({ executable: bytevc2Executable, input, output,
-          fastConversion: getCurrentSettings().fast_conversion,
+          fastConversion: currentSettings.fast_conversion,
+          downloadEncoder: currentSettings.download_encoder,
           contentKey: playInfo.contentKey, duration: playInfo.duration, signal, maxBytes,
           onPhase: (phase, meta) => { conversionMeta = meta; onProgress?.(0, received, phase, conversionNotice(meta)); },
           getPriority: () => [...onlineSessions.values()].some(session => session.vid === String(vid) && !session.prefetch) ? 2 : 1,

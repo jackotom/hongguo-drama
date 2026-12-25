@@ -57,6 +57,30 @@ test('worker SHA-256 fingerprint matches desktop strategy-share.js bit-for-bit i
   const desktopFp = desktopShare.computeStrategyFingerprint({ routes });
   assert.equal(workerFp.fingerprint, desktopFp.fingerprint);
   assert.equal(workerFp.routes[0].field21, 369);
+
+  // v2 custom route with public HTTPS + extract also matches bit-for-bit
+  const v2Routes = [
+    {
+      id: 'custom_pub_1',
+      order: 5,
+      auth: 'none',
+      method: 'GET',
+      url: 'https://api.example.org/play',
+      values: { vid: '{{vid}}' },
+      extract: { playUrlPath: 'data.url', playHeaders: { referer: 'https://api.example.org/' } },
+    },
+  ];
+  const workerV2Fp = await computeStrategyFingerprint(v2Routes);
+  const desktopV2Fp = desktopShare.computeStrategyFingerprint({ routes: v2Routes });
+  assert.equal(workerV2Fp.fingerprint, desktopV2Fp.fingerprint);
+
+  // Worker rejects SSRF loopback/private IP and signed third-party routes
+  await assert.rejects(() => computeStrategyFingerprint([
+    { id: 'custom_ssrf', auth: 'none', url: 'https://127.0.0.1/secret' },
+  ]));
+  await assert.rejects(() => computeStrategyFingerprint([
+    { id: 'custom_signed_3p', auth: 'v5', url: 'https://api.example.org/play' },
+  ]));
 });
 
 test('GET/POST/dedup/rate-limit/security-reject/DELETE full lifecycle', async () => {

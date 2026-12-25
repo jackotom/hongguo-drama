@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const axios = require('axios');
 const sourcePolicy = require('./source-policy');
+const playbackDevice = require('./playback-device');
 const appSource = require('./app-source');
 const appRaceSource = require('./app-race-source');
 const aiEngine = require('./ai-engine');
@@ -96,15 +97,41 @@ function createStrategyHubController({
     }
   }
 
-  async function probePolicyInSandbox(candidatePolicy, { probeAll = false, signal } = {}) {
+  async function probePolicyInSandbox(candidatePolicy, { probeAll = false, signal, sample: providedSample = null } = {}) {
     if (getProxyStartupFallback?.()) {
       return { ok: false, error: '网络代理配置无效，请先修复或关闭代理', routeResults: [] };
     }
-    const sample = await pickPlaybackTestSample?.('app');
+    const sample = providedSample?.vid ? providedSample : await pickPlaybackTestSample?.('app');
     if (!sample?.vid) {
       return { ok: false, error: '无法获取测试剧集样本，请检查网络连接', routeResults: [] };
     }
     return appSource.probePolicyRoutes(sample.vid, candidatePolicy, { probeAll, signal });
+  }
+
+  async function probeUpstreamInSandbox(spec = {}, { signal } = {}) {
+    if (getProxyStartupFallback?.()) {
+      throw Object.assign(new Error('网络代理配置无效，请先修复或关闭代理'), { code: 'INVALID_OPTIONS' });
+    }
+    let vid = String(spec?.vid || '').trim();
+    if (!/^\d{1,30}$/.test(vid)) {
+      const sample = await pickPlaybackTestSample?.('app').catch(() => null);
+      if (sample?.vid) vid = String(sample.vid);
+    }
+    return appSource.probeUpstreamRequest({
+      ...spec,
+      ...(vid ? { vid } : {}),
+    }, { signal });
+  }
+
+  async function rotateAnonymousDevice() {
+    playbackDevice.resetPlaybackDevice?.({ rotateProfile: true });
+    clearPlaybackCaches();
+    const profile = playbackDevice.getActiveDeviceProfile?.() || null;
+    return {
+      ok: true,
+      profile,
+      detail: profile?.label ? `已切换至 ${profile.label} 并清空缓存` : '已切换新匿名设备指纹并清空受限缓存',
+    };
   }
 
   const MAX_CUSTOM_STRATEGIES = 30;
@@ -173,9 +200,16 @@ function createStrategyHubController({
     const override = sourcePolicy.getLocalOverride();
     const packStatus = getSourcePackService?.()?.status?.() || {};
     let routeProbes = [];
+    let sampleVid = '';
     if (includeProbes) {
       try {
-        const probe = await probePolicyInSandbox(effective?.routes?.length ? effective : null, { probeAll: true, signal });
+        const sample = await pickPlaybackTestSample?.('app').catch(() => null);
+        if (sample?.vid) sampleVid = String(sample.vid);
+        const probe = await probePolicyInSandbox(effective?.routes?.length ? effective : null, {
+          probeAll: true,
+          signal,
+          sample,
+        });
         routeProbes = probe?.routeResults || [];
       } catch (error) {
         routeProbes = [{ id: 'preload_current', enabled: true, auth: 'v5', order: 10, ok: false, code: 'PROBE_FAILED', error: error?.message || '探测失败' }];
@@ -184,6 +218,7 @@ function createStrategyHubController({
     return strategyDiagnose.buildSanitizedDiagnosticsContext({
       appVersion,
       platform: process.platform,
+      sampleVid,
       localReport,
       settings: getCurrentSettings?.() || {},
       routeProbes,
@@ -284,6 +319,7 @@ function createStrategyHubController({
         officialRevision: Number(packStatus.revision || sourcePolicy.getOfficialPolicy().revision || 0),
       };
     },
+    probeUpstream: (spec) => probeUpstreamInSandbox(spec),
     testCandidatePolicy: (candidatePolicy) => strategyDiagnose.verifyCandidatePolicy({
       candidatePolicy,
       probePolicy: (normalized) => probePolicyInSandbox(normalized, { probeAll: false }),
@@ -404,9 +440,12 @@ function createStrategyHubController({
           apiKey,
           signal: controller.signal,
           collectContext: ({ signal }) => collectSanitizedContext({ signal }),
+          probeUpstream: (spec, opts) => probeUpstreamInSandbox(spec, { signal: opts?.signal || controller.signal }),
+          rotateDevice: () => rotateAnonymousDevice(),
           probePolicy: (candidatePolicy) => probePolicyInSandbox(candidatePolicy, { probeAll: false, signal: controller.signal }),
           currentPolicy: sourcePolicy.getPolicy(),
-          timeoutMs: 65000,
+          timeoutMs: 95000,
+          maxTurns: 8,
           onProgress: (progress) => {
             sendToRenderer?.('ai-diagnose-progress', progress);
           },

@@ -227,3 +227,151 @@ test('buildSanitizedDiagnosticsContext and buildExternalAiPrompt stay idempotent
   assert.match(prompt, /"isLocalOverride": true/);
   assert.match(prompt, /proxy-loopback/);
 });
+
+test('multi-turn AI agent loop probes upstream, iterates on failed stream check, and builds verified custom v2 route', async () => {
+  const upstreamProbe = require('./upstream-probe');
+  const appSource = require('./app-source');
+
+  // DNS SSRF guard blocks public hostname resolving to loopback / metadata IP
+  await assert.rejects(
+    () => upstreamProbe.assertPublicDns('rebind.example.org', {
+      lookup: async () => [{ address: '169.254.169.254', family: 4 }],
+    }),
+    /SSRF/,
+  );
+
+  // verifyPlayableStreamUrl accepts 206 MP4 bytes and rejects 200 HTML error page
+  const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(32)]);
+  const okStream = await upstreamProbe.verifyPlayableStreamUrl('https://cdn.example.org/v.mp4', {
+    httpClient: async () => ({ status: 206, headers: { 'content-type': 'video/mp4' }, data: mp4Bytes }),
+  });
+  assert.equal(okStream.ok, true);
+  assert.equal(okStream.status, 206);
+
+  const htmlFake = await upstreamProbe.verifyPlayableStreamUrl('https://cdn.example.org/v.mp4', {
+    httpClient: async () => ({ status: 200, headers: { 'content-type': 'text/html' }, data: Buffer.from('<html>blocked</html>') }),
+  });
+  assert.equal(htmlFake.ok, false);
+
+  // Full 4-turn loop: probe_upstream -> test_policy (fails missing referer) -> test_policy (passes with referer) -> finish (reuses verified sandbox)
+  let turn = 0;
+  let probePolicyCalls = 0;
+  const run = await strategyDiagnose.runAiStrategyDiagnosis({
+    engineConfig: { mode: 'cloud', provider: 'deepseek', model: 'deepseek-chat' },
+    collectContext: async () => ({
+      sampleVid: '74123456789',
+      activePolicy: { revision: 2, routes: [{ id: 'preload_current', order: 10, auth: 'v5' }] },
+      routeProbes: [{ id: 'preload_current', ok: false, status: 200, code: 'EMPTY_RESPONSE', error: '空响应' }],
+    }),
+    probeUpstream: async (spec) => upstreamProbe.probeUpstreamRequest(spec, {
+      httpClient: async (req) => {
+        assert.match(req.url, /^https:\/\/api\.example\.org\/v2\/play\?vid=74123456789$/);
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          data: JSON.stringify({ code: 0, token: 'secret-token-should-scrub', payload: { stream_url: 'https://cdn.example.org/ep1.mp4', fmt: '1080p' } }),
+        };
+      },
+    }),
+    probePolicy: async (candidate) => {
+      probePolicyCalls += 1;
+      return appSource.probePolicyRoutes('74123456789', candidate, {
+        request: async () => ({ code: 0, payload: { stream_url: 'https://cdn.example.org/ep1.mp4', fmt: '1080p' } }),
+        verifyStream: async (_url, { headers }) => (headers?.referer === 'https://api.example.org/'
+          ? { ok: true, status: 206, bytes: 4096, contentType: 'video/mp4', elapsedMs: 40 }
+          : { ok: false, status: 403, bytes: 0, error: '视频流拉取失败（HTTP 403）' }),
+      });
+    },
+    runPrompt: async ({ messages }) => {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          model: 'deepseek-chat',
+          text: JSON.stringify({
+            action: 'probe_upstream',
+            thought: '内置路由全空，先探测新公开接口结构',
+            request: { url: 'https://api.example.org/v2/play', method: 'GET', auth: 'none', values: { vid: '{{vid}}' } },
+          }),
+        };
+      }
+      if (turn === 2) {
+        // Verify previous upstream observation was fed back with scrubbed secrets and real keys
+        const lastMsg = messages[messages.length - 1].content;
+        assert.match(lastMsg, /stream_url/);
+        assert.ok(!lastMsg.includes('secret-token-should-scrub'));
+        return {
+          model: 'deepseek-chat',
+          text: JSON.stringify({
+            action: 'test_policy',
+            thought: '先测不带 referer 的自定义路由',
+            routes: [{
+              id: 'custom_v2_play',
+              order: 1,
+              auth: 'none',
+              method: 'GET',
+              url: 'https://api.example.org/v2/play',
+              values: { vid: '{{vid}}' },
+              extract: { playUrlPath: 'payload.stream_url', qualityPath: 'payload.fmt' },
+            }],
+          }),
+        };
+      }
+      if (turn === 3) {
+        // Confirm stream failure was fed back to AI
+        assert.match(messages[messages.length - 1].content, /403/);
+        return {
+          model: 'deepseek-chat',
+          text: JSON.stringify({
+            action: 'test_policy',
+            thought: 'CDN 返回 403，补充 playHeaders.referer 重测',
+            routes: [{
+              id: 'custom_v2_play',
+              order: 1,
+              auth: 'none',
+              method: 'GET',
+              url: 'https://api.example.org/v2/play',
+              values: { vid: '{{vid}}' },
+              extract: {
+                playUrlPath: 'payload.stream_url',
+                qualityPath: 'payload.fmt',
+                playHeaders: { referer: 'https://api.example.org/' },
+              },
+            }],
+          }),
+        };
+      }
+      assert.match(messages[messages.length - 1].content, /"streamVerified": true/);
+      return {
+        model: 'deepseek-chat',
+        text: JSON.stringify({
+          action: 'finish',
+          thought: '已验证自定义策略拿到真实 206 视频流',
+          diagnosis: '内置路由返回空响应，已通过新接口 custom_v2_play 补充 Referer 验通 1080p 视频流',
+          suggestions: ['应用此临时策略即可恢复播放'],
+          candidateRoutes: [{
+            id: 'custom_v2_play',
+            order: 1,
+            auth: 'none',
+            method: 'GET',
+            url: 'https://api.example.org/v2/play',
+            values: { vid: '{{vid}}' },
+            extract: {
+              playUrlPath: 'payload.stream_url',
+              qualityPath: 'payload.fmt',
+              playHeaders: { referer: 'https://api.example.org/' },
+            },
+          }],
+        }),
+      };
+    },
+  });
+
+  assert.equal(run.success, true);
+  assert.equal(run.canApply, true);
+  assert.equal(run.turnsUsed, 4);
+  assert.equal(run.agentTrace.length, 4);
+  assert.equal(probePolicyCalls, 2, 'finish should reuse verified sandbox without redundant 3rd probe');
+  assert.equal(run.sandbox.playback.matchedRoute, 'custom_v2_play');
+  assert.equal(run.sandbox.playback.streamVerified, true);
+  assert.equal(run.sandbox.playback.streamStatus, 206);
+});

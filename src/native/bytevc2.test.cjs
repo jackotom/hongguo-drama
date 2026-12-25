@@ -513,3 +513,25 @@ test('default conversion does not probe or increase the original decoder threads
   assert.equal(result.encoder, 'libx264');
   assert.equal(f.calls[0].args[f.calls[0].args.indexOf('-threads:v') + 1], '2');
 });
+
+test('stalled hardware conversion falls back to software encoder and stalled software conversion fails cleanly', async t => {
+  const hw = fixture(t, { hardware: true, wait: true });
+  const hwRun = hw.run({ stallTimeoutMs: 40 });
+  while (!hw.calls.length) await new Promise(resolve => setImmediate(resolve));
+  hw.children[0].stdout.write('out_time_us=1200000\nprogress=continue\n');
+  while (hw.calls.length < 2) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(hw.calls[1].args[hw.calls[1].args.indexOf('-c:v') + 1], 'libx264');
+  hw.finish(1, 0);
+  const hwResult = await hwRun;
+  assert.equal(hwResult.encoder, 'libx264');
+  assert.equal(hwResult.hardwareFallbackReason, 'encoder-failed');
+
+  const sw = fixture(t, { hardware: false, wait: true });
+  const swRun = sw.run({ stallTimeoutMs: 40 });
+  const swRejected = assert.rejects(swRun, error => error.code === 'BYTEVC2_CONVERSION_STALLED');
+  while (!sw.calls.length) await new Promise(resolve => setImmediate(resolve));
+  sw.children[0].stdout.write('out_time_us=1200000\nprogress=continue\n');
+  await swRejected;
+  assert.equal(sw.calls.length, 1);
+  assert.equal(fs.existsSync(sw.output), false);
+});
