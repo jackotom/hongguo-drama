@@ -744,11 +744,27 @@ test('password mode supports cookie login, restart persistence, password change 
   ({ app, base } = await start({ username: 'admin', password: 'my-secret-password' }));
   assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 200);
 
-  // Logout revokes cookie immediately
+  // Second device cookie + unauthenticated logout must not rotate secret
+  const loginOther = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'my-secret-password' }),
+  });
+  const otherCookie = (loginOther.headers.get('set-cookie') || '').split(';')[0];
+  assert.equal((await fetch(`${base}/api/logout`, { method: 'POST' })).status, 200);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 200);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 200);
+
+  // Authenticated logout rotates /data/.session-secret: invalidates all devices and does not resurrect after restart
   const logoutRes = await fetch(`${base}/api/logout`, { method: 'POST', headers: { Cookie: cookiePair } });
   assert.equal(logoutRes.status, 200);
   assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/);
   assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 401);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 401);
+  await app.close();
+  ({ app, base } = await start({ username: 'admin', password: 'my-secret-password' }));
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookiePair } })).status, 401);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: otherCookie } })).status, 401);
 
   // New login cookie is invalidated when password changes on restart
   const login2 = await fetch(`${base}/api/login`, {

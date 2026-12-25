@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { Storage, fail, safeError, assertFields, numericId } = require('./storage.cjs');
-const { createAuth, validateAuthOptions, loadOrCreateSessionSecret } = require('./auth.cjs');
+const { createAuth, validateAuthOptions, loadOrCreateSessionSecret, rotateSessionSecret } = require('./auth.cjs');
 const defaultMedia = require('./media.cjs');
 const { search: searchHongguo } = require('./search.cjs');
 const { DOWNLOAD_QUALITY_OPTIONS } = require('../src/native/download-quality');
@@ -29,8 +29,9 @@ async function body(request) {
 function createApp({ token, username, password, sessionSecret, dataRoot, downloadRoot, media = defaultMedia, search = searchHongguo, autoStart = true }) {
   const { hasPassword } = validateAuthOptions({ token, username, password });
   const store = new Storage(dataRoot, downloadRoot);
-  const resolvedSecret = hasPassword ? (sessionSecret || loadOrCreateSessionSecret(dataRoot)) : null;
-  const authorized = createAuth({ token, username, password, sessionSecret: resolvedSecret });
+  const resolvedSecret = hasPassword ? (sessionSecret || loadOrCreateSessionSecret(store.dataRoot)) : null;
+  const onRotateSecret = hasPassword && !sessionSecret ? () => rotateSessionSecret(store.dataRoot) : undefined;
+  const authorized = createAuth({ token, username, password, sessionSecret: resolvedSecret, onRotateSecret });
   function assertSameOrigin(request) {
     if (request.headers.origin) {
       let origin; try { origin = new URL(request.headers.origin); } catch { throw fail('来源无效', 403); }

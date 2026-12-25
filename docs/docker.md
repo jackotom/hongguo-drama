@@ -20,7 +20,7 @@ docker load -i hongguo-drama-7.5-docker-amd64.tar.gz
 # 鉴权二选一（也可同时配置，浏览器用账号密码 + 脚本用 Bearer 令牌）：
 # 方式 1（推荐，支持浏览器密码管理器与 7 天 HttpOnly 会话 Cookie）：
 HONGGUO_USER=admin
-HONGGUO_PASSWORD=填写自定义登录密码
+HONGGUO_PASSWORD=填写至少8位登录密码
 # 方式 2（兼容原有模式，用 openssl rand -hex 32 生成 32～256 字符令牌）：
 # HONGGUO_TOKEN=填写至少32字符的随机令牌
 HONGGUO_DATA=/absolute/path/hongguo-data
@@ -38,7 +38,7 @@ docker compose logs --tail=30
 ```
 
 浏览器打开 NAS 的对应地址，按部署方式登录进入：
-- 配置 `HONGGUO_USER` + `HONGGUO_PASSWORD` 时：支持账号密码登录并下发 7 天 `HttpOnly; SameSite=Strict` 会话 Cookie（HTTPS 下自动附带 `Secure`），签名密钥保存在 `/data/.session-secret` 并与账号密码绑定（重启不掉线、改密自动失效、退出时服务端吊销）；接口同时支持 `Authorization: Basic`。
+- 配置 `HONGGUO_USER` + `HONGGUO_PASSWORD`（密码 8～256 字符）时：支持账号密码登录并下发 7 天 `HttpOnly; SameSite=Strict` 会话 Cookie（HTTPS 下自动附带 `Secure`），签名密钥持久化在 `/data/.session-secret` 并与账号密码绑定（重启不掉线、改密自动失效；点击退出登录会轮换该密钥，使所有已登录设备的旧会话失效且重启后不复活）；接口同时支持 `Authorization: Basic`。
 - 仅配置 `HONGGUO_TOKEN` 时：沿用原有访问令牌登录（令牌仅保存在页面内存，刷新需重新输入）与 `Authorization: Bearer` 鉴权。
 - 两者同时配置时：Web 端默认使用账号密码与 7 天会话 Cookie（可切换令牌登录），API 同时接受 Cookie、`Authorization: Basic` 与 `Authorization: Bearer`。
 
@@ -66,7 +66,7 @@ docker compose logs --tail=30
 | --- | --- |
 | `GET /api/auth/mode` | 查看服务端启用的登录方式（`passwordLogin`、`tokenLogin`）与当前 Cookie 会话状态 |
 | `POST /api/login` | `{username,password}`；校验通过后下发 7 天 `HttpOnly` 会话 Cookie |
-| `POST /api/logout` | 退出登录、服务端吊销当前会话并清除 Cookie |
+| `POST /api/logout` | 退出登录、轮换 `/data/.session-secret` 使所有已登录设备会话失效并清除 Cookie |
 | `GET /api/status` | 版本、下载根说明、并发数与启用的鉴权模式 |
 | `GET /api/search?q=关键词&page=1` | `results`、`page`、`hasMore`；页码 1–50 |
 | `GET /api/series/:id` | `series` 含标题与 `episodes:[{vid,vid_index,title}]` |
@@ -94,7 +94,7 @@ HONGGUO_RECEIPT=/absolute/path/live-receipt.json \
 node server/live-check.cjs
 ```
 
-从环境读取 `HONGGUO_TOKEN`；脚本随机选真实目录剧集，再搜索、随机选相邻两集、下载、合并、读取成品并计算 SHA256。全程不打开播放器或音频设备；解码检查不等于人工播放验收。回执只记录剧名、公开 ID、相对文件路径和哈希，不记录令牌、签名媒体 URL 或密钥。外部来源失败会明确失败，不以固定测试图或彩条替代。
+从环境读取 `HONGGUO_TOKEN` 或 `HONGGUO_USER` + `HONGGUO_PASSWORD`；脚本随机选真实目录剧集，再搜索、随机选相邻两集、下载、合并、读取成品并计算 SHA256。全程不打开播放器或音频设备；解码检查不等于人工播放验收。回执只记录剧名、公开 ID、相对文件路径和哈希，不记录令牌、密码、签名媒体 URL 或密钥。外部来源失败会明确失败，不以固定测试图或彩条替代。
 
 本次测试证据与正式发布状态以 `docs/release-7.5.md` 为准；本文不单独声明已发布或已完成 fnOS 实机验收。
 

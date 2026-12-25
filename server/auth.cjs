@@ -5,6 +5,7 @@ const { fail } = require('./storage.cjs');
 
 const COOKIE_NAME = 'hongguo_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MIN_PASSWORD_LENGTH = 8;
 
 function isPresent(value) {
   return value !== undefined && value !== null && value !== '';
@@ -46,62 +47,75 @@ function validateAuthOptions({ token, username, password } = {}) {
     if (typeof username !== 'string' || username.length > 128 || /[:\x00-\x1f\x7f]/.test(username) || username.trim() !== username) {
       throw fail('请设置有效的 HONGGUO_USER，账号不能含冒号、控制字符或首尾空白');
     }
-    if (typeof password !== 'string' || password.length > 256 || /[\x00-\x1f\x7f]/.test(password) || password.trim() !== password) {
-      throw fail('请设置有效的 HONGGUO_PASSWORD，密码不能为空、含控制字符或首尾空白');
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH || password.length > 256 || /[\x00-\x1f\x7f]/.test(password) || password.trim() !== password) {
+      throw fail(`请设置有效的 HONGGUO_PASSWORD（${MIN_PASSWORD_LENGTH} 至 256 字符，不含控制字符或首尾空白）`);
     }
   }
   return { hasToken: hasTokenInput, hasPassword: hasUserInput };
 }
 
+function writeSecretAtomically(dataRoot, secret) {
+  const secretPath = path.join(dataRoot, '.session-secret');
+  if (fs.existsSync(secretPath)) {
+    const stat = fs.lstatSync(secretPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw fail('会话密钥文件异常，请检查数据目录', 500);
+  }
+  const temporary = `${secretPath}.${crypto.randomUUID()}.tmp`;
+  const fd = fs.openSync(temporary, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, secret, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, secretPath);
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch {}
+    throw error;
+  }
+  const dir = fs.openSync(dataRoot, 'r');
+  try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+  return secret;
+}
+
 function loadOrCreateSessionSecret(dataRoot) {
   const secretPath = path.join(dataRoot, '.session-secret');
-  const readExisting = () => {
+  if (fs.existsSync(secretPath)) {
     const stat = fs.lstatSync(secretPath);
     if (stat.isSymbolicLink() || !stat.isFile()) throw fail('会话密钥文件异常，请检查数据目录', 500);
     const existing = fs.readFileSync(secretPath, 'utf8').trim();
-    return existing.length >= 32 ? existing : '';
-  };
-  if (fs.existsSync(secretPath)) {
-    const existing = readExisting();
-    if (existing) return existing;
-    const secret = crypto.randomBytes(32).toString('hex');
-    const tempPath = path.join(dataRoot, `.session-secret.${crypto.randomBytes(6).toString('hex')}.tmp`);
-    fs.writeFileSync(tempPath, secret, { mode: 0o600 });
-    fs.renameSync(tempPath, secretPath);
-    return secret;
+    if (existing.length >= 32) return existing;
   }
-  const secret = crypto.randomBytes(32).toString('hex');
-  try {
-    fs.writeFileSync(secretPath, secret, { mode: 0o600, flag: 'wx' });
-    return secret;
-  } catch (error) {
-    if (error && error.code === 'EEXIST') {
-      const existing = readExisting();
-      if (existing) return existing;
-    }
-    throw error;
-  }
+  return writeSecretAtomically(dataRoot, crypto.randomBytes(32).toString('hex'));
 }
 
-function createAuth({ token, username, password, now = Date.now, sessionSecret } = {}) {
+function rotateSessionSecret(dataRoot) {
+  return writeSecretAtomically(dataRoot, crypto.randomBytes(32).toString('hex'));
+}
+
+function createAuth({ token, username, password, now = Date.now, sessionSecret, onRotateSecret } = {}) {
   const { hasToken, hasPassword } = validateAuthOptions({ token, username, password });
   const bearerDigest = hasToken ? crypto.createHash('sha256').update(`Bearer ${token}`).digest() : null;
   const basicDigest = hasPassword
     ? crypto.createHash('sha256').update(`Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`).digest()
     : null;
+  const loginDigest = hasPassword
+    ? crypto.createHash('sha256').update(username).update('\0').update(password).digest()
+    : null;
 
-  let signingKey = null;
-  if (hasPassword) {
-    const secretBytes = Buffer.isBuffer(sessionSecret) && sessionSecret.length >= 16
-      ? sessionSecret
-      : typeof sessionSecret === 'string' && sessionSecret.length >= 16
-        ? Buffer.from(sessionSecret, 'utf8')
+  function deriveSigningKey(secret) {
+    const secretBytes = Buffer.isBuffer(secret) && secret.length >= 16
+      ? secret
+      : typeof secret === 'string' && secret.length >= 16
+        ? Buffer.from(secret, 'utf8')
         : crypto.randomBytes(32);
-    signingKey = crypto.createHash('sha256').update(secretBytes).update('\0').update(username).update('\0').update(password).digest();
+    return crypto.createHash('sha256').update(secretBytes).update('\0').update(username).update('\0').update(password).digest();
   }
 
+  let signingKey = hasPassword ? deriveSigningKey(sessionSecret) : null;
+
   const failures = new Map();
-  const revoked = new Map();
   const windowMs = 5 * 60 * 1000;
   const maxFailures = 8;
 
@@ -128,21 +142,14 @@ function createAuth({ token, username, password, now = Date.now, sessionSecret }
     entry.count += 1;
   }
 
-  function checkDigest(request, header, expectedDigest) {
+  function checkDigest(request, actualDigest, expectedDigest) {
     const { peer, time, entry } = checkRateLimit(request);
-    const actual = crypto.createHash('sha256').update(header).digest();
-    if (crypto.timingSafeEqual(expectedDigest, actual)) {
+    if (crypto.timingSafeEqual(expectedDigest, actualDigest)) {
       failures.delete(peer);
       return true;
     }
     recordFailure(peer, time, entry);
     return false;
-  }
-
-  function pruneRevoked(time) {
-    for (const [jti, exp] of revoked) {
-      if (exp <= time) revoked.delete(jti);
-    }
   }
 
   function verifySessionToken(cookieToken) {
@@ -154,7 +161,6 @@ function createAuth({ token, username, password, now = Date.now, sessionSecret }
     const exp = Number(expRaw);
     const time = now();
     if (!Number.isFinite(exp) || exp <= time) return null;
-    if (revoked.has(jti)) return null;
     const expectedSig = crypto.createHmac('sha256', signingKey).update(`${jti}.${expRaw}`).digest('base64url');
     const a = Buffer.from(sig);
     const b = Buffer.from(expectedSig);
@@ -165,8 +171,12 @@ function createAuth({ token, username, password, now = Date.now, sessionSecret }
   function authorize(request) {
     const header = String(request?.headers?.authorization || '');
     if (header) {
-      if (hasToken && header.startsWith('Bearer ')) return checkDigest(request, header, bearerDigest);
-      if (hasPassword && header.startsWith('Basic ')) return checkDigest(request, header, basicDigest);
+      if (hasToken && header.startsWith('Bearer ')) {
+        return checkDigest(request, crypto.createHash('sha256').update(header).digest(), bearerDigest);
+      }
+      if (hasPassword && header.startsWith('Basic ')) {
+        return checkDigest(request, crypto.createHash('sha256').update(header).digest(), basicDigest);
+      }
       const { peer, time, entry } = checkRateLimit(request);
       recordFailure(peer, time, entry);
       return false;
@@ -196,8 +206,13 @@ function createAuth({ token, username, password, now = Date.now, sessionSecret }
     if (!hasPassword) throw fail('未启用账号密码登录，请使用访问令牌', 400);
     const userStr = typeof inputUser === 'string' ? inputUser : '';
     const passStr = typeof inputPass === 'string' ? inputPass : '';
-    const candidate = `Basic ${Buffer.from(`${userStr}:${passStr}`, 'utf8').toString('base64')}`;
-    if (!checkDigest(request, candidate, basicDigest)) return null;
+    if (!userStr || !passStr || /[:\x00]/.test(userStr) || /\x00/.test(passStr)) {
+      const { peer, time, entry } = checkRateLimit(request);
+      recordFailure(peer, time, entry);
+      return null;
+    }
+    const candidateDigest = crypto.createHash('sha256').update(userStr).update('\0').update(passStr).digest();
+    if (!checkDigest(request, candidateDigest, loginDigest)) return null;
     const jti = crypto.randomBytes(16).toString('hex');
     const exp = now() + SESSION_TTL_MS;
     const payload = `${jti}.${exp}`;
@@ -206,14 +221,12 @@ function createAuth({ token, username, password, now = Date.now, sessionSecret }
   };
 
   authorize.logout = (request) => {
-    if (!hasPassword) return;
+    if (!hasPassword) return false;
     const cookieToken = parseCookie(request?.headers?.cookie, COOKIE_NAME);
-    const parsed = verifySessionToken(cookieToken);
-    if (parsed) {
-      pruneRevoked(now());
-      if (revoked.size >= 4096) revoked.delete(revoked.keys().next().value);
-      revoked.set(parsed.jti, parsed.exp);
-    }
+    if (!verifySessionToken(cookieToken)) return false;
+    const nextSecret = typeof onRotateSecret === 'function' ? onRotateSecret() : crypto.randomBytes(32).toString('hex');
+    signingKey = deriveSigningKey(nextSecret);
+    return true;
   };
 
   authorize.cookieHeader = (cookieValue, request, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) => {
@@ -229,6 +242,8 @@ module.exports = {
   createAuth,
   validateAuthOptions,
   loadOrCreateSessionSecret,
+  rotateSessionSecret,
   COOKIE_NAME,
   SESSION_TTL_MS,
+  MIN_PASSWORD_LENGTH,
 };

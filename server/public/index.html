@@ -153,7 +153,7 @@
         <div class="table-scroll"><table><thead><tr><th>方法与路径</th><th>用途 / 请求正文</th></tr></thead><tbody>
           <tr><td><code>GET /api/auth/mode</code></td><td>查看服务端启用的登录方式与当前会话状态</td></tr>
           <tr><td><code>POST /api/login</code></td><td>账号密码登录（<code>{"username":"账号","password":"密码"}</code>），下发 7 天 <code>HttpOnly</code> 会话 Cookie</td></tr>
-          <tr><td><code>POST /api/logout</code></td><td>退出登录并吊销当前会话 Cookie</td></tr>
+          <tr><td><code>POST /api/logout</code></td><td>退出登录并轮换会话密钥（使所有已登录设备的会话 Cookie 失效）</td></tr>
           <tr><td><code>GET /api/status</code></td><td>查看下载目录与版本</td></tr>
           <tr><td><code>GET /api/search?q=剧名&amp;page=1</code></td><td>搜索，结果位于 <code>results</code></td></tr>
           <tr><td><code>GET /api/series/:seriesId</code></td><td>剧集详情，<code>series.episodes</code> 提供分集 <code>vid</code></td></tr>
