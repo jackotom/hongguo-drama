@@ -3647,5 +3647,8 @@
   "安全修正": "Sửa theo quy tắc an toàn",
   "AI 自主探测记录": "Nhật ký AI tự dò",
   "查看 AI {0} 轮自主探测与试错记录": "Xem nhật ký {0} vòng AI tự dò và thử",
-  "内存沙盒试播通过：命中 {0}{1}{2}（{3}ms）": "Phát thử trong bộ nhớ đạt: dùng {0}{1}{2} ({3}ms)"
+  "内存沙盒试播通过：命中 {0}{1}{2}（{3}ms）": "Phát thử trong bộ nhớ đạt: dùng {0}{1}{2} ({3}ms)",
+  "检测到失效的系统回环代理环境变量，已切换为直连模式": "Phát hiện biến môi trường proxy trỏ về máy này không còn hoạt động, đã chuyển sang kết nối trực tiếp",
+  "分块请求已取消": "Đã hủy yêu cầu tải phân đoạn",
+  "仅支持标准 HTTP(80) / HTTPS(443) 端口": "Chỉ hỗ trợ cổng chuẩn HTTP (80) / HTTPS (443)"
 }

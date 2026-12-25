@@ -518,5 +518,6 @@
   "{0}...[已截断]": "{0}...[đã cắt bớt]",
   "上游片源请求失败（HTTP {0}）": "Yêu cầu nguồn tới máy chủ gốc thất bại (HTTP {0})",
   "视频流拉取失败（HTTP {0}）": "Lấy luồng video thất bại (HTTP {0})",
-  "返回内容不是可播放媒体（{0}）": "Nội dung trả về không phải video phát được ({0})"
+  "返回内容不是可播放媒体（{0}）": "Nội dung trả về không phải video phát được ({0})",
+  "分块区间不匹配 ({0})": "Khoảng dữ liệu của phân đoạn không khớp ({0})"
 }
