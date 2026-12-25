@@ -277,3 +277,18 @@ test('fetchPlayUrlSingle prefers native 1080p from later provider over ByteVC2 f
   assert.equal(res.url, 'https://cdn.example/app-1080-hevc.mp4');
   assert.deepEqual(calls, ['app_race', 'app']);
 });
+
+test('avoidBytevc2 skips 1080p ByteVC2 and selects native lower-tier H.264 under allowLowerQuality', async () => {
+  const inline = {
+    video_id: 'vc2-with-720-h264',
+    video_duration: 60,
+    video_list: [
+      { codec_type: 'bytevc2', quality_desc: '1080p', vwidth: 1080, vheight: 1920, main_url: 'https://qznovelvod.com/1080-vc2.mp4', encrypt_info: { encrypt: false } },
+      { codec_type: 'h264', quality_desc: '720p', vwidth: 720, vheight: 1280, main_url: 'https://qznovelvod.com/720-h264.mp4', encrypt_info: { encrypt: false } },
+    ],
+  };
+  const f = loadAppSourceFixture(inline, () => null);
+  const res = await f.fetch({ quality: '1080p', allowLowerQuality: true, avoidBytevc2: true });
+  assert.equal(res.codec, 'h264');
+  assert.equal(res.url, 'https://qznovelvod.com/720-h264.mp4');
+});

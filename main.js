@@ -2518,7 +2518,7 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
   try {
     const deadline = Date.now() + 20000;
     const source = options?.source || 'hongguo';
-    const appSearch = source === 'hongguo' ? require('./src/native/hongguo-app-search') : null;
+    const appSearch = source === 'hongguo' && options?.appSearch !== false ? require('./src/native/hongguo-app-search') : null;
     const expandSeasons = typeof appSearch?.fetchSeriesSeasons === 'function'
       ? (seriesId, opts) => appSearch.fetchSeriesSeasons(seriesId, opts)
       : null;
@@ -2690,13 +2690,21 @@ function rescanDownloadsFromDisk() {
       if (existing.has(f.vid_index)) continue;
       const ep = (s.episodes || []).find((e) => Number(e.vid_index) === f.vid_index);
       let size = 0;
-      try { size = fs.statSync(f.path).size; } catch (_) {}
+      let endTime = Date.now();
+      let fileIdentity;
+      try {
+        const stat = fs.statSync(f.path);
+        size = stat.size;
+        endTime = Math.round(stat.mtimeMs || Date.now());
+        fileIdentity = readFileIdentity(f.path);
+      } catch (_) {}
       downloadTasks.unshift({
         id: 'rescanned_' + randomUUID(),
         batchId: 'rescanned',
         savePath: f.path,
         customDir: scanned.dir,
         directoryIdentity: readDirectoryIdentity(path.dirname(f.path)),
+        ...(fileIdentity ? { fileIdentity } : {}),
         filename: f.filename,
         title: `《${s.series_title}》第${String(f.vid_index).padStart(3, '0')}集`,
         platform: 'hongguo',
@@ -2705,7 +2713,8 @@ function rescanDownloadsFromDisk() {
         progress: 100,
         receivedBytes: size,
         totalBytes: size,
-        startTime: Date.now(),
+        startTime: endTime,
+        endTime,
         videoInfo: {
           author: s.series_title,
           title: `《${s.series_title}》第${String(f.vid_index).padStart(3, '0')}集`,
@@ -2732,7 +2741,7 @@ function rescanDownloadsFromDisk() {
 ipcMain.handle('rescan-downloads', async () => {
   try {
     const scanDirs = [getCurrentSettings().download_dir, ...downloadTasks.map(t => t.customDir).filter(Boolean)];
-    const relink = relinkDownloadTasks(downloadTasks, scanDirs, { readDirectoryIdentity });
+    const relink = relinkDownloadTasks(downloadTasks, scanDirs, { readDirectoryIdentity, readFileIdentity });
     const rescan = rescanDownloadsFromDisk();
     if (relink.relinked > 0 || relink.extrasUpdated > 0) saveDownloadTasks();
     return { ...rescan, ...relink };
@@ -2747,7 +2756,7 @@ ipcMain.handle('relink-downloads', async (event, customDir) => {
   try {
     const dirArg = typeof customDir === 'string' && customDir.trim() ? customDir.trim() : '';
     const dirs = dirArg ? [dirArg] : [getCurrentSettings().download_dir, ...downloadTasks.map(t => t.customDir).filter(Boolean)];
-    const summary = relinkDownloadTasks(downloadTasks, dirs, { readDirectoryIdentity });
+    const summary = relinkDownloadTasks(downloadTasks, dirs, { readDirectoryIdentity, readFileIdentity });
     if (summary.relinked > 0 || summary.extrasUpdated > 0) saveDownloadTasks();
     return { success: true, ...summary };
   } catch (error) {
@@ -4174,7 +4183,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
     : error?.mediaRetryable || error?.code === 'MEDIA_DECODE_ERROR'
       || ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE', 'ERR_BAD_RESPONSE', 'ERR_STREAM_PREMATURE_CLOSE', 'EAI_AGAIN'].includes(error?.code);
   const rounds = options.recover !== false && /^\d{1,30}$/.test(String(vid)) ? 3 : 1;
-  let lastError, decodeFailure, transfers = 0;
+  let lastError, decodeFailure, bytevc2Failed = false, transfers = 0;
   try {
     for (let round = 0; round < rounds; round++) {
       cancelled();
@@ -4193,6 +4202,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
             { quality: options.quality, allowLowerQuality: options.allowLowerQuality,
               preferH264: options.preferH264 === true,
               preferCodec: options.preferCodec || '',
+              avoidBytevc2: options.avoidBytevc2 === true,
               sdkPriority: options.sdkPriority === true,
               content_type: options.content_type,
               sdkBatchVids: !round ? options.sdkBatchVids : undefined, sdkFresh: round > 0,
@@ -4217,6 +4227,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
       options.onSourceReady?.();
       const seen = new Set();
       for (const candidate of [info, ...(options.recover === false ? [] : info.variants || info.candidates || [])]) {
+        if (bytevc2Failed && candidate.codec === 'bytevc2') continue;
         const identity = JSON.stringify([candidate.url, candidate.contentKey, candidate.spadeA, candidate.userAgent, candidate.referer]);
         if (!candidate.url || seen.has(identity)) continue;
         seen.add(identity);
@@ -4229,6 +4240,12 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
         } catch (error) {
           cancelled();
           if (isDownloadSourceRejection(error)) throw error;
+          // Retrying identical ByteVC2 mirrors stalls at the same frame; only try remaining non-ByteVC2 variants.
+          if (error?.code === 'BYTEVC2_CONVERSION_STALLED' || error?.code === 'BYTEVC2_CONVERSION_FAILED') {
+            bytevc2Failed = true;
+            lastError = error;
+            continue;
+          }
           // Local storage/security failures cannot be repaired by trying a lower-quality video.
           const terminal = error?.path || error?.dest
             || /^(?:EACCES|EPERM|ENOSPC|EDQUOT|EROFS|EIO|ENOENT|EEXIST|ENOTDIR|EISDIR|EMFILE|ENFILE|EBUSY|ENAMETOOLONG|EMLINK|EFBIG|LOCAL_MEDIA_TOOL_ERROR|SECURITY_BLOCKED|ERR_WEB_MEDIA_ADDRESS)$/.test(error?.code);
@@ -4240,6 +4257,7 @@ async function withMediaRecovery(vid, seriesId, options, consume) {
           if (transfers >= 4 && !options.allowLowerQuality) throw lastError;
         }
       }
+      if (bytevc2Failed) throw lastError;
       if (decodeFailure) throw decodeFailure;
     }
     throw lastError;
@@ -4600,10 +4618,15 @@ function registerLocalProtocol() {
         return new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
       }
 
-      const range = mediaRange(request.headers.get('range'), size);
+      const rawRange = request.headers.get('range');
+      const range = mediaRange(rawRange, size);
       if (range === false) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
       if (range) {
-        const { start, end } = range;
+        // Cap open-ended local range responses so paused <video> elements release
+        // localFileReaders and OS file handles promptly instead of blocking file deletion.
+        const openEnded = /^bytes=\d+-$/.test(String(rawRange || '').trim());
+        const start = range.start;
+        const end = openEnded ? Math.min(range.end, start + 2 * 1024 * 1024 - 1) : range.end;
         return new Response(request.method === 'HEAD' ? null : localMediaBody(filePath, { start, end }, request.signal), {
           status: 206,
           headers: {
@@ -4721,6 +4744,7 @@ async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, si
         await convertBytevc2({ executable: bytevc2Executable, input, output,
           fastConversion: currentSettings.fast_conversion,
           downloadEncoder: currentSettings.download_encoder,
+          stallTimeoutMs: 20000,
           contentKey: playInfo.contentKey, duration: playInfo.duration, signal, maxBytes,
           onPhase: (phase, meta) => { conversionMeta = meta; onProgress?.(0, received, phase, conversionNotice(meta)); },
           getPriority: () => [...onlineSessions.values()].some(session => session.vid === String(vid) && !session.prefetch) ? 2 : 1,
@@ -4815,9 +4839,12 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
               sendToRenderer('online-play-progress',{vid:sourceVid,seriesId,vidIndex,requestId:active.requestId, ...job.progress});
             }
           };
-          const prepared = await withMediaRecovery(sourceVid,seriesId,{playInfo:checkedPlayInfo,quality,allowLowerQuality,
-            preferH264:preferH264 === true,
-            content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
+          const prepareCandidate = async (recoveryOverrides = {}) => withMediaRecovery(sourceVid, seriesId, {
+            playInfo: checkedPlayInfo, quality, allowLowerQuality,
+            preferH264: preferH264 === true,
+            content_type: contentType, sdkPriority: true, force, signal: controller.signal,
+            ...recoveryOverrides,
+          }, async playInfo => {
             const entry = {quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',playSource:playInfo.source || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
             if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
             else if (!prefetch && !playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
@@ -4842,6 +4869,16 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
             Object.assign(entry,{vid:sourceVid,source:/^custom:[^:]+/.exec(sourceVid)?.[0] || /^(xifan|hema|reelshort|dramabox):/.exec(sourceVid)?.[1] || 'hongguo',complete:true});
             return entry;
           });
+          let prepared;
+          try {
+            prepared = await prepareCandidate();
+          } catch (error) {
+            const canAvoidBytevc2 = allowLowerQuality && !preferH264 && /^\d{1,30}$/.test(sourceVid)
+              && !controller.signal.aborted
+              && (error?.code === 'BYTEVC2_CONVERSION_STALLED' || error?.code === 'BYTEVC2_CONVERSION_FAILED');
+            if (!canAvoidBytevc2) throw error;
+            prepared = await prepareCandidate({ playInfo: null, avoidBytevc2: true, force: true });
+          }
           prepared.lastUsed = Date.now();
           // Every waiter owns the finished file before eviction can remove its cache entry.
           for (const active of onlineSessions.values()) if (active.job === job) active.entry = {...prepared};
@@ -6780,6 +6817,30 @@ ipcMain.handle('get-download-tasks', (_event, options = {}) => currentDownloadTa
 
 // ===== 文件清理（删除已下载的本地文件）=====
 
+/** 仅当原挂载卷仍在且子目录与目标文件均已不存在时，允许继续清理已失效的任务记录。 */
+function isDeletedLocalSubdirectory(identity, savePath) {
+  if (!identity?.directory || !savePath) return false;
+  const saveDir = path.dirname(savePath);
+  const saveParent = path.dirname(saveDir);
+  const parent = path.dirname(identity.directory);
+  if (!parent || parent === identity.directory || !saveParent || saveParent === saveDir) return false;
+  try {
+    fs.lstatSync(identity.directory);
+    return false;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return false;
+  }
+  try {
+    const parentStat = fs.lstatSync(parent);
+    if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || parentStat.dev !== identity.device) return false;
+    if (fs.realpathSync(saveParent) !== fs.realpathSync(parent)) return false;
+    if (path.basename(saveDir) !== path.basename(identity.directory)) return false;
+  } catch (_) {
+    return false;
+  }
+  return !episodeFileFamilyExists(savePath);
+}
+
 /** 单任务与单集共用：文件及其临时产物必须归目标记录独占。 */
 async function validateNasDeletion(tasks, paths = []) {
   const expected = tasks.map(task => ({ task, savePath: task.savePath, destination: task.nasDestination, directoryIdentity: task.directoryIdentity }));
@@ -6795,8 +6856,19 @@ async function validateNasDeletion(tasks, paths = []) {
   });
   const roots = [...new Map(expected.filter(item => item.destination).map(({ destination }) =>
     [destination.root, { directory:destination.root, device:destination.device }])).values()];
+  const deletedSubdirectories = [];
   for (const { savePath, destination, directoryIdentity } of expected) {
-    if (!destination && directoryIdentity) validateDirectoryIdentity(directoryIdentity, savePath);
+    if (!destination && directoryIdentity) {
+      try {
+        validateDirectoryIdentity(directoryIdentity, savePath);
+      } catch (error) {
+        if (isDeletedLocalSubdirectory(directoryIdentity, savePath)) {
+          deletedSubdirectories.push({ identity: directoryIdentity, savePath });
+        } else {
+          throw error;
+        }
+      }
+    }
     if (!destination) continue;
     const stat = await fsp.lstat(destination.directory);
     if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== destination.device) throw new Error('NAS 目录不可用或挂载已变化，已保留文件和任务记录');
@@ -6807,6 +6879,11 @@ async function validateNasDeletion(tasks, paths = []) {
     if (expected.some(({ task, savePath, destination, directoryIdentity }) => !downloadTasks.includes(task)
       || task.savePath !== savePath || task.nasDestination !== destination || task.directoryIdentity !== directoryIdentity)) {
       throw new Error('任务保存位置已变化，已保留文件和记录，请重试');
+    }
+    for (const { identity, savePath } of deletedSubdirectories) {
+      if (!isDeletedLocalSubdirectory(identity, savePath)) {
+        throw new Error('下载目录不可用或挂载已变化，已保留文件和任务记录；请确认原目录后重试');
+      }
     }
     for (const { file, identity } of directories) {
       if (identity) validateDirectoryIdentity(identity, file);
@@ -6820,7 +6897,7 @@ async function validateNasDeletion(tasks, paths = []) {
   };
 }
 
-async function removeEpisodeFiles(paths, owners, validateBeforeDelete) {
+async function removeEpisodeFiles(paths, owners, validateBeforeDelete, ownershipGroup = owners) {
   let freed = 0, failed = 0, count = 0, warning, checkCurrent;
   try { checkCurrent = await validateNasDeletion(owners, paths); checkCurrent(); }
   catch (error) { return { count, freed, failed, warning: error.message }; }
@@ -6831,7 +6908,7 @@ async function removeEpisodeFiles(paths, owners, validateBeforeDelete) {
   for (const file of new Set(paths.filter(Boolean))) {
     const baseFile = file.replace(/\.enc\.tmp(?:\.decoded)?$/, '');
     const family = episodeFilePaths(baseFile);
-    if (!ownsEpisodeFiles(file, owners) || family.some(isFileInUse)
+    if (!ownsEpisodeFiles(file, ownershipGroup) || family.some(isFileInUse)
       || owners.some(task => mergeTasks.some(merge => String(merge.seriesId) === String(task.hongguoInfo?.series_id) && merge.status === 'running'))) {
       warning = '文件正在使用或登记给其他任务／合并产物，已保留文件和任务记录';
       continue;
@@ -6898,6 +6975,7 @@ async function deleteTaskRecords(taskIds, options) {
   let freed = 0, failed = 0, fileCount = 0, count = 0;
   let cancelledRetries = false;
   const removed = [], errors = [], warnings = [];
+  const prepared = [];
   for (const id of new Set(taskIds)) {
     const task = downloadTasks.find(item => item.id === id);
     if (!task) continue;
@@ -6913,8 +6991,19 @@ async function deleteTaskRecords(taskIds, options) {
           errors.push('任务状态已变化，已保留文件和记录，请重试'); continue;
         }
       }
+      prepared.push({ id, task });
+    } catch (error) { errors.push(error.message); }
+  }
+  const eligibleTasks = prepared.map(entry => entry.task);
+  for (const { id, task } of prepared) {
+    try {
       if (deleteFiles) {
-        const result = await removeEpisodeFiles([task.savePath], [task]);
+        const baseFile = task.savePath ? task.savePath.replace(/\.enc\.tmp(?:\.decoded)?$/, '') : '';
+        const familySet = baseFile ? new Set(episodeFilePaths(baseFile)) : null;
+        const coOwners = familySet
+          ? eligibleTasks.filter(item => item === task || (item.savePath && familySet.has(item.savePath)))
+          : [task];
+        const result = await removeEpisodeFiles([task.savePath], [task], undefined, coOwners);
         freed += result.freed; fileCount += result.count; failed += result.failed;
         if (result.warning) { warnings.push(result.warning); errors.push(result.warning); }
         if (result.failed) { errors.push('部分文件删除失败，对应任务记录已保留'); continue; }

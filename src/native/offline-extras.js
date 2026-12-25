@@ -146,7 +146,7 @@ function walkMediaFiles(rootDir, maxDepth = 3) {
   return results;
 }
 
-function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity } = {}) {
+function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity, readFileIdentity } = {}) {
   const dirs = [...new Set((Array.isArray(scanDirs) ? scanDirs : [scanDirs]).filter(Boolean).map(d => path.resolve(d)))];
   const diskFiles = [];
   const seenPaths = new Set();
@@ -217,6 +217,9 @@ function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity } = {}) {
       task.receivedBytes = match.size;
       if (typeof readDirectoryIdentity === 'function') {
         task.directoryIdentity = readDirectoryIdentity(match.dir);
+      }
+      if (typeof readFileIdentity === 'function') {
+        try { task.fileIdentity = readFileIdentity(match.path); } catch (_) {}
       }
       const extras = hasOfflineExtras(match.path);
       task.hasDanmaku = extras.hasDanmaku;

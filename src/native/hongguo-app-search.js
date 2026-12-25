@@ -7,8 +7,24 @@ const DEFAULT_TIMEOUT_MS = 8000;
 const SERIES_PLAN_PATH = '/reading/bookapi/plan/v';
 const SERIES_PLAN_CACHE_TTL_MS = 5 * 60 * 1000;
 const SERIES_PLAN_CACHE_LIMIT = 120;
+const SERIES_PLAN_COOLDOWN_MS = 60 * 1000;
+const SERIES_PLAN_FAILURE_THRESHOLD = 2;
 const seriesSeasonsCache = new Map();
 const seriesSeasonsPending = new Map();
+let seriesSeasonsConsecutiveFailures = 0;
+let seriesSeasonsCooldownUntil = 0;
+
+function resetSeriesSeasonsState() {
+  seriesSeasonsCache.clear();
+  seriesSeasonsPending.clear();
+  seriesSeasonsConsecutiveFailures = 0;
+  seriesSeasonsCooldownUntil = 0;
+}
+
+function safeIdString(value) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
+  return String(value ?? '');
+}
 
 function appError(message, code) {
   return Object.assign(new Error(message), { code });
@@ -94,7 +110,12 @@ function heatOf(...sources) {
 async function defaultRequest(signed, deadline) {
   const remaining = Math.max(1, deadline - Date.now());
   try {
-    return await requestJson(signed.url, { method: 'GET', headers: signed.headers }, deadline, AbortSignal.timeout(remaining));
+    return await requestJson(
+      signed.url,
+      { method: 'GET', headers: signed.headers, preserveLargeIntegerFields: ['series_id', 'album_id', 'book_id'] },
+      deadline,
+      AbortSignal.timeout(remaining)
+    );
   } catch (error) {
     const code = error.code === 'ETIMEDOUT' || error.name === 'AbortError' || error.name === 'TimeoutError' ? 'APP_TIMEOUT'
       : /未返回有效数据|空响应/i.test(error.message) ? 'APP_EMPTY'
@@ -106,12 +127,13 @@ async function defaultRequest(signed, deadline) {
 function playableSeries(item) {
   const contentType = item?.content_type == null ? 1004 : Number(item.content_type);
   if (![1, 1003, 1004].includes(contentType)) return false;
+  const seriesId = safeIdString(item?.series_id);
   if (contentType === 1003) {
-    const albumId = String(item?.album_info?.album_id_str || item?.album_info?.album_id || '');
-    return /^\d{1,30}$/.test(albumId) && albumId === String(item?.series_id || '')
+    const albumId = safeIdString(item?.album_info?.album_id_str ?? item?.album_info?.album_id);
+    return /^\d{1,30}$/.test(albumId) && albumId === seriesId
       && Number(item.album_info?.episode_cnt) > 0;
   }
-  return /^\d{1,30}$/.test(String(item?.series_id || ''));
+  return /^\d{1,30}$/.test(seriesId);
 }
 
 function tagsFromVideo(video) {
@@ -131,22 +153,23 @@ function tagsFromVideo(video) {
   return tags;
 }
 
-function toSearchItem(video, cell = {}, extra = {}) {
+function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {}) {
   const contentType = String(video.content_type ?? 1004);
   const album = contentType === '1003' ? video.album_info || {} : {};
   const detail = video.video_detail && typeof video.video_detail === 'object' ? video.video_detail : {};
-  const seriesId = String(contentType === '1003' ? album.album_id_str || album.album_id : video.series_id);
+  const seriesId = safeIdString(contentType === '1003' ? (album.album_id_str ?? album.album_id) : video.series_id);
+  const cellScope = sharedCell ? null : cell;
   const title = cleanTitle(
-    cell?.search_high_light?.title?.text
+    cellScope?.search_high_light?.title?.text
     || album.title
     || video.title
     || detail.series_title
-    || cell?.cell_name
+    || cellScope?.cell_name
     || ''
   );
   if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
-  const rating = ratingOf(album, video, detail, cell);
-  const heat = heatOf(album, video, detail, cell);
+  const rating = cellScope ? ratingOf(album, video, detail, cellScope) : ratingOf(album, video, detail);
+  const heat = cellScope ? heatOf(album, video, detail, cellScope) : heatOf(album, video, detail);
   const tags = tagsFromVideo(video);
   return {
     series_id: seriesId,
@@ -154,7 +177,7 @@ function toSearchItem(video, cell = {}, extra = {}) {
     cover: appCover(album.cover || video?.cover || detail.series_cover),
     episode_count: Number(album.episode_cnt ?? video?.episode_cnt ?? detail.episode_cnt ?? video?.episode_count ?? 0) || 0,
     ...(tags.length ? { tags } : {}),
-    description: cleanTitle(album.intro || video?.series_intro || video?.video_desc || detail.series_intro || cell?.series_intro || ''),
+    description: cleanTitle(album.intro || video?.series_intro || video?.video_desc || detail.series_intro || cellScope?.series_intro || ''),
     ...(rating !== null ? { rating } : {}),
     ...(heat ? { heat } : {}),
     content_type: contentType,
@@ -188,8 +211,9 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
   };
   for (const cell of Array.isArray(tab.data) ? tab.data : []) {
     const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+    const sharedCell = videos.length > 1;
     for (const video of videos) {
-      pushItem(toSearchItem(video, cell));
+      pushItem(toSearchItem(video, cell, {}, { sharedCell }));
     }
     const lynx = parseLynxCell(cell);
     const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
@@ -199,8 +223,9 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
     if (Array.isArray(lynx?.cell_data) && (isSeriesCard || isAltVersionCard)) {
       for (const subCell of lynx.cell_data) {
         const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
+        const subShared = subVideos.length > 1;
         for (const subVideo of subVideos) {
-          pushItem(toSearchItem(subVideo, subCell, isSeriesCard ? { same_series: true } : {}));
+          pushItem(toSearchItem(subVideo, subCell, isSeriesCard ? { same_series: true } : {}, { sharedCell: subShared }));
         }
       }
     }
@@ -232,26 +257,48 @@ function writeSeriesSeasonsCache(key, value) {
 }
 
 async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, request = defaultRequest, useCache } = {}) {
-  const id = String(seriesId || '').trim();
+  const id = safeIdString(seriesId).trim();
   if (!/^\d{6,30}$/.test(id)) return { success: false, results: [], error: '无效的剧集 ID' };
-  const caching = useCache === undefined ? request === defaultRequest : useCache === true;
+  const isDefaultTransport = request === defaultRequest;
+  const caching = useCache === undefined ? isDefaultTransport : useCache === true;
+  const budget = Number(deadline) > 0 ? deadline : Date.now() + DEFAULT_TIMEOUT_MS;
   if (caching) {
     const cached = seriesSeasonsCache.get(id);
     if (cached && Date.now() - cached.at < SERIES_PLAN_CACHE_TTL_MS) {
       return { success: true, results: cached.value.map(item => ({ ...item })) };
     }
     const existing = seriesSeasonsPending.get(id);
-    if (existing) {
-      const shared = await existing;
+    if (existing && existing.budget >= Math.min(budget, Date.now() + 2000)) {
+      const shared = await existing.promise;
       return { ...shared, results: (shared.results || []).map(item => ({ ...item })) };
     }
   }
-  const budget = Number(deadline) > 0 ? deadline : Date.now() + DEFAULT_TIMEOUT_MS;
+  if (isDefaultTransport && Date.now() < seriesSeasonsCooldownUntil) {
+    return { success: false, results: [], error: '系列剧接口冷却中' };
+  }
+  if (budget <= Date.now()) {
+    return { success: false, results: [], error: '查询同系列季度超时' };
+  }
+  const recordFailure = () => {
+    if (!isDefaultTransport) return;
+    seriesSeasonsConsecutiveFailures += 1;
+    if (seriesSeasonsConsecutiveFailures >= SERIES_PLAN_FAILURE_THRESHOLD) {
+      seriesSeasonsCooldownUntil = Date.now() + SERIES_PLAN_COOLDOWN_MS;
+    }
+  };
+  const recordSuccess = () => {
+    if (!isDefaultTransport) return;
+    seriesSeasonsConsecutiveFailures = 0;
+    seriesSeasonsCooldownUntil = 0;
+  };
+  let pendingEntry = null;
   const run = (async () => {
     const seen = new Set();
     const results = [];
     let offset = 0;
     let sessionId = '';
+    let fetchedAnyPage = false;
+    let completed = false;
     const pageLimit = Math.max(1, Math.min(10, Number(maxPages) || 5));
     for (let pageIndex = 0; pageIndex < pageLimit; pageIndex += 1) {
       if (budget <= Date.now()) break;
@@ -265,16 +312,22 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       const signed = signedMetadataRequest(SERIES_PLAN_PATH, params);
       const payload = await request(signed, budget);
       if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
-        if (pageIndex === 0) return { success: false, results: [], error: '系列剧接口返回异常' };
+        if (pageIndex === 0) {
+          recordFailure();
+          return { success: false, results: [], error: '系列剧接口返回异常' };
+        }
         break;
       }
+      fetchedAnyPage = true;
+      recordSuccess();
       const block = Array.isArray(payload.data) ? payload.data[0] : null;
       const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
       let addedOnPage = 0;
       for (const cell of cells) {
         const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+        const sharedCell = videos.length > 1;
         for (const video of videos) {
-          const item = toSearchItem(video, cell, { same_series: true });
+          const item = toSearchItem(video, cell, { same_series: true }, { sharedCell });
           if (item && !seen.has(item.series_id)) {
             seen.add(item.series_id);
             results.push(item);
@@ -282,18 +335,35 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
           }
         }
       }
-      if (block?.has_more !== true || !cells.length || addedOnPage === 0) break;
+      if (block?.has_more !== true || !cells.length || addedOnPage === 0) {
+        completed = true;
+        break;
+      }
       const nextOffset = parseSearchInteger(block.next_offset);
-      if (nextOffset === null || nextOffset <= offset) break;
+      if (nextOffset === null || nextOffset <= offset) {
+        completed = true;
+        break;
+      }
       offset = nextOffset;
       if (block.session_id) sessionId = String(block.session_id);
+      if (pageIndex === pageLimit - 1) completed = true;
     }
-    if (caching) writeSeriesSeasonsCache(id, results);
-    return { success: true, results };
-  })().catch(error => ({ success: false, results: [], error: error?.message || '查询同系列季度失败' }))
-    .finally(() => { if (caching) seriesSeasonsPending.delete(id); });
+    if (!fetchedAnyPage) {
+      return { success: false, results: [], error: '查询同系列季度超时' };
+    }
+    if (caching && completed) writeSeriesSeasonsCache(id, results);
+    return { success: true, results, ...(completed ? {} : { partial: true }) };
+  })().catch(error => {
+    recordFailure();
+    return { success: false, results: [], error: error?.message || '查询同系列季度失败' };
+  }).finally(() => {
+    if (caching && seriesSeasonsPending.get(id) === pendingEntry) seriesSeasonsPending.delete(id);
+  });
 
-  if (caching) seriesSeasonsPending.set(id, run);
+  if (caching && !seriesSeasonsPending.has(id)) {
+    pendingEntry = { promise: run, budget };
+    seriesSeasonsPending.set(id, pendingEntry);
+  }
   const outcome = await run;
   return { ...outcome, results: (outcome.results || []).map(item => ({ ...item })) };
 }
@@ -315,4 +385,4 @@ async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, reque
   return parseSearchPayload(payload, { page: pg });
 }
 
-module.exports = { searchApp, fetchSeriesSeasons, parseSearchPayload, cleanTitle, appCover, DEFAULT_TIMEOUT_MS };
+module.exports = { searchApp, fetchSeriesSeasons, resetSeriesSeasonsState, parseSearchPayload, cleanTitle, appCover, DEFAULT_TIMEOUT_MS };

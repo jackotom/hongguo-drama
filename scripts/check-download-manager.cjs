@@ -418,6 +418,32 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
       assert.ok(rows(ui)[0].props.className.includes('selected'));
     } finally { ui.unmount(); }
   });
+  await test('failed file deletion exposes inline alert with one-click record-only fallback', async () => {
+    let tasks = [task(1, 'completed')];
+    const calls = [];
+    const ui = mount({
+      getDownloadTasks: async () => tasks,
+      deleteTasksWithFiles: async (ids, deleteFiles) => {
+        calls.push({ ids, deleteFiles });
+        if (deleteFiles) return { success: false, count: 0, freed: 0, failed: 1, error: '文件正在使用，已保留文件和任务记录' };
+        tasks = [];
+        return { success: true, count: ids.length, freed: 0 };
+      },
+    });
+    try {
+      await ui.flush();
+      rows(ui)[0].props.onClick(); ui.render();
+      ui.button('删除已选').props.onClick(); ui.render();
+      ui.find(n => n.props.className === 'dm-confirm-check').children.find(n => n.type === 'input').props.onChange({ target: { checked: true } }); ui.render();
+      await ui.button('删除任务和文件').props.onClick(); await ui.flush();
+      assert.ok(ui.text().includes('文件正在使用，已保留文件和任务记录'));
+      assert.equal(rows(ui).length, 1);
+      await ui.button('仅删除记录').props.onClick(); await ui.flush();
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].deleteFiles, false);
+      assert.equal(rows(ui).length, 0);
+    } finally { ui.unmount(); }
+  });
   await test('merge cancellation only acknowledges the request and exposes failure', async () => {
     let fail = false;
     const ui = mount({ getMergeTasks: async () => [runningMerge()], cancelMerge: async () => fail ? { success: false, error: '取消请求失败' } : { success: true } }); await ui.flush();

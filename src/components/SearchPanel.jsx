@@ -385,7 +385,11 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       if (additions.length) {
         setResults(prev => {
           const map = new Map((prev || []).map(item => [`${item.source}:${item.series_id}`, item]));
-          for (const item of additions) map.set(`${item.source}:${item.series_id}`, item);
+          for (const item of additions) {
+            const key = `${item.source}:${item.series_id}`;
+            const existing = map.get(key);
+            map.set(key, existing ? { ...item, ...existing } : item);
+          }
           return rankSearchResults([...map.values()], kw);
         });
       }

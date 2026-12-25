@@ -95,3 +95,18 @@ test('expanded same-series seasons stay title-matched and grouped in season orde
   assert.deepEqual(ranked.map(item => item.relevance), [1, 1, 0, 2]);
   assert.equal(ranked[0]._sortRank, undefined);
 });
+
+test('unrelated same_series items are never promoted to title matches and fuzzy seeds keep family order intact', () => {
+  const ranked = rankSearchResults([
+    { source: 'hongguo', series_id: '301', series_title: '无关多季剧一', same_series: true, series_family_id: 'u1', season_number: 1, series_group_relevance: 2 },
+    { source: 'hongguo', series_id: '302', series_title: '无关多季剧二', same_series: true, series_family_id: 'u1', season_number: 2, series_group_relevance: 2 },
+    { source: 'hongguo', series_id: '401', series_title: '风起洛阳第一季', same_series: true, series_family_id: 'f1', season_number: 1, series_group_relevance: 1 },
+    { source: 'xifan', series_id: '901', series_title: '风起洛阳外传' },
+    { source: 'hongguo', series_id: '402', series_title: '风起洛阳第二季', same_series: true, series_family_id: 'f1', season_number: 2, series_group_relevance: 1, fuzzy: true },
+    { source: 'hongguo', series_id: '403', series_title: '风起洛阳第三季', same_series: true, series_family_id: 'f1', season_number: 3, series_group_relevance: 1 },
+  ], '风起洛阳');
+  assert.deepEqual(ranked.map(item => item.series_id), ['401', '402', '403', '901', '301', '302']);
+  assert.equal(ranked[4].relevance, 3);
+  assert.equal(ranked[5].relevance, 3);
+  assert.equal(ranked[0]._familyKey, undefined);
+});

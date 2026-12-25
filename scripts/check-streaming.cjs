@@ -421,6 +421,19 @@ function load(fetchPlayUrlSingle, overrides = {}) {
     await sleep(20);
     assert.equal(h.context.isFileInUse(file), false);
   });
+  await check('recovery: open-ended local Range caps response chunk so paused video releases localFileReaders', async () => {
+    const h = hload(async () => ({})), file = path.join(root, 'local-large-range.mp4');
+    const total = 3 * 1024 * 1024;
+    fs.writeFileSync(file, Buffer.alloc(total));
+    const url = h.context.localPlayUrl(file, () => true);
+    const response = await h.protocols['hongguo-local'](new Request(url, { headers: { range: 'bytes=0-' } }));
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-range'), `bytes 0-${2 * 1024 * 1024 - 1}/${total}`);
+    const body = await response.arrayBuffer();
+    assert.equal(body.byteLength, 2 * 1024 * 1024);
+    await sleep(20);
+    assert.equal(h.context.isFileInUse(file), false);
+  });
   await check('recovery: cancelling local reads during seek never closes an already closed stream', async () => {
     const h = hload(async () => ({})), file = path.join(root, 'local-cancel.mp4');
     fs.writeFileSync(file, Buffer.alloc(1024 * 1024));

@@ -242,5 +242,47 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     const prev = await searchModule().findSeriesSequels(s2, [], async () => { searchCount++; return ok([]); }, { direction: 'prev', expandSeasons });
     assert.deepEqual(prev.results.map(item => item.series_id), [s1.series_id]);
   });
+  await check('numeric titles like 重返18 stay season 1 against explicit sequels and skip unrelated/self-only expansion', async () => {
+    const r1 = { series_id: '7701000000000000001', series_title: '重返18' };
+    const r2 = { series_id: '7701000000000000002', series_title: '重返18：第二季' };
+    let kwCalls = 0;
+    const expandPair = async () => ({ success: true, results: [r2] });
+    const next = await searchModule().findSeriesSequels(r1, [], async () => { kwCalls++; return ok([]); }, { direction: 'next', expandSeasons: expandPair });
+    assert.deepEqual(next.results.map(item => item.series_id), [r2.series_id]);
+    const prev = await searchModule().findSeriesSequels(r1, [], async () => { kwCalls++; return ok([]); }, { direction: 'prev', expandSeasons: expandPair });
+    assert.equal(prev.atFirstSeason, true);
+    assert.deepEqual(prev.results, []);
+    const prevEmpty = await searchModule().findSeriesSequels(r1, [], async () => { kwCalls++; return ok([]); }, { direction: 'prev', expandSeasons: async () => ({ success: true, results: [] }) });
+    assert.equal(prevEmpty.atFirstSeason, true);
+    assert.equal(kwCalls, 0, 'non-season trailing numbers must never fall through to beforeSeason=1 keyword searches');
+
+    const zh1 = { series_id: '7702000000000000001', series_title: '少夫人来自东北' };
+    const zh2 = { series_id: '7702000000000000002', series_title: '少夫人来自东北二' };
+    const zh3 = { series_id: '7702000000000000003', series_title: '少夫人来自东北三' };
+    const zhAll = await searchModule().findSeriesSequels(zh2, [], async () => ok([]), {
+      direction: 'all',
+      expandSeasons: async () => ({ success: true, results: [zh3, zh1] }),
+    });
+    assert.deepEqual(zhAll.results.map(item => item.series_id), [zh1.series_id, zh2.series_id, zh3.series_id]);
+
+    let unrelatedExpands = 0;
+    await searchModule().searchSeries(
+      '目标剧名',
+      async () => ok([{ series_id: '7703000000000000001', series_title: '完全无关的剧' }]),
+      [],
+      { expandSeasons: async () => { unrelatedExpands++; return { success: true, results: [] }; } }
+    );
+    assert.equal(unrelatedExpands, 0, 'unrelated primary results must not trigger season expansion requests');
+
+    const fallbackCalls = [];
+    const selfOnly = await searchModule().searchSeries(
+      '双子房客',
+      async kw => { fallbackCalls.push(kw); return ok(kw === '双子房客' ? [first] : [second]); },
+      [],
+      { expandSeasons: async () => ({ success: true, results: [first] }) }
+    );
+    assert.deepEqual(fallbackCalls, ['双子房客', '双子房客第二季', '双子房客第2季'], 'self-only responses must not suppress keyword season fallback');
+    assert.ok(selfOnly.results.some(item => item.series_id === second.series_id));
+  });
   if (failures) process.exitCode = 1;
 })();

@@ -1123,6 +1123,7 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
     const allowLowerQuality = options.allowLowerQuality === true && requestedQuality !== 'auto';
     const preferH264 = options.preferH264 === true;
     const preferHevc = !preferH264 && options.preferCodec === 'hevc';
+    const avoidBytevc2 = options.avoidBytevc2 === true;
     if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
     const compatibleRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
         const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
@@ -1137,7 +1138,7 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         const defPixels = Number(quality.match(/(\d+)\s*p/i)?.[1] || 0);
         const bitrate = Number(item.bitrate || item.real_bitrate || meta.bitrate || meta.real_bitrate || 0) || 0;
         return { item, codec, codecRank, quality, pixels, defPixels, bitrate, width, height };
-    }).filter(row => row.codecRank < 3 && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
+    }).filter(row => row.codecRank < (avoidBytevc2 ? 2 : 3) && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
         && (row.codecRank !== 2 || (row.width > 0 && row.height > 0 && typeof info.video_id === 'string'
             && info.video_id.trim() && Number.isFinite(Number(info.video_duration)) && Number(info.video_duration) > 0)));
     const rows = compatibleRows.filter(row => allowLowerQuality || meetsDownloadQuality(row, requestedQuality)).sort((a, b) => {

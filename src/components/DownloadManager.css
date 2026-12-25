@@ -512,6 +512,9 @@
 .dm-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 0; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .dm-pagination nav { display: flex; align-items: center; gap: 10px; }
 .dm-container .alert .btn { margin-left: 12px; }
+.dm-delete-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.dm-delete-alert-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.dm-container .dm-delete-alert .btn { margin-left: 0; }
 @media (max-width: 900px) { .dm-header { flex-direction: column; gap: 12px; } .dm-stats { padding-top: 0; } .merge-inline { margin-left: 0; } }
 
 .dm-selection-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }

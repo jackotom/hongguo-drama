@@ -1,6 +1,11 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.4.5 社区搜索与多语系文档贡献致谢（2026-12-26）
+
+- **[@wangxi73](https://github.com/wangxi73)**：提交 [PR #303](https://github.com/jackotom/hongguo-drama/pull/303)，接入红果同系列剧集接口与 `lynx_data` 系列/其他版本卡片解析，实现搜索与续作查询自动展开同系列全部季度并按季序连续展示；合并记录保留其原始提交。
+- **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #304](https://github.com/jackotom/hongguo-drama/pull/304)，新增越南语主页文档 `README_VI.md` 与多语系入口链接，并补齐 10.4.2 新增提示文案的越南语翻译。
+
 ## 10.4.2 社区多语系界面贡献致谢（2026-12-25）
 
 - **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #301](https://github.com/jackotom/hongguo-drama/pull/301)，新增越南语（Tiếng Việt）界面与完整翻译词典/模板、系统语系自动识别、macOS/托盘/原生弹窗与新集通知本地化、热度与计数格式化、嵌套报错翻译及多处组件遗漏翻译补齐。

@@ -39,22 +39,72 @@ export function formatSearchHeat(item) {
 
 export function rankSearchResults(results, keyword) {
   const query = normalizeSearchText(keyword), seen = new Set();
-  return (Array.isArray(results) ? results : []).filter(item => {
+  const unique = (Array.isArray(results) ? results : []).filter(item => {
     const key = `${item?.source}:${item?.series_id}`;
     if (!item?.series_id || !item?.series_title || seen.has(key)) return false;
     seen.add(key); return true;
-  }).map(item => {
+  });
+
+  const baseEntries = unique.map((item, index) => {
     const title = normalizeSearchText(item.series_title);
     const description = normalizeSearchText(item.series_intro || item.description || '');
     const titleMatch = !!query && title.includes(query);
-    // App 上新补搜支持“用户多打了季数/后缀”的反向匹配；同系列展开的其他季同样算标题命中，
-    // 不能因为搜了某一季或标题比搜索词短就被排到“其他结果”里。
     const reverseMatch = item.new_release === true && title.length >= 2 && !!query && query.includes(title);
-    const sameSeriesMatch = item.same_series === true;
     const contentMatch = !!query && description.includes(query);
+    const baseRelevance = title === query ? 0 : titleMatch || reverseMatch ? 1 : contentMatch ? 2 : 3;
+    const familyKey = item.series_family_id ? `${item.source}:${item.series_family_id}` : '';
+    return { item, index, title, titleMatch, reverseMatch, contentMatch, baseRelevance, familyKey };
+  });
+
+  const titleMatchBySource = new Map();
+  const familyStats = new Map();
+  for (const entry of baseEntries) {
+    if (entry.baseRelevance <= 1) titleMatchBySource.set(entry.item.source, true);
+    if (!entry.familyKey) continue;
+    const current = familyStats.get(entry.familyKey) || { bestRelevance: 3, firstIndex: entry.index, fuzzy: false };
+    current.bestRelevance = Math.min(current.bestRelevance, entry.baseRelevance);
+    if (typeof entry.item.series_group_relevance === 'number' && entry.item.series_group_relevance <= 1) {
+      current.bestRelevance = Math.min(current.bestRelevance, entry.item.series_group_relevance);
+    }
+    current.firstIndex = Math.min(current.firstIndex, entry.index);
+    if (entry.item.fuzzy === true) current.fuzzy = true;
+    familyStats.set(entry.familyKey, current);
+  }
+
+  return baseEntries.map(({ item, index, title, titleMatch, reverseMatch, contentMatch, baseRelevance, familyKey }) => {
+    const family = familyKey ? familyStats.get(familyKey) : null;
+    const hasExplicitGroupRank = typeof item.series_group_relevance === 'number';
+    const explicitGroupRank = hasExplicitGroupRank && item.series_group_relevance <= 1
+      ? item.series_group_relevance : null;
+    // App 上新补搜支持“用户多打了季数/后缀”的反向匹配；已命中同系列的其他季同样算标题命中，
+    // 但不将完全无关的多季剧误抬为标题命中。
+    const sameSeriesMatch = family
+      ? family.bestRelevance <= 1
+      : item.same_series === true && (hasExplicitGroupRank ? explicitGroupRank !== null : titleMatchBySource.get(item.source) === true);
     const relevance = title === query ? 0 : titleMatch || reverseMatch || sameSeriesMatch ? 1 : contentMatch ? 2 : 3;
-    const sortRank = typeof item.series_group_relevance === 'number' ? item.series_group_relevance : relevance;
-    return { ...item, contentMatch, relevance, _sortRank: sortRank };
-  }).sort((left, right) => left._sortRank - right._sortRank || (left.fuzzy === right.fuzzy ? 0 : left.fuzzy ? -1 : 1))
-    .map(({ _sortRank, ...rest }) => rest);
+    const sortRank = family ? family.bestRelevance : explicitGroupRank !== null ? explicitGroupRank : relevance;
+    const groupFuzzy = family ? family.fuzzy : item.fuzzy === true;
+    const groupOrder = family ? family.firstIndex : index;
+    const seasonNum = Number.isFinite(Number(item.season_number)) ? Number(item.season_number) : 0;
+    return {
+      ...item,
+      contentMatch,
+      relevance,
+      _sortRank: sortRank,
+      _groupFuzzy: groupFuzzy,
+      _familyKey: familyKey,
+      _groupOrder: groupOrder,
+      _seasonNum: seasonNum,
+      _index: index,
+    };
+  }).sort((left, right) => {
+    if (left._sortRank !== right._sortRank) return left._sortRank - right._sortRank;
+    if (left._groupFuzzy !== right._groupFuzzy) return left._groupFuzzy ? -1 : 1;
+    if (left._familyKey && left._familyKey === right._familyKey) {
+      if (left._seasonNum !== right._seasonNum) return left._seasonNum - right._seasonNum;
+      return left._index - right._index;
+    }
+    if (left._groupOrder !== right._groupOrder) return left._groupOrder - right._groupOrder;
+    return left._index - right._index;
+  }).map(({ _sortRank, _groupFuzzy, _familyKey, _groupOrder, _seasonNum, _index, ...rest }) => rest);
 }

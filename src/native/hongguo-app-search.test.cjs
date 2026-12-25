@@ -332,3 +332,81 @@ test('fetchSeriesSeasons paginates /reading/bookapi/plan/v, skips reserve cards,
   assert.equal(cachedCall.results.length, 3);
   assert.equal(requests.length, 2, 'cached seasons must avoid duplicate upstream requests');
 });
+
+test('multi-video cells do not bleed highlight titles or cell metrics and unsafe numeric IDs are dropped', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [{
+        search_high_light: { title: { text: '高亮剧名一' } },
+        score: '9.5',
+        rec_text: '999万热度',
+        video_data: [
+          { series_id: '7608051391952604185', title: '剧名一', content_type: 1004, episode_cnt: 50, score: '8.1' },
+          { series_id: '7647123569717021720', title: '剧名二', content_type: 1004, episode_cnt: 60 },
+          { series_id: 7671966197985856536, title: '精度丢失剧', content_type: 1004, episode_cnt: 70 },
+        ],
+      }],
+    }],
+  });
+  assert.deepEqual(result.results.map(item => [item.series_id, item.series_title, item.rating ?? null, item.heat || '']), [
+    ['7608051391952604185', '剧名一', 8.1, ''],
+    ['7647123569717021720', '剧名二', null, ''],
+  ]);
+});
+
+test('fetchSeriesSeasons never caches expired-budget or truncated partial pagination results', async () => {
+  const { fetchSeriesSeasons, resetSeriesSeasonsState } = loadSearch();
+  resetSeriesSeasonsState();
+  let calls = 0;
+  const expired = await fetchSeriesSeasons('7704532495357725722', {
+    deadline: Date.now() - 1,
+    useCache: true,
+    request: async () => { calls += 1; return { code: 0, data: [] }; },
+  });
+  assert.equal(expired.success, false);
+  assert.equal(calls, 0);
+
+  let page2Attempts = 0;
+  const partialReq = async signed => {
+    const offset = new URL(signed.url).searchParams.get('offset');
+    calls += 1;
+    if (offset === '0') {
+      return {
+        code: 0,
+        data: [{
+          has_more: true,
+          next_offset: 1,
+          session_id: 's-partial',
+          cell_data: [{ video_data: [{ series_id: '7671966197985856536', title: '持械入宋：第一季', content_type: 1004 }] }],
+        }],
+      };
+    }
+    page2Attempts += 1;
+    if (page2Attempts === 1) return { code: 500 };
+    return {
+      code: 0,
+      data: [{
+        has_more: false,
+        next_offset: 2,
+        session_id: 's-partial',
+        cell_data: [{ video_data: [{ series_id: '7676706788724460568', title: '持械入宋：第二季', content_type: 1004 }] }],
+      }],
+    };
+  };
+  const first = await fetchSeriesSeasons('7704532495357725722', { request: partialReq, useCache: true });
+  assert.equal(first.success, true);
+  assert.equal(first.partial, true);
+  assert.equal(first.results.length, 1);
+
+  const second = await fetchSeriesSeasons('7704532495357725722', { request: partialReq, useCache: true });
+  assert.equal(second.success, true);
+  assert.equal(second.partial, undefined);
+  assert.equal(second.results.length, 2, 'truncated results must not poison the cache');
+  const callsAfterComplete = calls;
+  const third = await fetchSeriesSeasons('7704532495357725722', { request: partialReq, useCache: true });
+  assert.equal(third.results.length, 2);
+  assert.equal(calls, callsAfterComplete, 'only completed results are served from cache');
+});

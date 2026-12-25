@@ -193,6 +193,33 @@ function load(fetchPlayUrlSingle, overrides = {}) {
     assert.ok(deadlines.includes(30000),`source lookup must retain its 30-second deadline: ${deadlines.join(',')}`);
     assert.ok(!result.unbounded,'source lookup never settled within its time budget');assert.equal(result.success,false);assert.match(result.error,/超时/);
   });
+  await check('stalled ByteVC2 stops retrying identical mirrors and falls back to native H.264/HEVC under allowLowerQuality', async () => {
+    const calls = [];
+    let convertCalls = 0;
+    const h = harness(async (_vid, _sid, opts) => {
+      calls.push({ quality: opts.quality, allowLowerQuality: opts.allowLowerQuality, avoidBytevc2: opts.avoidBytevc2 });
+      if (opts.avoidBytevc2) {
+        return { ...info('/ok'), codec: 'h264', quality: '720p', width: 720, height: 1280 };
+      }
+      const primary = { ...info('/ok'), codec: 'bytevc2', duration: 60, quality: '1080p', width: 1080, height: 1920 };
+      const mirror = { ...info('/ok?mirror=1'), codec: 'bytevc2', duration: 60, quality: '1080p', width: 1080, height: 1920 };
+      return { ...primary, variants: [primary, mirror] };
+    }, {
+      './src/native/bytevc2': {
+        convertBytevc2: async () => {
+          convertCalls++;
+          throw Object.assign(new Error('ByteVC2 转码长时间无响应，请重新获取片源或切换画质重试'), { code: 'BYTEVC2_CONVERSION_STALLED' });
+        },
+      },
+    });
+    const res = await h.handlers['prepare-online-play']({}, { vid: '11', seriesId: '1', quality: '1080p', allowLowerQuality: true });
+    assert.equal(res.success, true, res.error);
+    assert.equal(res.codec, 'h264');
+    assert.equal(convertCalls, 1, 'identical ByteVC2 mirror must not be retried after stall');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].avoidBytevc2, false);
+    assert.equal(calls[1].avoidBytevc2, true);
+  });
   for(const h of harnesses) {
     h.context.clearOnlineCache();
     h.run('for (const timer of sourceRetryTimers.values()) clearTimeout(timer); sourceRetryTimers.clear();');
