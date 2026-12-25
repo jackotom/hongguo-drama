@@ -638,7 +638,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       });
       if (controller.signal.aborted) return;
       if (!res?.success) throw new Error(res?.error || '搜索失败，请重试');
-      setSearchResults(normalizeImmersiveItems(res.results).slice(0, 20));
+      setSearchResults(normalizeImmersiveItems(res.results).slice(0, 50));
     } catch (cause) {
       if (!controller.signal.aborted) {
         setSearchResults([]);

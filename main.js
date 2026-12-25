@@ -2498,7 +2498,17 @@ async function searchAtSourcePage(keyword, options = {}) {
 ipcMain.handle('search-series', async (event, keyword, options = {}) => {
   try {
     const deadline = Date.now() + 20000;
-    return await seriesSearch.searchSeries(keyword, (kw, call) => searchAtSource(kw, { ...options, deadline, ...(call || {}) }), [], { deadline });
+    const source = options?.source || 'hongguo';
+    const appSearch = source === 'hongguo' ? require('./src/native/hongguo-app-search') : null;
+    const expandSeasons = typeof appSearch?.fetchSeriesSeasons === 'function'
+      ? (seriesId, opts) => appSearch.fetchSeriesSeasons(seriesId, opts)
+      : null;
+    return await seriesSearch.searchSeries(
+      keyword,
+      (kw, call) => searchAtSource(kw, { ...options, deadline, ...(call || {}) }),
+      [],
+      { deadline, expandSeasons }
+    );
   } catch (error) {
     console.error('[Search] 失败:', error.message);
     return { success: false, error: error.message };
@@ -2520,9 +2530,14 @@ ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => 
   if (!entry) return { success: false, results: [], error: '未找到该剧档案，请先打开剧集详情。' };
   const deadline = Date.now() + 22000;
   const direction = options?.direction === 'prev' ? 'prev' : options?.direction === 'all' ? 'all' : 'next';
+  const entrySource = watchHistory.sourceOf(String(entry.series_id));
+  const appSearch = entrySource === 'hongguo' ? require('./src/native/hongguo-app-search') : null;
+  const expandSeasons = typeof appSearch?.fetchSeriesSeasons === 'function'
+    ? (id, opts) => appSearch.fetchSeriesSeasons(id, opts)
+    : null;
   return seriesSearch.findSeriesSequels(entry, seriesRegistry.filter(item => !item.forgotten),
-    (kw, call) => searchAtSource(kw, { source: watchHistory.sourceOf(String(entry.series_id)), deadline, ...(call || {}) }),
-    { localOnly: options?.localOnly === true, direction, deadline });
+    (kw, call) => searchAtSource(kw, { source: entrySource, deadline, ...(call || {}) }),
+    { localOnly: options?.localOnly === true, direction, deadline, expandSeasons });
 });
 
 // 搜索选中某部剧后，拉取完整分集并登记档案

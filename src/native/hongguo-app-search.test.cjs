@@ -187,3 +187,148 @@ test('App search extracts rating and heat from video_data and sub_title_list', (
   assert.equal(result.results[0].rating, 9.4);
   assert.equal(result.results[0].heat, '2340万热度');
 });
+
+test('App search includes live-action content_type=1 and lynx 系列剧 / 其他版本 cards', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [
+        {
+          search_high_light: { title: { text: '少夫人来自东北' } },
+          video_data: [{
+            series_id: '7608051391952604185',
+            title: '少夫人来自东北',
+            content_type: 1,
+            episode_cnt: 80,
+            score: '8.3',
+            rec_text: '4420万热度',
+          }],
+        },
+        {
+          cell_name: '系列剧',
+          lynx_data: JSON.stringify({
+            cell_name: '系列剧',
+            cell_data: [
+              {
+                video_data: [{
+                  series_id: '7647123569717021720',
+                  title: '少夫人来自东北2',
+                  content_type: 1,
+                  episode_cnt: 97,
+                  score: '8.1',
+                  rec_text: '4489万热度',
+                }],
+              },
+              {
+                video_data: [{
+                  series_id: '7706512650816982040',
+                  title: '少夫人来自东北3',
+                  content_type: 1,
+                  episode_cnt: 96,
+                }],
+              },
+            ],
+          }),
+        },
+        {
+          cell_name: '其他版本',
+          lynx_data: {
+            cell_name: '其他版本',
+            cell_data: [
+              {
+                video_data: [{
+                  series_id: '7666404568275635224',
+                  title: '少夫人来自东北（重制版）',
+                  content_type: 1004,
+                  episode_cnt: 60,
+                }],
+              },
+            ],
+          },
+        },
+      ],
+    }],
+  });
+  assert.deepEqual(
+    result.results.map(item => [item.series_id, item.series_title, item.content_type, Boolean(item.same_series)]),
+    [
+      ['7608051391952604185', '少夫人来自东北', '1', false],
+      ['7647123569717021720', '少夫人来自东北2', '1', true],
+      ['7706512650816982040', '少夫人来自东北3', '1', true],
+      ['7666404568275635224', '少夫人来自东北（重制版）', '1004', false],
+    ]
+  );
+  assert.equal(result.results[0].heat, '4420万热度');
+  assert.equal(result.results[1].rating, 8.1);
+});
+
+test('fetchSeriesSeasons paginates /reading/bookapi/plan/v, skips reserve cards, and caches results', async () => {
+  const { fetchSeriesSeasons } = loadSearch();
+  const invalid = await fetchSeriesSeasons('bad-id');
+  assert.equal(invalid.success, false);
+  assert.deepEqual(invalid.results, []);
+
+  const requests = [];
+  const mockRequest = async signed => {
+    const url = new URL(signed.url);
+    requests.push({
+      path: url.pathname,
+      scene: url.searchParams.get('scene'),
+      from: url.searchParams.get('from'),
+      stick_ids: url.searchParams.get('stick_ids'),
+      offset: url.searchParams.get('offset'),
+      session_id: url.searchParams.get('session_id'),
+      hasGorgon: Boolean(signed.headers['x-gorgon']),
+    });
+    if (url.searchParams.get('offset') === '0') {
+      return {
+        code: 0,
+        data: [{
+          has_more: true,
+          next_offset: 2,
+          session_id: 'sess-1',
+          cell_data: [
+            { video_data: [{ series_id: '7671966197985856536', title: '持械入宋：第一季', content_type: 1004, episode_cnt: 100, score: '8.2', rec_text: '5003万热度' }] },
+            { video_data: [{ series_id: '7676706788724460568', title: '持械入宋：第二季', content_type: 1004, episode_cnt: 100 }] },
+            { subscribe_items: [{ item_id: '999999999999' }] },
+          ],
+        }],
+      };
+    }
+    return {
+      code: 0,
+      data: [{
+        has_more: false,
+        next_offset: 3,
+        session_id: 'sess-1',
+        cell_data: [
+          { video_data: [{ series_id: '7678620970638134334', title: '持械入宋：第三季', content_type: 1004, episode_cnt: 100 }] },
+        ],
+      }],
+    };
+  };
+
+  const firstCall = await fetchSeriesSeasons('7704532495357725721', { request: mockRequest, useCache: true });
+  assert.equal(firstCall.success, true);
+  assert.deepEqual(firstCall.results.map(item => item.series_title), [
+    '持械入宋：第一季',
+    '持械入宋：第二季',
+    '持械入宋：第三季',
+  ]);
+  assert.equal(firstCall.results[0].same_series, true);
+  assert.equal(firstCall.results[0].heat, '5003万热度');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].path, '/reading/bookapi/plan/v');
+  assert.equal(requests[0].scene, '10');
+  assert.equal(requests[0].from, 'same_ip_same_series_land_page');
+  assert.equal(requests[0].hasGorgon, true);
+  assert.equal(requests[1].offset, '2');
+  assert.equal(requests[1].session_id, 'sess-1');
+
+  const cachedCall = await fetchSeriesSeasons('7704532495357725721', { request: mockRequest, useCache: true });
+  assert.equal(cachedCall.success, true);
+  assert.equal(cachedCall.results.length, 3);
+  assert.equal(requests.length, 2, 'cached seasons must avoid duplicate upstream requests');
+});
