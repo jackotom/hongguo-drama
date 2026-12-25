@@ -1,9 +1,10 @@
 export const LANGUAGE_KEY = 'hongguo:language';
-export const LANGUAGE_OPTIONS = ['system', 'zh-CN', 'zh-TW', 'en'];
+export const LANGUAGE_OPTIONS = ['system', 'zh-CN', 'zh-TW', 'en', 'vi'];
 const TRADITIONAL_CHINESE_LOCALE = /^zh(?:[-_.@](?:hant|tw|hk|mo)\b|[-_.@].*[-_.@](?:hant|tw|hk|mo)\b)/i;
 export function resolveLanguage(preference, locale) {
-  if (preference === 'zh-CN' || preference === 'zh-TW' || preference === 'en') return preference;
+  if (preference === 'zh-CN' || preference === 'zh-TW' || preference === 'en' || preference === 'vi') return preference;
   const normalized = String(locale || '').trim();
+  if (/^vi(?:[-_.@]|$)/i.test(normalized)) return 'vi';
   if (!/^zh(?:[-_.@]|$)/i.test(normalized)) return 'en';
   return TRADITIONAL_CHINESE_LOCALE.test(normalized) ? 'zh-TW' : 'zh-CN';
 }

@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveLanguage, systemLocale, readPreference, savePreference } from '../../i18n/language.mjs';
-test('Chinese systems resolve to Simplified or Traditional Chinese; all other or unknown locales use English', () => {
+test('Chinese and Vietnamese systems resolve to their own language; all other or unknown locales use English', () => {
   for (const locale of ['zh', 'zh-CN', 'zh_CN.UTF-8', 'zh-Hans', 'zh-SG']) assert.equal(resolveLanguage('system', locale), 'zh-CN');
   for (const locale of ['zh-TW', 'zh_TW.UTF-8', 'zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh_HK', 'zh_MO']) assert.equal(resolveLanguage('system', locale), 'zh-TW');
-  for (const locale of ['en-US', 'ja-JP', 'de_DE.UTF-8', 'C', '', undefined]) assert.equal(resolveLanguage('system', locale), 'en');
+  for (const locale of ['vi', 'vi-VN', 'vi_VN.UTF-8']) assert.equal(resolveLanguage('system', locale), 'vi');
+  for (const locale of ['en-US', 'vim', 'ja-JP', 'de_DE.UTF-8', 'C', '', undefined]) assert.equal(resolveLanguage('system', locale), 'en');
 });
 test('saved selection overrides system; unknown preferences follow system', () => {
   assert.equal(resolveLanguage('en', 'zh-CN'), 'en');
   assert.equal(resolveLanguage('zh-CN', 'fr-FR'), 'zh-CN');
   assert.equal(resolveLanguage('zh-TW', 'en-US'), 'zh-TW');
+  assert.equal(resolveLanguage('vi', 'zh-CN'), 'vi');
   assert.equal(resolveLanguage('bad', 'en-US'), 'en');
   assert.equal(resolveLanguage('bad', 'zh-TW'), 'zh-TW');
 });
@@ -145,8 +147,18 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.t('画中画'), '子母畫面');
   assert.equal(language.t('下载目录'), '下載資料夾');
   assert.equal(language.t('正在下载更低质量片源：{0}（原选 {1}）', ['720P', '1080P']), '正在下載較低畫質片源：720P（原選 1080P）');
+  language.setLanguagePreference('vi');
+  assert.equal(language.getLanguage(), 'vi');
+  assert.equal(document.documentElement.lang, 'vi');
+  assert.equal(document.title, 'Hồng Quả');
+  assert.equal(language.t('下载目录'), 'Thư mục tải');
+  assert.equal(language.translateMetric('5837万'), '58,4 triệu');
+  assert.equal(language.translateMetric('1.2亿赞'), '120 triệu lượt thích');
+  assert.equal(language.translateMetric('9.4分'), '9,4 điểm');
+  assert.equal(language.translateMetric('爱情'), 'Tình yêu');
   window.electronAPI.setInterfaceLanguage = () => { throw new Error('sync failure'); };
   language.setLanguagePreference('zh-CN');
+  assert.equal(language.translateMetric('5837万'), '5837万');
   assert.equal(language.t('第 {0} 页', [1]), '第 1 页');
   assert.equal(document.title, '红果短剧');
 });
@@ -166,6 +178,30 @@ test('Traditional Chinese dictionary covers all English keys and templates with 
   assert.equal(translateTw('集数'), '集數');
 });
 
+test('Vietnamese dictionary covers all English keys and templates and keeps every placeholder', () => {
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const placeholders = text => (text.match(/\{\w+\}/g) || []).sort();
+  for (const [source, target] of [[dictionary, viDict], [templates, viTemplates]]) {
+    assert.deepEqual(Object.keys(target).sort(), Object.keys(source).sort());
+    for (const [key, value] of Object.entries(target)) {
+      assert.ok(value.trim(), `empty vi value: ${key}`);
+      assert.deepEqual(placeholders(value), placeholders(key), `vi placeholders differ: ${key}`);
+    }
+  }
+  const translateVi = createTranslator(viDict, viTemplates);
+  assert.equal(translateVi('设置'), 'Cài đặt');
+  assert.equal(translateVi('第 {0} 集 / 共 {1} 集', [7, 49]), 'Tập 7 / 49');
+  assert.equal(translateVi('继续观看 重生 第1集'), 'Xem tiếp 重生 tập 1');
+  assert.equal(translateVi('共') + 49 + translateVi('集'), 'Tổng 49 tập ');
+  assert.equal(translateVi('未知的来源原文'), '未知的来源原文');
+});
+
+test('dictionary keys written with surrounding spaces still match', () => {
+  const spaced = createTranslator({ ' · 可用': ' · Available' }, {});
+  assert.equal(spaced(' · 可用'), ' · Available');
+  assert.equal(spaced('可用'), '可用');
+});
 
 test('known proxy failures translate with elapsed time while unknown raw errors stay unchanged', () => {
   for (const hint of ['连接超时，请检查代理地址/端口或代理是否可用', '代理端口拒绝连接，请确认代理软件已启动、端口填写正确', '无法解析代理地址，请检查主机名', '代理需要认证，请填写用户名与密码']) {

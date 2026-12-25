@@ -7504,46 +7504,46 @@ ipcMain.handle('sqlite-pending-flush', async (event) => {
 });
 
 function applyInterfaceLanguage(language) {
-  const label = (zhCN, en, zhTW = zhCN) => language === 'en' ? en : language === 'zh-TW' ? zhTW : zhCN;
-  const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇');
+  const label = (zhCN, en, zhTW = zhCN, vi = en) => language === 'en' ? en : language === 'zh-TW' ? zhTW : language === 'vi' ? vi : zhCN;
+  const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇', IS_PREVIEW ? 'Hồng Quả (dùng thử)' : 'Hồng Quả');
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle?.(appName);
   if (typeof desktopUx !== 'undefined') desktopUx?.setInterfaceLanguage?.(language);
   if (process.platform !== 'darwin') return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: appName, submenu: [
-      { role: 'about', label: label(`关于${APP_TITLE}`, `About ${appName}`, `關於${appName}`) },
+      { role: 'about', label: label(`关于${APP_TITLE}`, `About ${appName}`, `關於${appName}`, `Giới thiệu ${appName}`) },
       { type: 'separator' },
-      { role: 'services', label: label('服务', 'Services', '服務') },
+      { role: 'services', label: label('服务', 'Services', '服務', 'Dịch vụ') },
       { type: 'separator' },
-      { role: 'hide', label: label('隐藏', 'Hide', '隱藏') },
-      { role: 'hideOthers', label: label('隐藏其他应用', 'Hide Others', '隱藏其他應用程式') },
-      { role: 'unhide', label: label('显示全部', 'Show All', '顯示全部') },
+      { role: 'hide', label: label('隐藏', 'Hide', '隱藏', 'Ẩn') },
+      { role: 'hideOthers', label: label('隐藏其他应用', 'Hide Others', '隱藏其他應用程式', 'Ẩn ứng dụng khác') },
+      { role: 'unhide', label: label('显示全部', 'Show All', '顯示全部', 'Hiện tất cả') },
       { type: 'separator' },
-      { role: 'quit', label: label('退出', 'Quit', '結束') },
+      { role: 'quit', label: label('退出', 'Quit', '結束', 'Thoát') },
     ] },
-    { label: label('编辑', 'Edit', '編輯'), submenu: [
-      { role: 'undo', label: label('撤销', 'Undo', '還原') }, { role: 'redo', label: label('重做', 'Redo', '重做') },
+    { label: label('编辑', 'Edit', '編輯', 'Sửa'), submenu: [
+      { role: 'undo', label: label('撤销', 'Undo', '還原', 'Hoàn tác') }, { role: 'redo', label: label('重做', 'Redo', '重做', 'Làm lại') },
       { type: 'separator' },
-      { role: 'cut', label: label('剪切', 'Cut', '剪下') }, { role: 'copy', label: label('复制', 'Copy', '複製') },
-      { role: 'paste', label: label('粘贴', 'Paste', '貼上') }, { role: 'selectAll', label: label('全选', 'Select All', '全選') },
+      { role: 'cut', label: label('剪切', 'Cut', '剪下', 'Cắt') }, { role: 'copy', label: label('复制', 'Copy', '複製', 'Sao chép') },
+      { role: 'paste', label: label('粘贴', 'Paste', '貼上', 'Dán') }, { role: 'selectAll', label: label('全选', 'Select All', '全選', 'Chọn tất cả') },
     ] },
-    { label: label('视图', 'View', '檢視'), submenu: [
-      { label: label('实际大小', 'Actual Size', '實際大小'), accelerator: 'CmdOrCtrl+0', click: () => changeMainWindowZoom('reset') },
-      { label: label('放大', 'Zoom In', '放大'), accelerator: 'CmdOrCtrl+Plus', click: () => changeMainWindowZoom('in') },
-      { label: label('缩小', 'Zoom Out', '縮小'), accelerator: 'CmdOrCtrl+-', click: () => changeMainWindowZoom('out') },
-      { type: 'separator' }, { role: 'togglefullscreen', label: label('全屏', 'Full Screen', '全螢幕') },
+    { label: label('视图', 'View', '檢視', 'Xem'), submenu: [
+      { label: label('实际大小', 'Actual Size', '實際大小', 'Cỡ gốc'), accelerator: 'CmdOrCtrl+0', click: () => changeMainWindowZoom('reset') },
+      { label: label('放大', 'Zoom In', '放大', 'Phóng to'), accelerator: 'CmdOrCtrl+Plus', click: () => changeMainWindowZoom('in') },
+      { label: label('缩小', 'Zoom Out', '縮小', 'Thu nhỏ'), accelerator: 'CmdOrCtrl+-', click: () => changeMainWindowZoom('out') },
+      { type: 'separator' }, { role: 'togglefullscreen', label: label('全屏', 'Full Screen', '全螢幕', 'Toàn màn hình') },
     ] },
-    { label: label('窗口', 'Window', '視窗'), submenu: [
-      { role: 'minimize', label: label('最小化', 'Minimize', '最小化') }, { role: 'close', label: label('关闭窗口', 'Close Window', '關閉視窗') },
+    { label: label('窗口', 'Window', '視窗', 'Cửa sổ'), submenu: [
+      { role: 'minimize', label: label('最小化', 'Minimize', '最小化', 'Thu nhỏ cửa sổ') }, { role: 'close', label: label('关闭窗口', 'Close Window', '關閉視窗', 'Đóng cửa sổ') },
       { type: 'separator' },
-      { label: label('回到主窗口', 'Return to Main Window', '回到主視窗'), accelerator: 'CmdOrCtrl+1', click: () => app.emit('activate') },
-      { label: label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗'), click: () => { stealth.setEnabled(false); syncMainWindowScale(); } },
+      { label: label('回到主窗口', 'Return to Main Window', '回到主視窗', 'Về cửa sổ chính'), accelerator: 'CmdOrCtrl+1', click: () => app.emit('activate') },
+      { label: label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗', 'Thoát cửa sổ nhỏ'), click: () => { stealth.setEnabled(false); syncMainWindowScale(); } },
     ] },
   ]));
 }
 
 ipcMain.handle('set-interface-language', (_event, language) => {
-  if (!['zh-CN', 'zh-TW', 'en'].includes(language)) return { success: false, error: 'Unsupported interface language' };
+  if (!['zh-CN', 'zh-TW', 'en', 'vi'].includes(language)) return { success: false, error: 'Unsupported interface language' };
   applyInterfaceLanguage(language);
   return { success: true };
 });
@@ -7630,7 +7630,7 @@ const desktopUx = createDesktopUxController({
     return state?.enabled ? state.accelerator : '';
   },
   getWindowLayout: () => windowLayout,
-  getAppTitle: (lang) => (lang === 'en' ? (IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama') : lang === 'zh-TW' ? (IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇') : APP_TITLE),
+  getAppTitle: (lang) => (lang === 'en' ? (IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama') : lang === 'zh-TW' ? (IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇') : lang === 'vi' ? (IS_PREVIEW ? 'Hồng Quả (dùng thử)' : 'Hồng Quả') : APP_TITLE),
   onPortraitFitApply: ({ previousBounds, previousLayout, bounds }) => {
     const win = mainWindow;
     if (!win || win.isDestroyed()) return;
@@ -8037,7 +8037,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
     if (process.platform === 'darwin') {
       app.setAboutPanelOptions?.({ applicationVersion: APP_VERSION.replace(/^(\d+\.\d+)\.0$/, '$1'), version: '' });
-      applyInterfaceLanguage(/^zh(?:[-_.@]|$)/i.test(app.getPreferredSystemLanguages?.()[0] || app.getLocale()) ? 'zh-CN' : 'en');
+      const systemLanguage = app.getPreferredSystemLanguages?.()[0] || app.getLocale();
+      applyInterfaceLanguage(/^zh(?:[-_.@]|$)/i.test(systemLanguage) ? 'zh-CN' : /^vi(?:[-_.@]|$)/i.test(systemLanguage) ? 'vi' : 'en');
     }
     // Warm the official-host trusted DNS cache before the first catalog card request.
     // This is best-effort and must never block startup or a user action.

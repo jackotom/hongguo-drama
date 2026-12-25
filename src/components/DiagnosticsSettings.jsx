@@ -90,7 +90,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     try {
       const res = await api.rotateDeviceFingerprint();
       if (res?.success) {
-        setNotice(t('已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载', [res.profile?.label || '新设备']));
+        setNotice(t('已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载', [res.profile?.label || t('新设备')]));
       } else {
         setNotice(res?.error || '切换设备指纹失败');
       }

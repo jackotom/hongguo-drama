@@ -563,7 +563,7 @@ function HongguoDownload({ onNavigate, active = true }) {
               <div className="series-meta">
                 <h3 className="series-title">《{seriesData.series_title}》</h3>
                 <div className="series-tags">
-                  <span className="badge">{mediaSourceLabel(seriesData.series_id, mediaSources)}</span>
+                  <span className="badge">{t(mediaSourceLabel(seriesData.series_id, mediaSources))}</span>
                   <span className="badge">{t("共 ")}{t(seriesData.total)}{t(" 集")}</span>
                   <span className="badge badge-secondary">{t("已选 ")}{t(selectedVids.size)}{t(" 集")}</span>
                 </div>
