@@ -1051,6 +1051,29 @@ const checks = [
       assert.equal(transcodes[1].targetCodec, 'hevc');
       assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
       assert.equal(fs.readFileSync(h.saved()[0].savePath, 'utf8'), 'unified-hevc');
+
+      // Updating download_codec propagates to unstarted pending tasks and wakes the queue on concurrency changes.
+      let pumpCalls = 0;
+      h.context.recordPump = () => { pumpCalls++; };
+      h.run(`
+        const origPump = pumpQueue;
+        pumpQueue = () => { recordPump(); return origPump(); };
+        downloadTasks[0].status = 'pending';
+        downloadTasks[0].downloadCodec = 'h264';
+      `);
+      const switched = await h.handlers['save-settings']({}, { download_codec: 'hevc', max_concurrent_transcode: 4 });
+      assert.equal(switched.success, true, switched.error);
+      assert.equal(h.saved()[0].downloadCodec, 'hevc', 'pending task must adopt updated download_codec');
+      assert.ok(pumpCalls >= 1, 'save-settings must wake pumpQueue after updating concurrency');
+
+      // Retrying a stopped task after changing download_codec adopts the latest setting.
+      h.run(`
+        downloadTasks[0].status = 'stopped';
+        downloadTasks[0].downloadCodec = 'h264';
+      `);
+      const retried = await h.handlers['retry-task']({}, h.saved()[0].id);
+      assert.equal(retried.success, true, retried.error);
+      assert.equal(h.saved()[0].downloadCodec, 'hevc', 'retried task must adopt current download_codec');
     } finally {
       require('../src/native/download-codec').transcodeDownloadCodec = originalTranscode;
     }
