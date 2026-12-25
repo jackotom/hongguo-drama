@@ -183,7 +183,8 @@ test('Vietnamese dictionary covers all English keys and templates and keeps ever
   const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
   const placeholders = text => (text.match(/\{\w+\}/g) || []).sort();
   for (const [source, target] of [[dictionary, viDict], [templates, viTemplates]]) {
-    assert.deepEqual(Object.keys(target).sort(), Object.keys(source).sort());
+    // Vietnamese also covers native error messages that have no English entry yet.
+    assert.deepEqual(Object.keys(source).filter(key => !Object.hasOwn(target, key)), []);
     for (const [key, value] of Object.entries(target)) {
       assert.ok(value.trim(), `empty vi value: ${key}`);
       assert.deepEqual(placeholders(value), placeholders(key), `vi placeholders differ: ${key}`);
@@ -195,6 +196,18 @@ test('Vietnamese dictionary covers all English keys and templates and keeps ever
   assert.equal(translateVi('继续观看 重生 第1集'), 'Xem tiếp 重生 tập 1');
   assert.equal(translateVi('共') + 49 + translateVi('集'), 'Tổng 49 tập ');
   assert.equal(translateVi('未知的来源原文'), '未知的来源原文');
+});
+
+test('nested translation covers messages inside messages and leaves unknown text alone', () => {
+  const messages = { '请求超时': 'Quá lâu', '；文件已保留': '; đã giữ tệp' };
+  const patterns = { '搜索失败：{0}': 'Tìm thất bại: {0}', '；共 {0} 集': '; tổng {0} tập' };
+  const nested = createTranslator(messages, patterns, { nested: true });
+  assert.equal(nested('搜索失败：请求超时'), 'Tìm thất bại: Quá lâu');
+  assert.equal(nested('搜索失败：请求超时；共 3 集'), 'Tìm thất bại: Quá lâu; tổng 3 tập');
+  assert.equal(nested('请求超时；文件已保留'), 'Quá lâu; đã giữ tệp');
+  assert.equal(nested('末世；重生：归来、逆袭'), '末世；重生：归来、逆袭');
+  assert.equal(nested('；；：、；'), '；；：、；');
+  assert.equal(createTranslator(messages, patterns)('搜索失败：请求超时'), 'Tìm thất bại: 请求超时');
 });
 
 test('dictionary keys written with surrounding spaces still match', () => {

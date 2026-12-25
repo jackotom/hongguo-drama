@@ -2020,11 +2020,11 @@ ipcMain.handle('pick-custom-sources-import-file', async () => {
   try {
     const { MAX_IMPORT_FILE_BYTES, planCustomSourceImport } = require('./src/native/custom-source-import');
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: '选择自定义播放源列表文件',
-      buttonLabel: '读取列表',
+      title: nativeText('选择自定义播放源列表文件', 'Chọn tệp danh sách nguồn phát tùy chỉnh'),
+      buttonLabel: nativeText('读取列表', 'Đọc danh sách'),
       filters: [
-        { name: '播放源列表 (JSON / TXT / CSV)', extensions: ['json', 'txt', 'csv'] },
-        { name: '所有文件', extensions: ['*'] },
+        { name: nativeText('播放源列表 (JSON / TXT / CSV)', 'Danh sách nguồn phát (JSON / TXT / CSV)'), extensions: ['json', 'txt', 'csv'] },
+        { name: nativeText('所有文件', 'Tất cả tệp'), extensions: ['*'] },
       ],
       properties: ['openFile'],
     });
@@ -2108,10 +2108,10 @@ ipcMain.handle('export-custom-sources', async () => {
     if (!sources.length) return { success: false, error: '当前没有可导出的自定义播放源' };
     const { serializeCustomSourcesForExport } = require('./src/native/custom-source-import');
     const selection = await dialog.showSaveDialog(mainWindow, {
-      title: '导出自定义播放源列表',
+      title: nativeText('导出自定义播放源列表', 'Xuất danh sách nguồn phát tùy chỉnh'),
       defaultPath: 'hongguo-custom-sources.json',
-      buttonLabel: '导出',
-      filters: [{ name: 'JSON 文件', extensions: ['json'] }],
+      buttonLabel: nativeText('导出', 'Xuất'),
+      filters: [{ name: nativeText('JSON 文件', 'Tệp JSON'), extensions: ['json'] }],
     });
     if (selection.canceled || !selection.filePath) return { success: false, canceled: true };
     await fs.promises.writeFile(selection.filePath, serializeCustomSourcesForExport(sources), 'utf8');
@@ -6106,8 +6106,10 @@ ipcMain.handle('download-series-to-nas', async (_event, seriesId, quality, optio
     const entry = seriesRegistry.find(item => String(item.series_id) === sid);
     if (!entry?.episodes?.length) return { success: false, error: '未找到该剧档案，请先打开剧集' };
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: options.createFolder === true ? '选择 NAS 保存位置，将自动创建剧名文件夹' : '选择已挂载的 NAS 共享文件夹',
-      buttonLabel: '保存到此目录', properties: ['openDirectory'],
+      title: options.createFolder === true
+        ? nativeText('选择 NAS 保存位置，将自动创建剧名文件夹', 'Chọn nơi lưu trên NAS, sẽ tự tạo thư mục theo tên phim')
+        : nativeText('选择已挂载的 NAS 共享文件夹', 'Chọn thư mục chia sẻ NAS đã kết nối'),
+      buttonLabel: nativeText('保存到此目录', 'Lưu vào thư mục này'), properties: ['openDirectory'],
     });
     if (selection.canceled || !selection.filePaths?.[0]) return { success: false, canceled: true };
     const folderName = `${sanitizeFolderName(entry.series_title) || '未命名短剧'}-${createHash('sha256').update(sid).digest('hex').slice(0, 12)}`;
@@ -6236,6 +6238,7 @@ const historyService = createHistoryService({
   hongguo,
   Notification,
   getSettings: getCurrentSettings,
+  nativeText,
   getSeriesRegistry: () => seriesRegistry,
   upsertSeriesRegistry,
   saveSeriesRegistry,
@@ -7503,7 +7506,14 @@ ipcMain.handle('sqlite-pending-flush', async (event) => {
   return { success: true, ...result, pendingCount: sqliteStore.getStatus().pendingCount };
 });
 
+// Native dialogs are drawn by the system, so they cannot use the renderer dictionaries.
+let nativeLanguage = '';
+function nativeText(zhCN, vi) {
+  return /^vi\b/i.test(nativeLanguage || app.getLocale?.() || '') ? vi : zhCN;
+}
+
 function applyInterfaceLanguage(language) {
+  nativeLanguage = language;
   const label = (zhCN, en, zhTW = zhCN, vi = en) => language === 'en' ? en : language === 'zh-TW' ? zhTW : language === 'vi' ? vi : zhCN;
   const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇', IS_PREVIEW ? 'Hồng Quả (dùng thử)' : 'Hồng Quả');
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle?.(appName);
@@ -8053,10 +8063,13 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
         try {
           dialog.showMessageBox(mainWindow, {
             type: 'warning',
-            title: `${APP_TITLE} 网络代理`,
-            message: '上次保存的代理配置无法生效，已临时使用直连启动。',
-            detail: `自动续下载、追剧刷新和浏览页自动请求已暂停，避免绕过你设置的代理。${proxyStartup.fallbackError ? `\n临时直连也失败：${proxyStartup.fallbackError}` : ''}\n请在设置中修复代理，或明确关闭代理后保存。`,
-            buttons: ['知道了'],
+            title: nativeText(`${APP_TITLE} 网络代理`, 'Hồng Quả - Proxy mạng'),
+            message: nativeText('上次保存的代理配置无法生效，已临时使用直连启动。', 'Cấu hình proxy đã lưu không dùng được, tạm thời khởi động bằng kết nối trực tiếp.'),
+            detail: nativeText(
+              `自动续下载、追剧刷新和浏览页自动请求已暂停，避免绕过你设置的代理。${proxyStartup.fallbackError ? `\n临时直连也失败：${proxyStartup.fallbackError}` : ''}\n请在设置中修复代理，或明确关闭代理后保存。`,
+              `Đã tạm dừng tự tải tiếp, làm mới phim theo dõi và các yêu cầu tự động ở trang duyệt phim để không bỏ qua proxy bạn đã đặt.${proxyStartup.fallbackError ? `\nKết nối trực tiếp tạm thời cũng thất bại: ${proxyStartup.fallbackError}` : ''}\nHãy sửa proxy trong Cài đặt, hoặc tắt hẳn proxy rồi lưu.`,
+            ),
+            buttons: [nativeText('知道了', 'Đã hiểu')],
             noLink: true,
           }).catch(() => {});
         } catch (_) { /* 无窗口环境忽略 */ }
@@ -8067,7 +8080,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   } catch (error) {
     console.error(`[Startup] ${startupStage}失败:`, safeErrorText(error?.message || String(error || '')));
     try {
-      dialog.showErrorBox(`${APP_TITLE}启动失败`, `未能完成${startupStage}。请退出后重试；若仍失败，请将此提示反馈给开发者。已有资料不会被清空。`);
+      dialog.showErrorBox(nativeText(`${APP_TITLE}启动失败`, 'Hồng Quả không khởi động được'), nativeText(`未能完成${startupStage}。请退出后重试；若仍失败，请将此提示反馈给开发者。已有资料不会被清空。`, 'Chưa khởi động xong. Hãy thoát rồi thử lại; nếu vẫn lỗi, hãy gửi thông báo này cho nhà phát triển. Dữ liệu hiện có không bị xóa.'));
     } finally { app.quit(); }
   }
 });
@@ -8090,7 +8103,7 @@ app.on('before-quit', event => {
   if (downloading) {
     try { pauseAllTasks(); }
     catch (_) {
-      dialog.showErrorBox('退出未完成', '无法保存下载暂停状态，已取消本次退出。请检查本地存储后重试。');
+      dialog.showErrorBox(nativeText('退出未完成', 'Chưa thoát được'), nativeText('无法保存下载暂停状态，已取消本次退出。请检查本地存储后重试。', 'Không lưu được trạng thái tạm dừng tải, đã hủy lần thoát này. Hãy kiểm tra bộ nhớ trên máy rồi thử lại.'));
       return;
     }
   }
@@ -8110,7 +8123,7 @@ app.on('before-quit', event => {
     clearTimeout(timer);
     quitCleanup = null;
     if (completed) { try { sqliteStore?.close(); } catch (_) {} app.quit(); }
-    else dialog.showErrorBox('退出未完成', '任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。');
+    else dialog.showErrorBox(nativeText('退出未完成', 'Chưa thoát được'), nativeText('任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。', 'Dọn dẹp tác vụ quá 10 giây, đã hủy lần thoát này. Ứng dụng không bị buộc đóng, các tập gốc được giữ lại; tác vụ vẫn đang kết thúc, hãy thoát lại sau.'));
   });
 });
 

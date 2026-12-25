@@ -43,6 +43,7 @@ function createHistoryService({
   store,
   hongguo,
   Notification,
+  nativeText = zhCN => zhCN,
   getSettings,
   getSeriesRegistry,
   upsertSeriesRegistry,
@@ -268,9 +269,11 @@ function createHistoryService({
         for (const item of unseenSequels) runContext.notifiedSequelIds.add(item.series_id);
         if ((newEpisodes || unseenSequels.length) && settings.watch_notifications_enabled === true && Notification?.isSupported()) {
           try {
-            const title = currentSeries.series_title || fresh.series_title || '短剧';
-            const notification = new Notification({ title: `${title} 有更新`,
-              body: newEpisodes ? `已更新至 ${next.knownTotal} 集，打开观看记录继续看。` : '发现疑似新一季，打开观看记录查看。' });
+            const title = currentSeries.series_title || fresh.series_title || nativeText('短剧', 'Phim');
+            const notification = new Notification({ title: nativeText(`${title} 有更新`, `${title} có tập mới`),
+              body: newEpisodes
+                ? nativeText(`已更新至 ${next.knownTotal} 集，打开观看记录继续看。`, `Đã cập nhật đến tập ${next.knownTotal}, mở lịch sử xem để xem tiếp.`)
+                : nativeText('发现疑似新一季，打开观看记录查看。', 'Có thể đã có phần mới, mở lịch sử xem để kiểm tra.') });
             notification.on('click', onNotificationClick);
             notification.show();
           } catch (error) { console.warn('[History] 系统通知不可用:', error.message); }

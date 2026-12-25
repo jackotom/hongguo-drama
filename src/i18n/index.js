@@ -16,7 +16,7 @@ let language = resolveLanguage(preference, locale);
 const listeners = new Set();
 const translateEnglish = createTranslator(english, templates);
 const translateTraditionalChinese = createTranslator(traditionalChinese, templatesTraditionalChinese);
-const translateVietnamese = createTranslator(vietnamese, templatesVietnamese);
+const translateVietnamese = createTranslator(vietnamese, templatesVietnamese, { nested: true });
 
 export function t(value, values) {
   if (language === 'en') return translateEnglish(value, values);
