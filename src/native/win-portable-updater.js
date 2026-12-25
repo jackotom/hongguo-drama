@@ -622,6 +622,7 @@ function buildWindowsDirReplaceScript() {
     '$stagedZip = $env:HG_STAGED_ZIP',
     '$extractDir = $env:HG_EXTRACT_DIR',
     '$backupDir = $env:HG_BACKUP_DIR',
+    '$backupCommitted = if ($backupDir) { "$backupDir.ok" } else { "" }',
     '$relaunch = $env:HG_RELAUNCH',
     '$scriptSelf = $MyInvocation.MyCommand.Path',
     '$targetExeName = if ($targetExe) { Split-Path -Leaf $targetExe } else { "" }',
@@ -672,6 +673,7 @@ function buildWindowsDirReplaceScript() {
     '  if (-not $stagedZip -or -not (Test-Path -LiteralPath $stagedZip -PathType Leaf)) { exit 1 }',
     '  Remove-PathRetry $extractDir 5',
     '  Remove-PathRetry $backupDir 5',
+    '  Remove-PathRetry $backupCommitted 5',
     '  [System.IO.Directory]::CreateDirectory($extractDir) | Out-Null',
     '  Add-Type -AssemblyName System.IO.Compression.FileSystem',
     '  $extractFull = [System.IO.Path]::GetFullPath($extractDir).TrimEnd("\\")',
@@ -766,10 +768,15 @@ function buildWindowsDirReplaceScript() {
     '        }',
     '      }',
     '    }',
+    '    if ((Test-Path -LiteralPath $backupDir) -and @(Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {',
+    '      Remove-PathRetry $backupDir 5',
+    '    }',
     '    Remove-PathRetry $extractDir 5',
     '    exit 1',
     '  }',
+    '  if ($backupCommitted) { try { [System.IO.File]::WriteAllText($backupCommitted, "ok") } catch {} }',
     '  Remove-PathRetry $backupDir 10',
+    '  if ($backupCommitted -and -not (Test-Path -LiteralPath $backupDir)) { Remove-PathRetry $backupCommitted 5 }',
     '  Remove-PathRetry $extractDir 10',
     '  Remove-PathRetry $stagedZip 10',
     "  if ($relaunch -eq '1') {",
@@ -826,8 +833,10 @@ function buildWindowsDirReplaceCmdScript() {
     'if not exist "%HG_TARGET_DIR%" goto cleanup',
     'set "TAR_EXE=%SystemRoot%\\System32\\tar.exe"',
     'if not exist "%TAR_EXE%" goto cleanup',
+    'set "BACKUP_OK=%HG_BACKUP_DIR%.ok"',
     'if exist "%HG_EXTRACT_DIR%" rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
     'if exist "%HG_BACKUP_DIR%" rd /s /q "%HG_BACKUP_DIR%" >nul 2>nul',
+    'if exist "%BACKUP_OK%" del /f /q "%BACKUP_OK%" >nul 2>nul',
     'mkdir "%HG_EXTRACT_DIR%" >nul 2>nul',
     '"%TAR_EXE%" -xf "%HG_STAGED_ZIP%" -C "%HG_EXTRACT_DIR%" >nul 2>nul',
     'if errorlevel 1 goto fail_clean',
@@ -852,7 +861,9 @@ function buildWindowsDirReplaceCmdScript() {
     'set "FAILED=0"',
     'for /f "delims=" %%I in (\'dir /b "%PAYLOAD_DIR%"\') do call :dispatch_item "%%I"',
     'if not "%FAILED%"=="0" goto rollback',
+    '> "%BACKUP_OK%" echo ok',
     'rd /s /q "%HG_BACKUP_DIR%" >nul 2>nul',
+    'if not exist "%HG_BACKUP_DIR%" del /f /q "%BACKUP_OK%" >nul 2>nul',
     'rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
     'del /f /q "%HG_STAGED_ZIP%" >nul 2>nul',
     'if not "%HG_RELAUNCH%"=="1" goto cleanup',
@@ -908,6 +919,7 @@ function buildWindowsDirReplaceCmdScript() {
     '  for /f "usebackq delims=" %%I in ("%PLACED_LIST%") do call :remove_placed "%%I"',
     ')',
     'for /f "delims=" %%I in (\'dir /b "%HG_BACKUP_DIR%" 2^>nul\') do call :restore_backup "%%I"',
+    'rd "%HG_BACKUP_DIR%" >nul 2>nul',
     ':fail_clean',
     'if exist "%HG_EXTRACT_DIR%" rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
     ':cleanup',
@@ -1096,8 +1108,29 @@ function createWinPortableUpdater({
         try {
           for (const name of fs.readdirSync(writeDir)) {
             if (/^\.hongguo-update-\d+-\d+\.(?:part|new\.exe|new\.zip)$/i.test(name)
-              || /^\.hongguo-update-(?:stage|backup)-\d+-\d+$/i.test(name)) {
+              || /^\.hongguo-update-stage-\d+-\d+$/i.test(name)) {
               cleanupFile(path.join(writeDir, name));
+              continue;
+            }
+            if (/^\.hongguo-update-backup-\d+-\d+$/i.test(name)) {
+              const backupPath = path.join(writeDir, name);
+              const markerPath = `${backupPath}.ok`;
+              let removable = fs.existsSync(markerPath);
+              if (!removable) {
+                try {
+                  removable = fs.statSync(backupPath).isDirectory() && fs.readdirSync(backupPath).length === 0;
+                } catch {}
+              }
+              if (removable) {
+                cleanupFile(backupPath);
+                if (!fs.existsSync(backupPath)) cleanupFile(markerPath);
+              }
+            }
+          }
+          for (const name of fs.readdirSync(writeDir)) {
+            if (/^\.hongguo-update-backup-\d+-\d+\.ok$/i.test(name)) {
+              const backupPath = path.join(writeDir, name.slice(0, -3));
+              if (!fs.existsSync(backupPath)) cleanupFile(path.join(writeDir, name));
             }
           }
         } catch {}

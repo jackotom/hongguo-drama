@@ -33,6 +33,7 @@ let playbackV8Probe = null;
 const V8_EMPTY_COOLDOWN_MS = 60 * 1000;
 const VIDEO_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/';
 const VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
+const SINGLE_TAB_API = 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/video_model/v1/';
 const VIDEO_TAB_API = 'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
 const PLAYER_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1';
 const PRELOAD_API = 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1';
@@ -359,16 +360,72 @@ function videoTabRequest(identity, videoId, routeId = 'video_tab', defaultAuth =
         parsed.hostname = cleanHost;
         apiUrl = checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
     }
+    return tabRequest(identity, videoId, apiUrl, route);
+}
+
+function tabRequest(identity, videoId, apiUrl, route) {
+    const single = apiUrl === SINGLE_TAB_API;
     const signed = signedRoute(apiUrl, {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
             os_version: '12', update_version_code: '74332',
             iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
             video_id: String(videoId), video_id_type: '0', device_level: '1',
-            need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
+            need_all_video_definition: single ? 'true' : '1',
+            need_mp4_align: single ? 'false' : '0', use_os_player: single ? 'false' : '0',
             video_platform: '1024', source: '0', from_video_id: '',
         }, null, route, { method: 'GET', userAgent: buildProfileUserAgent(identity, '74332') });
     return { ...signed, body: null, method: 'GET' };
+}
+
+// Only extend the built-in policy. A custom endpoint or a newer policy owns its route order.
+function canTrySingleEpisode() {
+    const tab = sourcePolicy.route('video_tab');
+    return sourcePolicy.getPolicy().revision <= 1 && tab?.enabled !== false
+        && (!tab?.url || tab.url === VIDEO_TAB_API) && tab?.auth !== 'none';
+}
+
+// Android v0.9.3 returns data.video_model for a single episode (object, JSON or Base64 JSON).
+async function fetchSingleEpisodeModel(identity, vid, deadline, signal, request = requestJson) {
+    throwIfAborted(signal);
+    const route = tabRequest(identity, vid, SINGLE_TAB_API, { auth: 'player' });
+    const fields = ['vid', 'episode_id', 'video_id'];
+    const response = await request(route.url, {
+        method: route.method, headers: route.headers, preserveLargeIntegerFields: fields,
+    }, deadline, signal);
+    throwIfAborted(signal);
+    const data = response?.data;
+    let model = data?.video_model;
+    if (typeof model === 'string') {
+        const text = model.trim();
+        const json = text.startsWith('{') ? text : Buffer.from(text, 'base64').toString('utf8');
+        model = jsonBody(preserveLargeJsonIntegers(json, fields));
+    }
+    for (const row of [response, data, model]) {
+        const businessCode = Number(row?.code || row?.Code || 0);
+        if (businessCode !== 0) {
+            throw Object.assign(new Error('App 接口暂未提供本集播放信息'), {
+                code: 'BUSINESS_REJECTED',
+                businessCode,
+            });
+        }
+        if ([row?.can_play, row?.has_permission].some(flag => /^(false|0)$/i.test(String(flag)))) {
+            throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+        }
+        // Non-numeric video_id is a media identifier, not an episode ID.
+        const rawVideoId = row?.video_id == null ? '' : String(row.video_id).trim();
+        const numericVideoId = /^[1-9]\d*$/.test(rawVideoId) ? rawVideoId : null;
+        if ([row?.vid, row?.episode_id, numericVideoId].some(id => {
+            const text = id == null ? '' : String(id).trim();
+            return text && text !== '0' && text !== vid;
+        })) {
+            throw Object.assign(new Error('返回的分集编号与请求不符'), { code: 'INVALID_RESPONSE' });
+        }
+    }
+    if (!model || typeof model !== 'object' || Array.isArray(model)) {
+        throw Object.assign(new Error('单集播放信息无效'), { code: data?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL' });
+    }
+    return model;
 }
 
 function parseSearchInteger(value) {
@@ -965,7 +1022,10 @@ async function fetchAppPlayUrlFresh(vid, options) {
             successfulRoute = routeCandidate.id;
             break;
         }
-        if (!response || !model) {
+        if (!model && lastError?.code === 'EMPTY_RESPONSE' && canTrySingleEpisode() && Date.now() < deadline) {
+            model = await fetchSingleEpisodeModel(identity, vid, deadline, signal);
+        }
+        if (!model) {
             throw lastError || Object.assign(new Error('App 接口返回空响应（HTTP 200），原因尚未确认'), {
                 code: 'EMPTY_RESPONSE', status: 200, emptyResponse: true,
             });
@@ -1561,4 +1621,4 @@ async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now
     }
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

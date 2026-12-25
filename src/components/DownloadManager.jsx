@@ -35,6 +35,23 @@ const isWaitingRetry = task => task.status === 'failed' && !!task.retryAt;
 const needsManualRetry = task => task.status === 'stopped' || task.status === 'failed' && !isWaitingRetry(task);
 const seriesKey = task => task.hongguoInfo?.series_id != null ? `series:${task.hongguoInfo.series_id}` : `task:${task.id}`;
 const seriesLabel = task => task.hongguoInfo?.series_title || task.title || task.filename || '';
+const UNKNOWN_RESOLUTION_KEY = '__unknown__';
+
+function taskResolutionPixels(task) {
+  const raw = String(task?.actualQuality || '').trim();
+  const match = /^(\d{2,5})p?$/i.exec(raw);
+  const px = match ? Number.parseInt(match[1], 10) : 0;
+  return Number.isFinite(px) && px > 0 ? px : 0;
+}
+
+function taskResolutionKey(task) {
+  const px = taskResolutionPixels(task);
+  return px > 0 ? `${px}p` : UNKNOWN_RESOLUTION_KEY;
+}
+
+function formatResolutionTag(key) {
+  return key && key !== UNKNOWN_RESOLUTION_KEY ? key.toUpperCase() : '';
+}
 
 function sortTasks(list) {
   const key = seriesKey;
@@ -89,6 +106,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergeAsk, setMergeAsk] = useState(false);    // 合并格式选择
   const [page, setPage] = useState(1);
   const [seriesFilter, setSeriesFilter] = useState('');
+  const [qualityFilter, setQualityFilter] = useState('');
   const [orderVersion, setOrderVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [cooldownNow, setCooldownNow] = useState(() => Date.now());
@@ -620,14 +638,42 @@ function DownloadManager({ onNavigate, active = true }) {
       a.label.localeCompare(b.label, 'zh-CN', { numeric:true }));
   }, [tasks]);
   const activeFilter = seriesOptions.some(option => option.key === seriesFilter) ? seriesFilter : '';
-  const scopedTasks = useMemo(() => activeFilter
+  const seriesScopedTasks = useMemo(() => activeFilter
     ? tasks.filter(task => seriesKey(task) === activeFilter) : tasks, [tasks, activeFilter]);
-  const scopedIds = useMemo(() => activeFilter
+  const resolutionOptions = useMemo(() => {
+    const groups = new Map();
+    for (const task of seriesScopedTasks) {
+      const px = taskResolutionPixels(task);
+      const key = px > 0 ? `${px}p` : UNKNOWN_RESOLUTION_KEY;
+      const group = groups.get(key) || { key, px, count: 0 };
+      group.count++;
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => {
+      if (a.px === b.px) return 0;
+      if (a.px === 0) return 1;
+      if (b.px === 0) return -1;
+      return b.px - a.px;
+    });
+  }, [seriesScopedTasks]);
+  const hasKnownResolution = useMemo(
+    () => resolutionOptions.some(option => option.key !== UNKNOWN_RESOLUTION_KEY),
+    [resolutionOptions],
+  );
+  const activeQualityFilter = hasKnownResolution && resolutionOptions.some(option => option.key === qualityFilter)
+    ? qualityFilter : '';
+  const scopedTasks = useMemo(() => activeQualityFilter
+    ? seriesScopedTasks.filter(task => taskResolutionKey(task) === activeQualityFilter)
+    : seriesScopedTasks, [seriesScopedTasks, activeQualityFilter]);
+  const scopedIds = useMemo(() => (activeFilter || activeQualityFilter)
     ? sortedIds.filter(id => {
       const task = taskById.get(id);
-      return !!task && seriesKey(task) === activeFilter;
+      if (!task) return false;
+      if (activeFilter && seriesKey(task) !== activeFilter) return false;
+      if (activeQualityFilter && taskResolutionKey(task) !== activeQualityFilter) return false;
+      return true;
     }) : sortedIds,
-  [sortedIds, taskById, activeFilter]);
+  [sortedIds, taskById, activeFilter, activeQualityFilter]);
   const allSelected = scopedTasks.length > 0 && scopedTasks.every(task => selected.has(task.id));
   const selectAll = () => setSelected(new Set(scopedTasks.map(task => task.id)));
   const pageCount = Math.max(1, Math.ceil(scopedIds.length / PAGE_SIZE));
@@ -913,31 +959,56 @@ function DownloadManager({ onNavigate, active = true }) {
       )}
 
       {loadError && <div className="alert alert-error" role="alert">{t(loadError)}<button className="btn btn-outline btn-sm" onClick={() => refresh(true)}>{t("重新加载")}</button></div>}
-      {seriesOptions.length > 1 && (
-        <div className="dm-series-filter">
-          <label htmlFor="dm-series-select">{t("按剧集查看")}</label>
-          <select id="dm-series-select" className="input-field dm-series-select" value={activeFilter}
-            onChange={(event) => {
-              setSeriesFilter(event.target.value);
-              setSelected(new Set());
-              setPage(1);
-            }}
-            title={t("选择一部剧后，列表、统计和批量重试只作用于该剧；不选则作用于全部")}>
-            <option value="">{t("全部剧集（{0} 项）", [tasks.length])}</option>
-            {seriesOptions.map(option => (
-              <option key={option.key} value={option.key}>
-                {option.label} · {option.count}{option.waiting ? ` · ${t('等待重试')} ${option.waiting}` : ''}{option.failed ? ` · ${t('待重试')} ${option.failed}` : ''}
-              </option>
-            ))}
-          </select>
+      {(seriesOptions.length > 1 || hasKnownResolution) && (
+        <div className="dm-filters">
+          {seriesOptions.length > 1 && (
+            <div className="dm-series-filter">
+              <label htmlFor="dm-series-select">{t("按剧集查看")}</label>
+              <select id="dm-series-select" className="input-field dm-series-select" value={activeFilter}
+                onChange={(event) => {
+                  setSeriesFilter(event.target.value);
+                  setSelected(new Set());
+                  setPage(1);
+                }}
+                title={t("选择一部剧后，列表、统计和批量重试只作用于该剧；不选则作用于全部")}>
+                <option value="">{t("全部剧集（{0} 项）", [tasks.length])}</option>
+                {seriesOptions.map(option => (
+                  <option key={option.key} value={option.key}>
+                    {option.label} · {option.count}{option.waiting ? ` · ${t('等待重试')} ${option.waiting}` : ''}{option.failed ? ` · ${t('待重试')} ${option.failed}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {hasKnownResolution && (
+            <div className="dm-series-filter dm-quality-filter">
+              <label htmlFor="dm-quality-select">{t("按分辨率查看")}</label>
+              <select id="dm-quality-select" className="input-field dm-quality-select" value={activeQualityFilter}
+                onChange={(event) => {
+                  setQualityFilter(event.target.value);
+                  setSelected(new Set());
+                  setPage(1);
+                }}
+                title={t("选择分辨率后，列表、统计和批量操作只作用于该分辨率；不选则作用于全部")}>
+                <option value="">{t("全部分辨率（{0} 项）", [seriesScopedTasks.length])}</option>
+                {resolutionOptions.map(option => (
+                  <option key={option.key} value={option.key}>
+                    {option.key === UNKNOWN_RESOLUTION_KEY ? t("未记录分辨率") : formatResolutionTag(option.key)} · {option.count}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       )}
       {scopedTasks.length > 0 && <div className="dm-pagination">
         <div className="dm-selection-summary">
           <button className="btn btn-outline btn-sm" onClick={allSelected ? clearSelection : selectAll}
-            title={activeFilter
-              ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
-              : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
+            title={activeQualityFilter
+              ? t(allSelected ? '取消当前筛选的分页选择' : '选中当前筛选的 {0} 项，包含其他分页', [scopedTasks.length])
+              : activeFilter
+                ? t(allSelected ? '取消当前剧的分页选择' : '选中当前剧 {0} 项，包含其他分页', [scopedTasks.length])
+                : t(allSelected ? '取消所有分页中的选择' : '选中全部 {0} 项，包含其他分页', [scopedTasks.length])}>
             <CheckSquare size={15} />{t(allSelected ? '取消全选' : '全选')}
           </button>
           <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
@@ -968,6 +1039,8 @@ function DownloadManager({ onNavigate, active = true }) {
             const canStop = task.status === 'downloading' || task.status === 'pending' || waitingRetry;
             const canRetry = task.status === 'failed' || task.status === 'stopped';
             const pct = task.progress || 0;
+            const resolutionPx = taskResolutionPixels(task);
+            const resolutionLabel = resolutionPx > 0 ? `${resolutionPx}P` : '';
             return (
               <div key={task.id} className={`dm-task ${isSel ? 'selected' : ''}`} onClick={() => toggleSelect(task.id)}>
                 <input className="dm-task-select" type="checkbox" aria-label={t(`选择 ${task.title || task.filename}`)} checked={isSel} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(task.id)} />
@@ -982,6 +1055,14 @@ function DownloadManager({ onNavigate, active = true }) {
                   <div className="dm-task-title">{(task.title || task.filename)}</div>
                   <div className="dm-task-meta">
                     <span className={`status-tag status-${waitingRetry ? 'pending' : task.status}`}>{t(waitingRetry ? '等待重试' : STATUS_TEXT[task.status] || task.status)}</span>
+                    {resolutionLabel && (
+                      <span
+                        className={`dm-quality-tag${resolutionPx >= 1080 ? ' is-hd' : resolutionPx <= 540 ? ' is-low' : ' is-mid'}`}
+                        title={t("实测分辨率：{0}", [resolutionLabel])}
+                      >
+                        {resolutionLabel}
+                      </span>
+                    )}
                     {waitingRetry && <span className="dm-size">{t("自动重试 ")}{t(task.sourceRetries)}/{t(task.sourceRetryLimit || 3)} · {t(new Date(task.retryAt).toLocaleTimeString(getLanguage(), { hour12: false }))}{t(" 后排队")}</span>}
                     {task.status === 'downloading' && task.totalBytes > 0 && (
                       <span className="dm-size">{t(fmtBytes(task.receivedBytes))} / {t(fmtBytes(task.totalBytes))}</span>

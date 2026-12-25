@@ -63,8 +63,71 @@
       </section>
 
       <section id="view-tasks" aria-labelledby="tasks-title" hidden>
-        <div class="section-heading"><div><h1 id="tasks-title">下载任务</h1><p>勾选同一部剧已完成的分集，按集号顺序合并。</p></div><button id="refresh-tasks" type="button">刷新</button></div>
-        <div class="task-toolbar"><label for="task-filter">显示</label><select id="task-filter"><option value="all">全部任务</option><option value="active">进行中</option><option value="completed">已完成</option><option value="failed">需要处理</option></select><button id="merge" class="primary" type="button" disabled>合并已选分集（0）</button></div>
+        <div class="section-heading tasks-heading">
+          <div>
+            <h1 id="tasks-title">下载任务</h1>
+            <p>按状态和剧集筛选，勾选已完成分集后合并。</p>
+          </div>
+          <div class="queue-controls" aria-label="全局队列控制">
+            <span id="queue-badge" class="queue-badge" hidden>队列已暂停</span>
+            <button id="pause-all" type="button" title="暂停所有剧集的等待和进行中任务">暂停队列</button>
+            <button id="resume-all" type="button" class="primary" hidden title="恢复所有已暂停任务并继续队列">继续队列</button>
+            <button id="cancel-all" type="button" title="取消所有剧集的等待、进行中和已暂停任务，保留已完成视频">取消进行中</button>
+            <button id="refresh-tasks" type="button" class="quiet">刷新</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div id="status-tabs" class="status-tabs" role="tablist" aria-label="按任务状态筛选">
+            <button type="button" role="tab" data-filter="all" aria-selected="true">全部 <span class="tab-count" data-count="all">0</span></button>
+            <button type="button" role="tab" data-filter="active" aria-selected="false">进行中 <span class="tab-count" data-count="active">0</span></button>
+            <button type="button" role="tab" data-filter="completed" aria-selected="false">已完成 <span class="tab-count" data-count="completed">0</span></button>
+            <button type="button" role="tab" data-filter="failed" aria-selected="false">需处理 <span class="tab-count" data-count="failed">0</span></button>
+            <button type="button" role="tab" data-filter="archived" aria-selected="false">已移除 <span class="tab-count" data-count="archived">0</span></button>
+          </div>
+          <div class="series-picker">
+            <label for="series-filter">剧集</label>
+            <select id="series-filter"><option value="">全部剧集</option></select>
+          </div>
+        </div>
+
+        <div id="action-bar-normal" class="action-bar">
+          <div class="action-group">
+            <button id="select-completed" type="button">全选已完成</button>
+            <button id="clear-merge-selection" type="button" class="quiet" hidden>清空勾选</button>
+            <span id="action-divider-left" class="action-divider" aria-hidden="true"></span>
+            <button id="retry-failed-series" type="button">批量重试</button>
+          </div>
+          <div class="action-group action-group-end">
+            <details id="more-actions" class="more-menu">
+              <summary>更多操作</summary>
+              <div class="more-menu-panel">
+                <button id="archive-filtered" type="button" class="menu-item">
+                  <span class="menu-item-title">移除当前已结束记录</span>
+                  <span id="archive-filtered-hint" class="menu-item-desc">仅隐藏记录，保留 NAS 视频文件</span>
+                </button>
+                <button id="recover-files" type="button" class="menu-item">
+                  <span class="menu-item-title">扫描 NAS 保留视频</span>
+                  <span class="menu-item-desc">重新登记未记录的本地剧集与合并文件</span>
+                </button>
+              </div>
+            </details>
+            <span id="action-divider-right" class="action-divider" aria-hidden="true"></span>
+            <button id="delete-selected" type="button" class="danger-outline" hidden>删除已选</button>
+            <button id="merge" class="primary" type="button" disabled>合并已选（0）</button>
+          </div>
+        </div>
+
+        <div id="action-bar-archived" class="action-bar" hidden>
+          <div class="action-group">
+            <button id="restore-filtered" type="button" class="primary">批量恢复当前记录</button>
+            <button id="purge-filtered" type="button" class="danger-outline">彻底移除当前记录</button>
+            <button id="recover-files-archived" type="button">扫描保留视频</button>
+          </div>
+          <span id="archived-hint" class="hint">已移除的记录仍保留 NAS 视频文件；可批量恢复或彻底移除记录。</span>
+        </div>
+
+        <p id="recovery-status" role="status" class="hint" hidden></p>
         <p id="tasks-status" role="status" class="hint"></p>
         <div id="tasks" class="tasks"></div>
         <p class="hint">取消只停止当前任务，保留已完成文件。合并保留原分集；输出位置见任务详情。</p>
@@ -72,27 +135,77 @@
 
       <section id="view-api" class="api-page" aria-labelledby="api-title" hidden>
         <h1 id="api-title">API 使用</h1>
-        <p>让脚本与 NAS 自动化调用相同功能。所有请求都需要访问令牌。</p>
-        <h2>连接与鉴权</h2>
-        <p>服务地址：<code id="api-origin"></code>。在请求头添加 <code>Authorization: Bearer &lt;访问令牌&gt;</code>，JSON 请求添加 <code>Content-Type: application/json</code>。</p>
-        <p>令牌等同管理权限，请通过可信局域网或 HTTPS 访问；不要把令牌放进链接。</p>
+        <p>让脚本与 NAS 自动化调用相同功能。</p>
+        <h2>连接</h2>
+        <p>服务地址：<code id="api-origin"></code>。所有接口都需要 <code>Authorization: Bearer &lt;HONGGUO_TOKEN&gt;</code>；JSON 请求添加 <code>Content-Type: application/json</code>。</p>
+        <p>访问令牌具有管理任务和读取文件权限，仅限可信网络使用，不要放进分享链接或日志。</p>
         <pre><code id="api-example"></code></pre>
         <h2>接口速查</h2>
         <div class="table-scroll"><table><thead><tr><th>方法与路径</th><th>用途 / 请求正文</th></tr></thead><tbody>
-          <tr><td><code>GET /api/status</code></td><td>验证令牌、查看下载目录与版本</td></tr>
+          <tr><td><code>GET /api/status</code></td><td>查看下载目录与版本</td></tr>
           <tr><td><code>GET /api/search?q=剧名&amp;page=1</code></td><td>搜索，结果位于 <code>results</code></td></tr>
           <tr><td><code>GET /api/series/:seriesId</code></td><td>剧集详情，<code>series.episodes</code> 提供分集 <code>vid</code></td></tr>
           <tr><td><code>POST /api/downloads</code></td><td><code>{"seriesId":"剧集ID","episodeIds":["分集vid"],"quality":"auto"}</code></td></tr>
           <tr><td><code>GET /api/tasks</code></td><td>下载与合并状态，结果位于 <code>tasks</code></td></tr>
           <tr><td><code>POST /api/tasks/:id/retry</code></td><td>重试失败、取消或中断的任务，正文 <code>{}</code></td></tr>
           <tr><td><code>POST /api/tasks/:id/cancel</code></td><td>取消等待或运行中的任务，正文 <code>{}</code></td></tr>
-          <tr><td><code>POST /api/merge</code></td><td><code>{"taskIds":["下载任务ID1","下载任务ID2"]}</code>，至少两个同剧已完成分集</td></tr>
-          <tr><td><code>GET /api/files/:taskId</code></td><td>获取已登记的完成文件，仍需鉴权；也可直接从 NAS 挂载目录读取</td></tr>
+          <tr><td><code>POST /api/merge/preview</code></td><td>提交 <code>{"taskIds":[...]}</code> 预览缺集和已有合并</td></tr>
+          <tr><td><code>POST /api/merge/batch</code></td><td>提交 <code>{"taskIds":[...],"repeatCompleted":false,"compatible":false}</code>，按剧集分别合并（默认无损优先；设为 <code>true</code> 强制转 H.264）</td></tr>
+          <tr><td><code>POST /api/merge</code></td><td>单剧合并；有缺集时须显式传入 <code>confirmIncomplete:true</code>，可选 <code>compatible</code></td></tr>
+          <tr><td><code>GET /api/files/:taskId</code></td><td>获取已登记的完成文件；也可直接从 NAS 挂载目录读取</td></tr>
         </tbody></table></div>
         <p class="hint">画质支持 <code>auto</code>、<code>1080p</code>、<code>720p</code>、<code>540p</code>、<code>360p</code>。接口返回 <code>success</code>；失败原因位于 <code>error</code>。本服务仅提供红果来源，不提供账号登录与在线播放。</p>
       </section>
     </main>
     <footer>红果短剧 · <span id="version"></span><span id="download-root"></span></footer>
   </div>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form id="delete-form">
+      <h2 id="delete-title">删除任务</h2>
+      <p id="delete-description"></p>
+      <label><input id="delete-file" type="checkbox"> <span id="delete-file-label">同时删除对应的 NAS 视频文件</span></label>
+      <p id="delete-hint" class="hint">默认仅移除记录并保留视频，可在“已移除”标签恢复。勾选后，视频文件将从 NAS 永久删除。</p>
+      <div id="delete-progress-wrap" class="delete-progress-wrap" hidden>
+        <p id="delete-progress-text" class="hint" role="status"></p>
+        <progress id="delete-progress-bar" max="100" value="0"></progress>
+      </div>
+      <div class="task-toolbar"><button id="delete-cancel" type="button">取消</button><button id="delete-confirm" class="primary" type="submit">确认删除</button></div>
+    </form>
+  </dialog>
+  <dialog id="retry-dialog" aria-labelledby="retry-title">
+    <form id="retry-form">
+      <h2 id="retry-title">批量重试下载</h2>
+      <p id="retry-description"></p>
+      <label><input type="checkbox" name="retry-status" value="failed" checked> 失败</label>
+      <label><input type="checkbox" name="retry-status" value="interrupted" checked> 已中断</label>
+      <label><input type="checkbox" name="retry-status" value="cancelled"> 已取消</label>
+      <p class="hint">只重试所选状态的下载任务，已暂停的任务请使用“继续队列”。</p>
+      <p id="retry-error" class="error" role="alert" hidden></p>
+      <div class="task-toolbar"><button id="retry-cancel" type="button">取消</button><button id="retry-confirm" class="primary" type="submit">确认重试</button></div>
+    </form>
+  </dialog>
+  <dialog id="merge-dialog" aria-labelledby="merge-dialog-title">
+    <form id="merge-form">
+      <h2 id="merge-dialog-title">确认合并分集</h2>
+      <div id="merge-preview-list" class="merge-preview-list"></div>
+      <fieldset class="merge-mode-fieldset">
+        <legend>合并方式</legend>
+        <label class="merge-mode-option">
+          <input type="radio" name="merge-mode" value="fast" checked>
+          <span><strong>极速无损优先（推荐）</strong><small>同编码（含 HEVC）直接无损拼接，秒级～分钟级完成；飞牛影视、手机、电视均原生支持。</small></span>
+        </label>
+        <label class="merge-mode-option">
+          <input type="radio" name="merge-mode" value="compatible">
+          <span><strong>兼容模式（强制转 H.264）</strong><small>所有 HEVC 分集转为 H.264，耗时较长；仅老旧播放器无法解码 HEVC 时选择。</small></span>
+        </label>
+      </fieldset>
+      <label id="merge-repeat-wrap" class="merge-repeat-option" hidden>
+        <input id="merge-repeat" type="checkbox">
+        <span>重新生成已完成的相同合并（不勾选则保留已有文件）</span>
+      </label>
+      <p id="merge-dialog-error" class="error" role="alert" hidden></p>
+      <div class="task-toolbar"><button id="merge-cancel" type="button">取消</button><button id="merge-confirm" class="primary" type="submit">开始合并</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -406,3 +406,102 @@ test('source policy updates apply immediately to race order, fields, auth and ca
   }
 });
 
+
+test('race uses one single-episode fallback only after every planned request returned empty', async () => {
+  const singlePath = '/reading/bookapi/video_tab/video_model/v1/';
+  const run = async (refuse = false) => {
+    const calls = [];
+    let regSeq = 0;
+    const race = createAppRaceSource({
+      registerPacingMs: 0,
+      registerDevice: async () => {
+        regSeq += 1;
+        return { device_id: String(1000 + regSeq), iid: String(2000 + regSeq), cdid: 'fixture' };
+      },
+      requestJson: async (url, options, deadline) => {
+        const parsed = new URL(url);
+        calls.push({ path: parsed.pathname, deviceId: parsed.searchParams.get('device_id'), deadline });
+        if (parsed.pathname === singlePath) return { code: 0, data: { video_model: JSON.stringify({ vid: '101' }) } };
+        if (refuse && calls.length === 1) return { code: 403 };
+        throw Object.assign(new Error('empty'), { code: 'EMPTY_RESPONSE' });
+      },
+      resolveAppPlayModel: async model => ({ url: 'https://example.com/' + model.vid }),
+    });
+    const fetch = race.fetchAppRacePlayUrl('101');
+    if (refuse || sourcePolicy.getPolicy().revision > 1) {
+      await assert.rejects(fetch);
+      assert.equal(calls.some(call => call.path === singlePath), false);
+    } else {
+      const result = await fetch;
+      assert.equal(result.url, 'https://example.com/101');
+      assert.equal(result.raceRoute, 'single_tab');
+      assert.equal(calls.length, 4);
+      assert.equal(calls.at(-1).path, singlePath);
+      assert.equal(calls.at(-1).deadline, calls[0].deadline);
+      assert.equal(calls.at(-1).deviceId, calls[1].deviceId, 'should prefer non-video_tab device not marked bad');
+    }
+  };
+  await run();
+  await run(true);
+  try {
+    sourcePolicy.setPolicy({ revision: 2, routes: [{ id: 'video_tab', enabled: false }] });
+    await run();
+  } finally { sourcePolicy.setPolicy(null); }
+});
+
+test('single-episode fallback caches current vid and short-circuits next episodes without draining device pool', async () => {
+  const singlePath = '/reading/bookapi/video_tab/video_model/v1/';
+  const calls = [];
+  let registrations = 0;
+  let singleShouldFail = false;
+  let currentNow = 100000;
+  const race = createAppRaceSource({
+    now: () => currentNow,
+    registerPacingMs: 0,
+    routeCooldownMs: 60000,
+    registerDevice: async () => {
+      registrations += 1;
+      return { device_id: String(2000 + registrations), iid: String(3000 + registrations), cdid: 'fixture' };
+    },
+    requestJson: async (url) => {
+      const parsed = new URL(url);
+      const vid = parsed.searchParams.get('video_id') || 'unknown';
+      calls.push({ path: parsed.pathname, vid });
+      if (parsed.pathname === singlePath) {
+        if (singleShouldFail) throw Object.assign(new Error('empty'), { code: 'EMPTY_RESPONSE' });
+        return { code: 0, data: { video_model: JSON.stringify({ vid }) } };
+      }
+      throw Object.assign(new Error('empty'), { code: 'EMPTY_RESPONSE' });
+    },
+    resolveAppPlayModel: async model => ({ url: 'https://example.com/' + model.vid }),
+  });
+
+  // First episode probes 3 normal routes, then recovers on single_tab.
+  const ep1 = await race.fetchAppRacePlayUrl('101');
+  assert.equal(ep1.raceRoute, 'single_tab');
+  assert.equal(calls.length, 4);
+  const regsAfterEp1 = registrations;
+
+  // Re-fetching ep1 hits model cache with zero network calls.
+  const ep1Cached = await race.fetchAppRacePlayUrl('101');
+  assert.equal(ep1Cached.raceBatchHit, true);
+  assert.equal(calls.length, 4);
+
+  // Subsequent episodes within cooldown go straight to single_tab without 3 empty probes or device churn.
+  for (const nextVid of ['102', '103', '104']) {
+    const before = calls.length;
+    const res = await race.fetchAppRacePlayUrl(nextVid);
+    assert.equal(res.raceRoute, 'single_tab');
+    assert.equal(res.url, 'https://example.com/' + nextVid);
+    assert.equal(calls.length - before, 1, 'should issue only 1 single_tab call during cooldown');
+    assert.equal(calls.at(-1).path, singlePath);
+  }
+  assert.equal(registrations, regsAfterEp1, 'device pool should stay healthy with no extra registrations');
+
+  // Once cooldown expires, normal probing resumes.
+  currentNow += 61000;
+  const beforeExpiry = calls.length;
+  const ep5 = await race.fetchAppRacePlayUrl('105');
+  assert.equal(ep5.raceRoute, 'single_tab');
+  assert.equal(calls.length - beforeExpiry, 4);
+});

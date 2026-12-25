@@ -5,7 +5,7 @@ const { DOWNLOAD_QUALITY_OPTIONS } = require('../src/native/download-quality');
 
 const ID = /^[a-f0-9-]{36}$/;
 const SERIES = /^\d{1,30}$/;
-const statuses = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
+const statuses = new Set(['queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'interrupted']);
 function fail(message, status = 400, code) { const error = Object.assign(new Error(message), { status }); if (code) error.code = code; return error; }
 function safeError(error) {
   if (error?.code === 'ENOSPC') return '存储空间不足';
@@ -32,10 +32,13 @@ class Storage {
     this.rootStat = fs.statSync(this.root); this.dataStat = fs.statSync(this.dataRoot);
     this.stateFile = path.join(this.dataRoot, 'tasks.json');
     this.tasks = [];
+    this.queuePaused = false;
     if (fs.existsSync(this.stateFile)) {
       if (!fs.lstatSync(this.stateFile).isFile() || fs.lstatSync(this.stateFile).isSymbolicLink() || fs.statSync(this.stateFile).size > 32 * 1024 * 1024) throw fail('任务记录文件无效');
       let state; try { state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch { throw fail('任务记录损坏，已停止启动以保护记录'); }
       if (state.version !== 1 || !Array.isArray(state.tasks) || state.tasks.length > 10000) throw fail('任务记录损坏，已停止启动以保护记录');
+      if (state.queuePaused !== undefined && typeof state.queuePaused !== 'boolean') throw fail('队列状态无效');
+      this.queuePaused = state.queuePaused === true;
       const seen = new Set();
       for (const task of state.tasks) {
         if (!ID.test(task.id) || seen.has(task.id) || !SERIES.test(task.seriesId) || !['download', 'merge'].includes(task.type) || !statuses.has(task.status)) throw fail('任务记录损坏');
@@ -159,7 +162,9 @@ class Storage {
   }
   publicTask(task, verifiedFile = '') {
     const { id, type, seriesId, seriesTitle, episodeTitle, episodeIndex, status, progress, error, createdAt, updatedAt, quality } = task;
-    return { id, type, seriesId, seriesTitle, episodeTitle, episodeIndex, status, progress, error, createdAt, updatedAt, quality,
+    return { id, type, seriesId, seriesTitle, episodeTitle, episodeIndex, status, progress, error, createdAt, updatedAt, quality, archived: task.archived === true,
+      ...(type === 'merge' ? { taskIds: task.taskIds, compatible: task.compatible === true, recoveredWithoutInputs: task.recoveredWithoutInputs === true, mergeMethod: task.mergeMethod || '', mergeEncoder: task.mergeEncoder || '', mergeDecoder: task.mergeDecoder || '', mergeStage: task.mergeStage || '', mergeWarning: task.mergeWarning || '', mergeSpeed: Number(task.mergeSpeed) || 0, mergeEtaSeconds: task.mergeEtaSeconds ?? null } : {}),
+      ...(type === 'download' && task.episodeTotal ? { episodeTotal: task.episodeTotal } : {}),
       ...(status === 'completed' ? { file: path.relative(this.root, verifiedFile || this.artifact(task).file) } : {}) };
   }
   save() {
@@ -174,7 +179,7 @@ class Storage {
     const temporary = `${this.stateFile}.${crypto.randomUUID()}.tmp`;
     const fd = fs.openSync(temporary, 'wx', 0o600);
     try {
-      try { fs.writeFileSync(fd, JSON.stringify({ version: 1, tasks: this.tasks })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      try { fs.writeFileSync(fd, JSON.stringify({ version: 1, queuePaused: this.queuePaused, tasks: this.tasks })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(temporary, this.stateFile);
     } catch (error) {
       try { fs.unlinkSync(temporary); } catch {}
@@ -183,7 +188,82 @@ class Storage {
     const dir = fs.openSync(this.dataRoot, 'r');
     try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
   }
-  add(tasks) { if (this.tasks.length + tasks.length > 10000) throw fail('任务已达上限，请备份后维护任务库', 409); this.tasks.push(...tasks); try { this.save(); } catch (error) { this.tasks.splice(-tasks.length); throw error; } }
+  add(tasks) {
+    const existingIds = new Set(this.tasks.map(item => item.id));
+    const unique = [];
+    for (const task of tasks) {
+      if (!existingIds.has(task.id)) { existingIds.add(task.id); unique.push(task); }
+    }
+    if (!unique.length) return;
+    if (this.tasks.length + unique.length > 10000) throw fail('任务已达上限，请备份后维护任务库', 409);
+    this.tasks.push(...unique);
+    try { this.save(); } catch (error) { this.tasks.splice(-unique.length); throw error; }
+  }
+  addAndRestore(tasks, restoreTasks) {
+    const existingIds = new Set(this.tasks.map(item => item.id));
+    const unique = [];
+    for (const task of tasks) {
+      if (!existingIds.has(task.id)) { existingIds.add(task.id); unique.push(task); }
+    }
+    if (this.tasks.length + unique.length > 10000) throw fail('任务已达上限，请备份后维护任务库', 409);
+    const old = restoreTasks.map(task => [task, { ...task }]);
+    this.tasks.push(...unique);
+    for (const task of restoreTasks) Object.assign(task, { archived: false, updatedAt: new Date().toISOString() });
+    try { this.save(); } catch (error) {
+      if (unique.length) this.tasks.splice(-unique.length);
+      for (const [task, value] of old) { for (const key of Object.keys(task)) delete task[key]; Object.assign(task, value); }
+      throw error;
+    }
+  }
+  remove(task) {
+    const index = this.tasks.indexOf(task); if (index < 0) throw fail('任务不存在', 404);
+    this.tasks.splice(index, 1); try { this.save(); } catch (error) { this.tasks.splice(index, 0, task); throw error; }
+    return index;
+  }
+  removeMany(targets) {
+    if (!targets.length) return 0;
+    const set = new Set(targets);
+    const prev = [...this.tasks];
+    this.tasks = this.tasks.filter(task => !set.has(task));
+    const removed = prev.length - this.tasks.length;
+    try { this.save(); } catch (error) { this.tasks = prev; throw error; }
+    return removed;
+  }
+  restoreMany(tasks) {
+    if (!tasks.length) return;
+    const prev = [...this.tasks];
+    const existingIds = new Set(this.tasks.map(item => item.id));
+    for (const task of tasks) {
+      if (!existingIds.has(task.id)) { existingIds.add(task.id); this.tasks.push(task); }
+    }
+    if (this.tasks.length === prev.length) return;
+    try { this.save(); } catch (error) { this.tasks = prev; throw error; }
+  }
+  restore(task, index) {
+    if (this.tasks.some(item => item.id === task.id)) return;
+    const at = Math.max(0, Math.min(index, this.tasks.length));
+    this.tasks.splice(at, 0, task);
+    try { this.save(); } catch (error) { this.tasks.splice(at, 1); throw error; }
+  }
+  bulkStatus(tasks, status, error = '', queuePaused = this.queuePaused) {
+    if (!tasks.length && queuePaused === this.queuePaused) return;
+    const before = tasks.map(task => [task, { ...task }]);
+    const beforePaused = this.queuePaused; this.queuePaused = queuePaused;
+    for (const task of tasks) Object.assign(task, { status, error, progress: 0, updatedAt: new Date().toISOString() });
+    try { this.save(); } catch (failure) {
+      this.queuePaused = beforePaused;
+      for (const [task, old] of before) { for (const key of Object.keys(task)) delete task[key]; Object.assign(task, old); }
+      throw failure;
+    }
+  }
+  archiveMany(tasks, archived) {
+    const before = tasks.map(task => [task, { ...task }]);
+    for (const task of tasks) Object.assign(task, { archived, updatedAt: new Date().toISOString() });
+    try { this.save(); } catch (failure) {
+      for (const [task, old] of before) { for (const key of Object.keys(task)) delete task[key]; Object.assign(task, old); }
+      throw failure;
+    }
+  }
   update(task, changes) { const old = { ...task }; Object.assign(task, changes, { updatedAt: new Date().toISOString() }); try { this.save(); } catch (error) { Object.assign(task, old); throw error; } }
   get(id) { const task = this.tasks.find(item => item.id === id); if (!task) throw fail('任务不存在', 404); return task; }
 }

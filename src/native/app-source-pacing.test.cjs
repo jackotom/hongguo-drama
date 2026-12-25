@@ -272,7 +272,7 @@ test('empty current routes stop after one probe plus one bounded fallback pass',
     assert.equal(settled.timeout, undefined, JSON.stringify({ calls: f.calls.length, liveTimers: f.liveTimers().length }));
     assert.equal(settled.error.code, 'EMPTY_RESPONSE');
     assert.equal(f.registrations.length, 2, 'the SDK-unavailable fallback gets no repeated route rounds');
-    assert.equal(f.calls.length, 15);
+    assert.equal(f.calls.length, 16);
     assert.deepEqual(f.calls.map(config => new URL(config.url).pathname), [
         '/reading/bookapi/video_tab/multi_video_model/v1/',
         '/reading/bookapi/video_tab/multi_video_model/v1/',
@@ -289,6 +289,7 @@ test('empty current routes stop after one probe plus one bounded fallback pass',
         '/novel/player/video_model/v1/',
         '/novel/player/multi_video_model/v1/',
         '/novel/player/multi_video_model/v1/',
+        '/reading/bookapi/video_tab/video_model/v1/',
     ]);
 });
 

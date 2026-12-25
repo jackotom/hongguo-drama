@@ -9,12 +9,17 @@ const { webMediaRequestOptions } = require('../src/native/web-media-guard');
 const { meetsDownloadQuality } = require('../src/native/download-quality');
 const { readMergeInfo } = require('../src/native/merge-plan');
 const { runMerge, stopMergeChildren, publishMergedOutput } = require('../src/native/merge-runner');
+const { pickHardwareEncoder } = require('../src/native/hardware-encoder');
 const { convertBytevc2 } = require('../src/native/bytevc2');
 const { fail, numericId } = require('./storage.cjs');
 const { throwIfAborted } = require('../src/native/request-signal');
 const { localMediaEnv } = require('../src/native/child-env');
 const MAX_BYTES = 1024 * 1024 * 1024;
 const tools = { ffmpeg: process.env.FFMPEG_PATH || '/usr/local/bin/ffmpeg', ffprobe: process.env.FFPROBE_PATH || '/usr/local/bin/ffprobe', librempeg: process.env.LIBREMPEG_PATH || '/usr/local/bin/librempeg' };
+let cachedMergeEncoder = null;
+function defaultMergeCompatible() {
+  return /^(?:1|true|yes|on)$/i.test(String(process.env.HONGGUO_MERGE_COMPATIBLE || '').trim());
+}
 function run(executable, args, signal, timeout = 60000) {
   return new Promise((resolve, reject) => execFile(executable, args, { signal, timeout, maxBuffer: 4 * 1024 * 1024, env: localMediaEnv() }, (error, stdout, stderr) => {
     if (error) reject(fail(signal?.aborted ? '任务已取消' : `媒体工具执行失败（${typeof error.code === 'number' ? error.code : error.code || '未知'}）`));
@@ -109,13 +114,43 @@ async function merge(task, store, signal, update) {
   const job = { ...task, output: path.join(staging, 'merged.mp4'), startTime: Date.now(), totalBytes: ordered.reduce((sum, item) => sum + fs.statSync(item.path).size, 0) };
   const abort = () => { job.cancelled = true; stopMergeChildren(job); };
   signal.addEventListener('abort', abort, { once: true });
+  const compatible = task.compatible === true;
+  const mergeDetails = (final = false) => ({
+    mergeMethod: job.method || '',
+    mergeEncoder: job.encoder || (job.method === '无损快速合并' ? 'copy' : ''),
+    mergeDecoder: job.decoder || '',
+    mergeStage: final ? '合并完成' : (job.stageText || ''),
+    mergeWarning: job.codecWarning || '',
+    mergeSpeed: final ? 0 : (Number.isFinite(Number(job.speed)) ? Number(job.speed) : 0),
+    mergeEtaSeconds: final ? 0 : (Number.isFinite(Number(job.etaSeconds)) ? Number(job.etaSeconds) : null),
+  });
+  const pickEncoder = async (executable) => {
+    if (/^(?:0|false|no|off)$/i.test(String(process.env.HONGGUO_MERGE_HWACCEL || '').trim())) return 'libx264';
+    if (cachedMergeEncoder?.executable === executable) return cachedMergeEncoder.encoder;
+    try {
+      const picked = await pickHardwareEncoder({ executable, input: ordered[0].path, signal });
+      const encoder = picked?.encoder || 'libx264';
+      cachedMergeEncoder = { executable, encoder };
+      return encoder;
+    } catch (error) {
+      if (signal?.aborted || error?.code === 'ERR_CANCELED') throw error;
+      if (error?.code !== 'HARDWARE_PROBE_INPUT_FAILED') {
+        cachedMergeEncoder = { executable, encoder: 'libx264' };
+      }
+      return 'libx264';
+    }
+  };
   try {
     signal.throwIfAborted();
-    await runMerge({ task: job, ordered, outDir: store.directory(task), ffmpegPath: tools.ffmpeg, ffprobePath: tools.ffprobe, precheckedInfos: infos,
-      probe, pickEncoder: async () => 'libx264', compatible: true, update: () => update(Math.min(98, job.progress || 0)) });
+    await runMerge({
+      task: job, ordered, outDir: store.directory(task), ffmpegPath: tools.ffmpeg, ffprobePath: tools.ffprobe, precheckedInfos: infos,
+      probe, pickEncoder, onEncoderFallback: () => { cachedMergeEncoder = { executable: tools.ffmpeg, encoder: 'libx264' }; },
+      compatible, update: () => update(Math.min(98, job.progress || 0), mergeDetails()),
+    });
     await verify(job.output, 'auto', signal, duration);
     signal.throwIfAborted(); store.output(task);
     publishMergedOutput(job.output, output);
+    if (!signal.aborted && task.status === 'running') Object.assign(task, mergeDetails(true));
   } finally { signal.removeEventListener('abort', abort); fs.rmSync(staging, { recursive: true, force: true }); }
 }
-module.exports = { series, download, merge, verify, mediaGuard, tools };
+module.exports = { series, download, merge, verify, mediaGuard, tools, defaultMergeCompatible };

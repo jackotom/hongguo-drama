@@ -259,6 +259,7 @@ function createAppRaceSource({
   });
   let winningRouteKind = '';
   let winningRouteHits = 0;
+  let singleTabPreferUntil = 0;
   let policyRevision = sourcePolicy.getPolicy().revision;
   const routeCooldownUntil = new Map();
   const modelCache = new Map();
@@ -271,6 +272,7 @@ function createAppRaceSource({
     policyRevision = revision;
     winningRouteKind = '';
     winningRouteHits = 0;
+    singleTabPreferUntil = 0;
     routeCooldownUntil.clear();
     modelCache.clear();
     inFlightBatch.clear();
@@ -425,7 +427,14 @@ function createAppRaceSource({
         { method: route.method, headers: route.headers, data: route.body },
         deadline,
         waveSignal,
-      );
+      ).catch(error => {
+        // Record only an empty model request, never a registration, media or permission failure.
+        if (error.code === 'EMPTY_RESPONSE') {
+          candidate.emptyIdentity = identity;
+          candidate.emptySlotIndex = slotIndex;
+        }
+        throw error;
+      });
       throwIfAborted(waveSignal);
       const businessCode = Number(response?.Code || response?.code || 0);
       if (businessCode !== 0) {
@@ -555,7 +564,29 @@ function createAppRaceSource({
     const batchList = Array.isArray(options.batchVids)
       ? [...new Set([vid, ...options.batchVids.map(v => String(v || '').trim()).filter(v => /^\d{1,30}$/.test(v))])].slice(0, 8)
       : [vid];
-    const plan = pickPlan(batchList.length > 1, activeRouteKinds());
+    const activeKinds = activeRouteKinds();
+    if (useDynamicPolicy && singleTabPreferUntil > now() && appSource.canTrySingleEpisode() && now() < deadline) {
+      try {
+        const { slotIndex, identity } = await devicePool.acquire({ signal: outerSignal });
+        try {
+          const model = await appSource.fetchSingleEpisodeModel(identity, vid, deadline, outerSignal, requestJson);
+          const parsed = await resolveAppPlayModel(model, vid, { ...options, sourceProvider: 'app_race' }, deadline, outerSignal);
+          throwIfAborted(outerSignal);
+          devicePool.markGood(slotIndex);
+          writeCachedModel(contentType, vid, model, { routeKind: 'single_tab', host: 'api5-normal-sinfonlinea.fqnovel.com' });
+          outer.dispose();
+          return { ...parsed, source: 'app', sourceProvider: 'app_race', raceRoute: 'single_tab' };
+        } catch (error) {
+          if (outerSignal.aborted) { outer.dispose(); throw abortError(outerSignal); }
+          if (isDeviceRiskError(error)) devicePool.markBad(slotIndex, { hard: true });
+          singleTabPreferUntil = 0;
+        }
+      } catch (error) {
+        if (outerSignal.aborted) { outer.dispose(); throw abortError(outerSignal); }
+        singleTabPreferUntil = 0;
+      }
+    }
+    const plan = pickPlan(batchList.length > 1, activeKinds);
     if (!plan.length) {
       outer.dispose();
       throw Object.assign(new Error('未配置可用的竞速节点'), { code: 'NO_COMPATIBLE_SOURCE' });
@@ -581,6 +612,24 @@ function createAppRaceSource({
         try { ctrl.abort(); } catch (_) {}
       }
       outer.dispose();
+    };
+
+    const recoverSingleEpisode = async () => {
+      const fallbackCandidate = plan.find(item => item.kind !== 'video_tab' && item.emptyIdentity) || plan[0];
+      try {
+        const model = await appSource.fetchSingleEpisodeModel(fallbackCandidate.emptyIdentity, vid, deadline, outerSignal, requestJson);
+        const parsed = await resolveAppPlayModel(model, vid, { ...options, sourceProvider: 'app_race' }, deadline, outerSignal);
+        throwIfAborted(outerSignal);
+        if (fallbackCandidate.emptySlotIndex != null) devicePool.markGood(fallbackCandidate.emptySlotIndex);
+        writeCachedModel(contentType, vid, model, { routeKind: 'single_tab', host: 'api5-normal-sinfonlinea.fqnovel.com' });
+        singleTabPreferUntil = now() + routeCooldownMs;
+        return { ...parsed, source: 'app', sourceProvider: 'app_race', raceRoute: 'single_tab' };
+      } catch (error) {
+        if (!outerSignal.aborted && isDeviceRiskError(error) && fallbackCandidate.emptySlotIndex != null) {
+          devicePool.markBad(fallbackCandidate.emptySlotIndex, { hard: true });
+        }
+        throw error;
+      }
     };
 
     const racePromise = new Promise((resolve, reject) => {
@@ -626,6 +675,11 @@ function createAppRaceSource({
                 return;
               }
               if (failed >= plan.length) {
+                if (useDynamicPolicy && plan.every(item => item.emptyIdentity)
+                    && appSource.canTrySingleEpisode() && now() < deadline) {
+                  recoverSingleEpisode().then(finishOk, finishErr);
+                  return;
+                }
                 finishErr(lastError || Object.assign(new Error('App 多节点竞速全部失败'), { code: 'EMPTY_RESPONSE' }));
               }
             },
@@ -671,6 +725,7 @@ function createAppRaceSource({
     routeCooldownUntil.clear();
     winningRouteKind = '';
     winningRouteHits = 0;
+    singleTabPreferUntil = 0;
   };
 
   return {

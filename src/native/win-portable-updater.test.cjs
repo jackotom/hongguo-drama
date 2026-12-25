@@ -535,6 +535,16 @@ test('createWinPortableUpdater directory mode downloads win-x64.zip, verifies st
     const appDir = path.join(tmpDir, '红果短剧-10.2.6');
     fs.mkdirSync(path.join(appDir, 'data'), { recursive: true });
     fs.mkdirSync(path.join(appDir, '.hongguo-update-stage-111-1'), { recursive: true });
+    // Uncommitted non-empty backup (e.g. failed rollback) must be preserved
+    fs.mkdirSync(path.join(appDir, '.hongguo-update-backup-111-1'), { recursive: true });
+    fs.writeFileSync(path.join(appDir, '.hongguo-update-backup-111-1', 'old.dll'), 'keep-me');
+    // Committed backup residual (with .ok marker) should be cleaned
+    fs.mkdirSync(path.join(appDir, '.hongguo-update-backup-111-2'), { recursive: true });
+    fs.writeFileSync(path.join(appDir, '.hongguo-update-backup-111-2', 'stale.dll'), 'remove-me');
+    fs.writeFileSync(path.join(appDir, '.hongguo-update-backup-111-2.ok'), 'ok');
+    // Empty backup directory and orphan .ok marker should be cleaned
+    fs.mkdirSync(path.join(appDir, '.hongguo-update-backup-111-3'), { recursive: true });
+    fs.writeFileSync(path.join(appDir, '.hongguo-update-backup-111-4.ok'), 'ok');
     const exePath = path.join(appDir, '红果短剧.exe');
     fs.writeFileSync(exePath, Buffer.from('MZold'));
     fs.writeFileSync(path.join(appDir, PORTABLE_MARKER), 'portable');
@@ -626,6 +636,12 @@ test('createWinPortableUpdater directory mode downloads win-x64.zip, verifies st
     assert.match(updater._getStagedInfo().stagedFile, /\.new\.zip$/);
     // Old stage leftover cleaned during download
     assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-stage-111-1')), false);
+    // Uncommitted non-empty backup preserved; committed / empty backups and orphan marker cleaned
+    assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-backup-111-1', 'old.dll')), true);
+    assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-backup-111-2')), false);
+    assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-backup-111-2.ok')), false);
+    assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-backup-111-3')), false);
+    assert.equal(fs.existsSync(path.join(appDir, '.hongguo-update-backup-111-4.ok')), false);
 
     const inst = updater.install();
     assert.equal(inst.success, true);
@@ -652,6 +668,11 @@ test('createWinPortableUpdater directory mode downloads win-x64.zip, verifies st
       psScript.indexOf('$placed.Add($name)') < psScript.indexOf('Move-PathRetry $item.FullName $dest'),
       '$placed.Add must precede Move-PathRetry so rollback cleans half-copied destinations',
     );
+    assert.ok(
+      psScript.indexOf('WriteAllText($backupCommitted, "ok")') > psScript.indexOf('exit 1\r\n  }')
+        && psScript.indexOf('WriteAllText($backupCommitted, "ok")') < psScript.indexOf('Remove-PathRetry $backupDir 10'),
+      'PS1 script must mark backup committed only after replace succeeds and before removing backupDir',
+    );
     const cmdScript = buildWindowsDirReplaceCmdScript();
     assert.match(cmdScript, /DisableDelayedExpansion/);
     assert.match(cmdScript, /%SystemRoot%\\System32\\tar\.exe/);
@@ -659,6 +680,12 @@ test('createWinPortableUpdater directory mode downloads win-x64.zip, verifies st
     assert.match(cmdScript, /PLACED_LIST/);
     assert.match(cmdScript, /call :remove_placed/);
     assert.match(cmdScript, /if \/I "%ITEM%"=="data" exit \/b 0/);
+    assert.match(
+      cmdScript,
+      /if not "%FAILED%"=="0" goto rollback\r\n> "%BACKUP_OK%" echo ok\r\nrd \/s \/q "%HG_BACKUP_DIR%" >nul 2>nul\r\nif not exist "%HG_BACKUP_DIR%" del \/f \/q "%BACKUP_OK%" >nul 2>nul/,
+      'CMD script must mark backup committed only after replace succeeds and before removing backupDir',
+    );
+    assert.match(cmdScript, /\r\nrd "%HG_BACKUP_DIR%" >nul 2>nul\r\n:fail_clean/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

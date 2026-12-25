@@ -179,7 +179,7 @@ for (const [name, result, code] of [
     test(`v5 ${name} stops within the existing request budget`, async () => {
         const f = fixture(result);
         await assert.rejects(f.fetch(), error => code ? error.code === code : error.status === 403);
-        assert.equal(f.calls.length, code === 'EMPTY_RESPONSE' ? 15 : 1);
+        assert.equal(f.calls.length, code === 'EMPTY_RESPONSE' ? 16 : 1);
         assert.equal(f.registrations(), 1);
     });
 }
@@ -322,3 +322,57 @@ for (const target of ['https://api5-normal-sinfonlinea.fqnovel.com/novel/player/
         assert.equal(f.calls.length, 1); assert.equal(f.registrations(), 1);
     });
 }
+
+test('all empty responses allow one single-episode fallback with the original device and deadline', async () => {
+    const f = fixture(config => {
+        const url = new URL(config.url);
+        if (url.pathname !== '/reading/bookapi/video_tab/video_model/v1/') {
+            return { status: 200, headers: {}, data: '' };
+        }
+        assert.equal(url.searchParams.get('video_id'), vid);
+        assert.equal(url.searchParams.get('device_id'), identity.device_id);
+        return response({ code: 0, data: { video_model: Buffer.from(JSON.stringify(model())).toString('base64') } });
+    });
+    assert.equal((await f.fetch({ allowSdk: false })).url, media);
+    assert.equal(f.calls.length, 15);
+    assert.equal(f.registrations(), 1);
+    assert.equal(f.calls.at(-1).signal, f.calls[0].signal);
+    assert.ok(f.calls.at(-1).timeout < f.calls[0].timeout);
+});
+
+test('single-episode fallback rejects another episode, a permission denial or a malformed model', async () => {
+    const { fetchSingleEpisodeModel } = require('./app-source');
+    for (const [data, code] of [
+        [{ video_model: { ...model(), episode_id: '999' } }, 'INVALID_RESPONSE'],
+        [{ video_model: { ...model(), video_id: '999' } }, 'INVALID_RESPONSE'],
+        [{ can_play: false, video_model: model() }, 'BUSINESS_REJECTED'],
+        [{ video_model: JSON.stringify({ ...model(), has_permission: 0 }) }, 'BUSINESS_REJECTED'],
+        [{ video_model: 'broken' }, 'INVALID_RESPONSE'],
+    ]) {
+        await assert.rejects(fetchSingleEpisodeModel(identity, vid, Date.now() + 1000, AbortSignal.timeout(1000),
+            async () => ({ code: 0, data })), { code });
+    }
+    // Empty/zero placeholder IDs must not falsely reject valid models.
+    const accepted = await fetchSingleEpisodeModel(identity, vid, Date.now() + 1000, AbortSignal.timeout(1000),
+        async () => ({ code: 0, data: { vid: '', episode_id: 0, video_model: { ...model(), video_id: 0 } } }));
+    assert.ok(accepted.video_list);
+    // 110001 must retain businessCode so fetchAppPlayUrl rotates identity instead of poisoning playbackRejection.
+    await assert.rejects(fetchSingleEpisodeModel(identity, vid, Date.now() + 1000, AbortSignal.timeout(1000),
+        async () => ({ code: 110001, data: null })), error => error.code === 'BUSINESS_REJECTED' && error.businessCode === 110001);
+});
+
+test('single-episode 110001 rotates identity and retries without poisoning queued playback requests', async () => {
+    let singleHits = 0;
+    const f = fixture(config => {
+        const url = new URL(config.url);
+        if (url.pathname !== '/reading/bookapi/video_tab/video_model/v1/') {
+            return { status: 200, headers: {}, data: '' };
+        }
+        singleHits++;
+        if (singleHits === 1) return response({ code: 110001, message: 'risk' });
+        return response({ code: 0, data: { video_model: JSON.stringify(model()) } });
+    });
+    assert.equal((await f.fetch({ allowSdk: false })).url, media);
+    assert.equal(singleHits, 2);
+    assert.equal(f.resets(), 1);
+});
