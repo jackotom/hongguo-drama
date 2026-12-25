@@ -63,6 +63,28 @@ function hasLoopbackBypass(env = process.env) {
   return items.has('127.0.0.1') && items.has('localhost');
 }
 
+function resolveCustomProxyUrl(settings = {}) {
+  if (!settings || settings.proxy_mode !== 'custom' || settings.proxy_enabled === false) return '';
+  if (typeof settings.proxy_url === 'string' && settings.proxy_url.trim()) {
+    return settings.proxy_url.trim();
+  }
+  if (settings.proxy_enabled !== true) return '';
+  const host = String(settings.proxy_host || '').trim();
+  if (!host) return '';
+  const port = String(settings.proxy_port ?? '').trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(host) ? host : `http://${host}`);
+    if (!port && !/:\d+\/?$/.test(host)) return '';
+    if (port) {
+      if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return '';
+      url.port = port;
+    }
+    return url.toString().replace(/\/$/, '');
+  } catch (_) {
+    return '';
+  }
+}
+
 async function diagnoseLocalPlay({
   env = process.env,
   settings = {},
@@ -77,7 +99,7 @@ async function diagnoseLocalPlay({
 
   // 1. Loopback & Proxy check
   const envProxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy || '';
-  const customProxy = settings.proxy_mode === 'custom' && settings.proxy_url ? settings.proxy_url : '';
+  const customProxy = resolveCustomProxyUrl(settings);
   const activeProxy = customProxy || envProxy;
   const parsed = parseProxyHostPort(activeProxy);
   const bypassOk = hasLoopbackBypass(env);
@@ -226,15 +248,15 @@ async function fixLoopbackProxy({
   probePort = probeTcpPort,
 } = {}) {
   const actions = [];
-  const bypass = ensureNoProxyLoopback(env);
-  if (bypass.changed) actions.push('已将 127.0.0.1, localhost, ::1 加入 NO_PROXY');
-
+  const hadLoopbackBypass = hasLoopbackBypass(env);
   const envVars = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'];
+  const deadEnvKeys = [];
   for (const key of envVars) {
     const parsed = parseProxyHostPort(env[key]);
     if (parsed?.isLoopback) {
       const ok = await probePort(parsed.host, parsed.port);
       if (!ok) {
+        deadEnvKeys.push(key);
         delete env[key];
         actions.push(`已清理失效环境变量 ${key}`);
       }
@@ -243,8 +265,9 @@ async function fixLoopbackProxy({
 
   let nextSettings = { ...settings };
   let switchedToDirect = false;
-  if (settings.proxy_mode === 'custom' && settings.proxy_url) {
-    const parsed = parseProxyHostPort(settings.proxy_url);
+  const customProxy = resolveCustomProxyUrl(settings);
+  if (customProxy) {
+    const parsed = parseProxyHostPort(customProxy);
     if (parsed?.isLoopback) {
       const ok = await probePort(parsed.host, parsed.port);
       if (!ok) {
@@ -253,6 +276,10 @@ async function fixLoopbackProxy({
         actions.push('检测到失效的本地自定义代理，已切换为直连模式');
       }
     }
+  } else if (deadEnvKeys.length > 0 && settings.proxy_enabled === true && (settings.proxy_mode || 'system') === 'system') {
+    nextSettings = { ...nextSettings, proxy_enabled: false, proxy_mode: 'direct' };
+    switchedToDirect = true;
+    actions.push('检测到失效的系统回环代理环境变量，已切换为直连模式');
   }
 
   if (switchedToDirect && typeof saveSettings === 'function') {
@@ -261,6 +288,14 @@ async function fixLoopbackProxy({
   if (typeof applyProxy === 'function') {
     await applyProxy(nextSettings);
     actions.push('已刷新应用网络代理会话');
+  }
+  // Re-apply loopback bypass and dead-env cleanup after applyProxy so env sync cannot undo them.
+  for (const key of deadEnvKeys) {
+    delete env[key];
+  }
+  const bypass = ensureNoProxyLoopback(env);
+  if (!hadLoopbackBypass || bypass.changed) {
+    actions.unshift('已将 127.0.0.1, localhost, ::1 加入 NO_PROXY');
   }
 
   return {

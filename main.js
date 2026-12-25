@@ -19,6 +19,11 @@ if (IS_PREVIEW) {
   }
 }
 let pendingProtocolUrl = '';
+// Native dialogs are drawn by the system, so they cannot use the renderer dictionaries.
+let nativeLanguage = '';
+function nativeText(zhCN, vi) {
+  return /^vi\b/i.test(nativeLanguage || app.getLocale?.() || '') ? vi : zhCN;
+}
 function extractProtocolUrl(argv) {
   if (!Array.isArray(argv)) return '';
   return argv.find(arg => typeof arg === 'string' && /^hongguo-drama:\/\//i.test(arg.trim()))?.trim() || '';
@@ -7556,12 +7561,6 @@ ipcMain.handle('sqlite-pending-flush', async (event) => {
   });
   return { success: true, ...result, pendingCount: sqliteStore.getStatus().pendingCount };
 });
-
-// Native dialogs are drawn by the system, so they cannot use the renderer dictionaries.
-let nativeLanguage = '';
-function nativeText(zhCN, vi) {
-  return /^vi\b/i.test(nativeLanguage || app.getLocale?.() || '') ? vi : zhCN;
-}
 
 function applyInterfaceLanguage(language) {
   nativeLanguage = language;
