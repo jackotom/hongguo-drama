@@ -10,15 +10,24 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <section id="login" class="login-shell" aria-labelledby="login-title">
+  <section id="login" class="login-shell" aria-labelledby="login-title" hidden>
     <form id="login-form" class="login-form">
       <span class="brand-mark" aria-hidden="true">红果</span>
       <h1 id="login-title">把短剧存进 NAS</h1>
       <p>搜索剧集、批量下载，再将已完成的分集合并。</p>
-      <label for="token">访问令牌</label>
-      <input id="token" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入部署时设置的访问令牌">
-      <p class="hint">由 NAS 管理员设置，无默认密码。令牌仅保留在当前页面内存，刷新后需重新输入。</p>
+      <div id="login-password-fields" class="login-fields" hidden>
+        <label for="username">账号</label>
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="输入部署时设置的账号">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="输入部署时设置的密码">
+      </div>
+      <div id="login-token-field" class="login-fields" hidden>
+        <label for="token">访问令牌</label>
+        <input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入部署时设置的访问令牌">
+      </div>
+      <p id="login-hint" class="hint">由 NAS 管理员设置，无默认密码。</p>
       <button id="login-button" class="primary" type="submit">连接 NAS</button>
+      <button id="login-mode-toggle" class="quiet login-mode-toggle" type="button" hidden></button>
       <p id="login-error" class="error" role="alert" hidden></p>
     </form>
   </section>
@@ -137,11 +146,14 @@
         <h1 id="api-title">API 使用</h1>
         <p>让脚本与 NAS 自动化调用相同功能。</p>
         <h2>连接</h2>
-        <p>服务地址：<code id="api-origin"></code>。所有接口都需要 <code>Authorization: Bearer &lt;HONGGUO_TOKEN&gt;</code>；JSON 请求添加 <code>Content-Type: application/json</code>。</p>
-        <p>访问令牌具有管理任务和读取文件权限，仅限可信网络使用，不要放进分享链接或日志。</p>
+        <p>服务地址：<code id="api-origin"></code>。<span id="api-auth-summary">所有接口都需要 <code>Authorization: Bearer &lt;HONGGUO_TOKEN&gt;</code>；JSON 请求添加 <code>Content-Type: application/json</code>。</span></p>
+        <p>访问凭据具有管理任务和读取文件权限，仅限可信网络使用，不要放进分享链接或日志。</p>
         <pre><code id="api-example"></code></pre>
         <h2>接口速查</h2>
         <div class="table-scroll"><table><thead><tr><th>方法与路径</th><th>用途 / 请求正文</th></tr></thead><tbody>
+          <tr><td><code>GET /api/auth/mode</code></td><td>查看服务端启用的登录方式与当前会话状态</td></tr>
+          <tr><td><code>POST /api/login</code></td><td>账号密码登录（<code>{"username":"账号","password":"密码"}</code>），下发 7 天 <code>HttpOnly</code> 会话 Cookie</td></tr>
+          <tr><td><code>POST /api/logout</code></td><td>退出登录并吊销当前会话 Cookie</td></tr>
           <tr><td><code>GET /api/status</code></td><td>查看下载目录与版本</td></tr>
           <tr><td><code>GET /api/search?q=剧名&amp;page=1</code></td><td>搜索，结果位于 <code>results</code></td></tr>
           <tr><td><code>GET /api/series/:seriesId</code></td><td>剧集详情，<code>series.episodes</code> 提供分集 <code>vid</code></td></tr>

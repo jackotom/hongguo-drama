@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const state = { token: '', session: 0, page: 1, query: '', series: null, tasks: [], taskFilter: 'all', mergeCompatibleDefault: false, mergeDraft: null, selected: new Set(), merging: new Set(), timer: null, refreshing: false, refreshSeq: 0, refreshQueued: false, downloading: false, mergePending: false, retryingFailures: false, queuePaused: false, detailRequest: 0, searchRequest: 0 };
+const state = { authenticated: false, authType: '', authMode: { passwordLogin: false, tokenLogin: true }, loginMethod: 'token', token: '', session: 0, page: 1, query: '', series: null, tasks: [], taskFilter: 'all', mergeCompatibleDefault: false, mergeDraft: null, selected: new Set(), merging: new Set(), timer: null, refreshing: false, refreshSeq: 0, refreshQueued: false, downloading: false, mergePending: false, retryingFailures: false, queuePaused: false, detailRequest: 0, searchRequest: 0 };
 const pending = new Set();
 const statusNames = { queued: '等待中', running: '进行中', paused: '已暂停', completed: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' };
 
@@ -28,19 +28,25 @@ async function api(path, body) {
   pending.add(controller);
   const timeout = setTimeout(() => controller.abort(), 60000);
   try {
+    const headers = {};
+    if (state.authType === 'token' && state.token) headers.Authorization = `Bearer ${state.token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(`/api${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { Authorization: `Bearer ${state.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
       cache: 'no-store',
-      credentials: 'omit',
+      credentials: state.authType === 'cookie' ? 'same-origin' : 'omit',
       redirect: 'error',
     });
     if (session !== state.session) throw new Error('连接已断开');
     if (response.status === 401 || response.status === 403) {
-      disconnect('访问令牌无效或已变更，请重新输入。');
-      throw new Error('访问令牌无效或已变更，请重新输入。');
+      const authMessage = state.authType === 'cookie'
+        ? '登录已失效或凭据已变更，请重新登录。'
+        : '访问令牌无效或已变更，请重新输入。';
+      disconnect(authMessage);
+      throw new Error(authMessage);
     }
     const data = await response.json().catch(() => { throw new Error(`服务响应异常（HTTP ${response.status}），请检查 NAS 服务。`); });
     if (session !== state.session) throw new Error('连接已断开');
@@ -56,8 +62,50 @@ async function api(path, body) {
   }
 }
 
+function renderLoginMode() {
+  const usePassword = state.loginMethod === 'password' && state.authMode.passwordLogin;
+  $('login-password-fields').hidden = !usePassword;
+  $('login-token-field').hidden = usePassword;
+  $('username').required = usePassword;
+  $('password').required = usePassword;
+  $('token').required = !usePassword;
+  $('login-hint').textContent = usePassword
+    ? '由 NAS 管理员配置，无默认密码。登录后本浏览器将通过 HttpOnly 会话 Cookie 保持 7 天免重登。'
+    : '由 NAS 管理员设置，无默认密码。令牌仅保留在当前页面内存，刷新后需重新输入。';
+  $('login-button').textContent = usePassword ? '登录 NAS' : '连接 NAS';
+  const both = state.authMode.passwordLogin && state.authMode.tokenLogin;
+  $('login-mode-toggle').hidden = !both;
+  if (both) $('login-mode-toggle').textContent = usePassword ? '改用访问令牌连接' : '返回账号密码登录';
+}
+
+function updateApiAuthDocs() {
+  const origin = window.location.origin;
+  const { passwordLogin, tokenLogin } = state.authMode;
+  const summary = $('api-auth-summary');
+  if (passwordLogin && tokenLogin) {
+    summary.textContent = '浏览器支持账号密码登录（7 天 HttpOnly 会话 Cookie）；脚本调用同时支持 Authorization: Bearer <HONGGUO_TOKEN> 与 HTTP Basic（HONGGUO_USER / HONGGUO_PASSWORD）；JSON 请求添加 Content-Type: application/json。';
+    $('api-example').textContent = `# 方式 1：Bearer 访问令牌\ncurl -H "Authorization: Bearer $HONGGUO_TOKEN" '${origin}/api/status'\n\n# 方式 2：HTTP Basic 账号密码\ncurl -u "$HONGGUO_USER:$HONGGUO_PASSWORD" '${origin}/api/status'`;
+  } else if (passwordLogin) {
+    summary.textContent = '浏览器通过 POST /api/login 获取 7 天 HttpOnly 会话 Cookie；脚本调用使用 HTTP Basic 鉴权（HONGGUO_USER / HONGGUO_PASSWORD）；JSON 请求添加 Content-Type: application/json。';
+    $('api-example').textContent = `# 请先设置环境变量 HONGGUO_USER 和 HONGGUO_PASSWORD\ncurl -u "$HONGGUO_USER:$HONGGUO_PASSWORD" '${origin}/api/status'`;
+  } else {
+    summary.textContent = '所有接口都需要 Authorization: Bearer <HONGGUO_TOKEN>；JSON 请求添加 Content-Type: application/json。';
+    $('api-example').textContent = `# 请先设置环境变量 HONGGUO_TOKEN\ncurl -H "Authorization: Bearer $HONGGUO_TOKEN" '${origin}/api/status'`;
+  }
+}
+
+function focusLoginInput() {
+  if (state.loginMethod === 'password' && state.authMode.passwordLogin) {
+    ($('username').value ? $('password') : $('username')).focus();
+  } else {
+    $('token').focus();
+  }
+}
+
 function disconnect(message = '') {
   state.session += 1;
+  state.authenticated = false;
+  state.authType = '';
   state.token = '';
   clearTimeout(state.timer);
   for (const controller of pending) controller.abort();
@@ -77,8 +125,10 @@ function disconnect(message = '') {
   state.detailRequest += 1;
   state.searchRequest += 1;
   $('app').hidden = true;
+  renderLoginMode();
   $('login').hidden = false;
   $('token').value = '';
+  $('password').value = '';
   $('login-error').textContent = message;
   $('login-error').hidden = !message;
   $('results').replaceChildren();
@@ -94,7 +144,7 @@ function disconnect(message = '') {
   $('search-button').disabled = false;
   $('search-button').textContent = '搜索';
   $('page-label').textContent = '';
-  $('token').focus();
+  focusLoginInput();
 }
 
 function currentHashView() {
@@ -106,42 +156,144 @@ function showView(view, { updateHash = true } = {}) {
   for (const name of ['search', 'tasks', 'api']) $('view-' + name).hidden = name !== view;
   for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === view));
   if (updateHash && window.location.hash !== `#${view}`) window.history.replaceState(null, '', `#${view}`);
-  if (view === 'tasks' && state.token) refreshTasks();
+  if (view === 'tasks' && state.authenticated) refreshTasks();
 }
+
+function enterApp(data) {
+  if (data.authModes) {
+    state.authMode = { passwordLogin: Boolean(data.authModes.password), tokenLogin: Boolean(data.authModes.token) };
+    updateApiAuthDocs();
+  }
+  $('version').textContent = (data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1');
+  $('download-root').textContent = `容器下载目录：${data.downloadRoot || '/downloads'}`;
+  state.mergeCompatibleDefault = data.mergeCompatibleDefault === true;
+  $('connection-status').textContent = '已连接';
+  $('logout').textContent = state.authType === 'cookie' ? '退出登录' : '断开连接';
+  $('login').hidden = true;
+  $('app').hidden = false;
+  notice('');
+  const view = currentHashView();
+  showView(view, { updateHash: true });
+  if (view === 'search') $('query').focus();
+  refreshTasks();
+}
+
+async function bootstrap() {
+  const session = state.session;
+  try {
+    const response = await fetch('/api/auth/mode', { cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
+    const mode = await response.json().catch(() => null);
+    if (session !== state.session) return;
+    if (response.ok && mode && mode.success !== false) {
+      state.authMode = { passwordLogin: Boolean(mode.passwordLogin), tokenLogin: Boolean(mode.tokenLogin) };
+      state.loginMethod = state.authMode.passwordLogin ? 'password' : 'token';
+      updateApiAuthDocs();
+      if (mode.authenticated && state.authMode.passwordLogin) {
+        state.authenticated = true;
+        state.authType = 'cookie';
+        const data = await api('/status');
+        if (session !== state.session) return;
+        enterApp(data);
+        return;
+      }
+    }
+    renderLoginMode();
+    $('login').hidden = false;
+    focusLoginInput();
+  } catch (error) {
+    if (session !== state.session) return;
+    renderLoginMode();
+    $('login').hidden = false;
+    $('login-error').textContent = '无法连接 NAS，请检查网络和服务状态后重试。';
+    $('login-error').hidden = false;
+  }
+}
+
+$('login-mode-toggle').addEventListener('click', () => {
+  if (!(state.authMode.passwordLogin && state.authMode.tokenLogin)) return;
+  state.loginMethod = state.loginMethod === 'password' ? 'token' : 'password';
+  $('login-error').hidden = true;
+  $('password').value = '';
+  $('token').value = '';
+  renderLoginMode();
+  focusLoginInput();
+});
 
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if ($('login-button').disabled) return;
-  state.token = $('token').value.trim();
-  $('token').value = '';
-  if (!state.token) return;
+  const usePassword = state.loginMethod === 'password' && state.authMode.passwordLogin;
   state.session += 1;
   const session = state.session;
   $('login-button').disabled = true;
-  $('login-button').textContent = '正在连接…';
+  $('login-button').textContent = usePassword ? '正在登录…' : '正在连接…';
   $('login-error').hidden = true;
   try {
+    if (usePassword) {
+      const username = $('username').value.trim();
+      const password = $('password').value;
+      $('password').value = '';
+      if (!username || !password) {
+        $('login-error').textContent = '请输入账号和密码。';
+        $('login-error').hidden = false;
+        focusLoginInput();
+        return;
+      }
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+        cache: 'no-store',
+        credentials: 'same-origin',
+        redirect: 'error',
+      });
+      const loginData = await response.json().catch(() => null);
+      if (session !== state.session) return;
+      if (!response.ok || !loginData || loginData.success === false) {
+        $('login-error').textContent = safeMessage(loginData?.error || `登录失败（HTTP ${response.status}）`);
+        $('login-error').hidden = false;
+        $('password').focus();
+        return;
+      }
+      state.authenticated = true;
+      state.authType = 'cookie';
+      state.token = '';
+    } else {
+      const token = $('token').value.trim();
+      $('token').value = '';
+      if (!token) return;
+      state.authenticated = true;
+      state.authType = 'token';
+      state.token = token;
+    }
     const data = await api('/status');
     if (session !== state.session) return;
-    $('version').textContent = (data.version || '').replace(/^(\d+\.\d+)\.0$/, '$1');
-    $('download-root').textContent = `容器下载目录：${data.downloadRoot || '/downloads'}`;
-    state.mergeCompatibleDefault = data.mergeCompatibleDefault === true;
-    $('connection-status').textContent = '已连接';
-    $('login').hidden = true;
-    $('app').hidden = false;
-    notice('');
-    const view = currentHashView();
-    showView(view, { updateHash: true });
-    if (view === 'search') $('query').focus();
-    refreshTasks();
+    enterApp(data);
   } catch (error) {
-    if (session === state.session) disconnect(safeMessage(error));
+    if (session === state.session) {
+      if (usePassword) {
+        state.authenticated = false;
+        state.authType = '';
+        $('login-error').textContent = safeMessage(error);
+        $('login-error').hidden = false;
+      } else {
+        disconnect(safeMessage(error));
+      }
+    }
   } finally {
     $('login-button').disabled = false;
-    $('login-button').textContent = '连接 NAS';
+    $('login-button').textContent = (state.loginMethod === 'password' && state.authMode.passwordLogin) ? '登录 NAS' : '连接 NAS';
   }
 });
-$('logout').addEventListener('click', () => disconnect());
+$('logout').addEventListener('click', async () => {
+  const wasCookie = state.authType === 'cookie';
+  if (wasCookie) {
+    try {
+      await fetch('/api/logout', { method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
+    } catch {}
+  }
+  disconnect();
+});
 for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => showView(button.dataset.view));
 document.querySelector('.brand').addEventListener('click', (event) => { event.preventDefault(); showView('search'); });
 
@@ -524,7 +676,7 @@ function renderTasks() {
 }
 
 async function refreshTasks(force = false) {
-  if (!state.token) return;
+  if (!state.authenticated) return;
   if (state.refreshing) {
     if (force) { state.refreshSeq += 1; state.refreshQueued = true; }
     return;
@@ -561,10 +713,10 @@ async function refreshTasks(force = false) {
   } finally {
     if (session === state.session) {
       state.refreshing = false;
-      if (state.refreshQueued && state.token) {
+      if (state.refreshQueued && state.authenticated) {
         state.refreshQueued = false;
         refreshTasks(true);
-      } else if (state.token) {
+      } else if (state.authenticated) {
         state.timer = setTimeout(() => refreshTasks(false), 4000);
       }
     }
@@ -926,7 +1078,12 @@ $('merge-form').addEventListener('submit', async (event) => {
 });
 
 $('api-origin').textContent = window.location.origin;
-$('api-example').textContent = `# 请先设置环境变量 HONGGUO_TOKEN\ncurl -H "Authorization: Bearer $HONGGUO_TOKEN" '${window.location.origin}/api/status'`;
-window.addEventListener('hashchange', () => { if (state.token) showView(currentHashView(), { updateHash: false }); });
+updateApiAuthDocs();
+window.addEventListener('hashchange', () => { if (state.authenticated) showView(currentHashView(), { updateHash: false }); });
 window.addEventListener('pagehide', () => { state.token = ''; for (const controller of pending) controller.abort(); clearTimeout(state.timer); });
-window.addEventListener('pageshow', (event) => { if (event.persisted) disconnect(); });
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  if (state.authType === 'cookie') bootstrap();
+  else disconnect();
+});
+bootstrap();
