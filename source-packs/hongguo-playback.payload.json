@@ -2,8 +2,8 @@
   "format": 2,
   "id": "hongguo-playback",
   "keyId": "primary-2026-11",
-  "revision": 1,
-  "issuedAt": "2026-11-25T02:30:00.000Z",
+  "revision": 2,
+  "issuedAt": "2026-12-25T03:52:00.000Z",
   "policy": {
     "routes": [
       {
@@ -11,6 +11,7 @@
         "order": 10,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1",
         "values": {
           "version_code": "74532",
@@ -28,6 +29,7 @@
         "order": 20,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/",
         "values": {
           "version_code": "74332",
@@ -40,6 +42,7 @@
         "order": 30,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1",
         "values": {
           "version_code": "74332",
@@ -52,6 +55,7 @@
         "order": 40,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1"
       },
       {
@@ -59,6 +63,7 @@
         "order": 50,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
       },
       {
@@ -66,6 +71,7 @@
         "order": 60,
         "enabled": true,
         "auth": "v5",
+        "field21": 369,
         "url": "https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/"
       },
       {
