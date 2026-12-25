@@ -1,6 +1,10 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 社区多语系界面贡献致谢（2026-12-25）
+
+- **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #301](https://github.com/jackotom/hongguo-drama/pull/301)，新增越南语（Tiếng Việt）界面与完整翻译词典/模板、系统语系自动识别、macOS/托盘/原生弹窗与新集通知本地化、热度与计数格式化、嵌套报错翻译及多处组件遗漏翻译补齐。
+
 ## 10.4 社区贡献与问题反馈致谢（2026-12-25）
 
 - **[@Wong-Harry](https://github.com/Wong-Harry)**：提交 [PR #299](https://github.com/jackotom/hongguo-drama/pull/299)，为 NAS Web/API 新增账号密码与 7 天 `HttpOnly; SameSite=Strict` 会话 Cookie 登录（支持与 `HONGGUO_TOKEN` 双模式平滑兼容、持久化密钥与退出轮换防复活、`Basic` 鉴权、日志脱敏与完整测试）；合并记录保留其 3 个原始提交。
