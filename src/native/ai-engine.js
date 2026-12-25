@@ -735,6 +735,7 @@ async function runDiagnosticsPrompt({
   apiKey = '',
   systemPrompt = '',
   userPrompt = '',
+  messages = null,
   promptPayload = null,
   signal,
   timeoutMs = 60000,
@@ -743,7 +744,18 @@ async function runDiagnosticsPrompt({
 }) {
   const config = normalizeAiConfig(engineConfig);
   const fullUserPrompt = userPrompt || (promptPayload ? JSON.stringify(promptPayload, null, 2) : '');
-  const combinedPrompt = systemPrompt ? `${systemPrompt}\n\n${fullUserPrompt}` : fullUserPrompt;
+  const normalizedMessages = Array.isArray(messages) && messages.length > 0
+    ? [
+      ...(systemPrompt && messages[0]?.role !== 'system' ? [{ role: 'system', content: systemPrompt }] : []),
+      ...messages.map(m => ({ role: String(m?.role || 'user'), content: String(m?.content || '') })),
+    ]
+    : [
+      ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+      { role: 'user', content: fullUserPrompt },
+    ];
+  const combinedPrompt = Array.isArray(messages) && messages.length > 0
+    ? normalizedMessages.map(m => `[${m.role.toUpperCase()}]\n${m.content}`).join('\n\n')
+    : (systemPrompt ? `${systemPrompt}\n\n${fullUserPrompt}` : fullUserPrompt);
 
   if (config.mode === 'local-agent') {
     const meta = getLocalAgentMeta(config.agentId);
@@ -754,10 +766,7 @@ async function runDiagnosticsPrompt({
         baseUrl: endpointBase,
         apiKey: '',
         model,
-        messages: [
-          ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-          { role: 'user', content: fullUserPrompt },
-        ],
+        messages: normalizedMessages,
         timeoutMs,
         signal,
         request: deps.post || axios.post,
@@ -790,10 +799,7 @@ async function runDiagnosticsPrompt({
       baseUrl,
       apiKey: '',
       model,
-      messages: [
-        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-        { role: 'user', content: fullUserPrompt },
-      ],
+      messages: normalizedMessages,
       timeoutMs,
       signal,
       request: deps.post || axios.post,
@@ -811,10 +817,7 @@ async function runDiagnosticsPrompt({
     baseUrl,
     apiKey,
     model,
-    messages: [
-      ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-      { role: 'user', content: fullUserPrompt },
-    ],
+    messages: normalizedMessages,
     timeoutMs,
     signal,
     request: deps.post || axios.post,

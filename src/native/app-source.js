@@ -12,6 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const playbackDevice = require('./playback-device');
 const sdkPlayback = require('./sdk-playback');
 const sourcePolicy = require('./source-policy');
+const upstreamProbe = require('./upstream-probe');
 const { signPlayer } = require('./playback-signature');
 const { signPlaybackV5 } = require('./playback-v5');
 const { abortError, throwIfAborted, boundedSignal, networkFailure } = require('./request-signal');
@@ -154,6 +155,12 @@ function applyBodyOverrides(base, extra) {
 function signedRoute(base, values, body, route = {}, { field21, method = 'POST', userAgent = '' } = {}) {
     const profile = mergeObject(values, route.values);
     const headers = mergeObject({}, route.headers);
+    const extraSafeHeaders = {};
+    for (const [k, v] of Object.entries(headers)) {
+        const lower = k.toLowerCase();
+        if (lower === 'user-agent' || lower === 'accept') continue;
+        if (sourcePolicy.isAllowedHeaderName(lower)) extraSafeHeaders[lower] = String(v);
+    }
     const fallbackUa = userAgent || VIDEO_UA;
     if ((route.auth || 'v5') === 'player') {
         const requestTicket = Date.now(), khronos = Math.floor(requestTicket / 1000);
@@ -162,6 +169,7 @@ function signedRoute(base, values, body, route = {}, { field21, method = 'POST',
         return {
             url: `${route.url || base}?${query}`, body, method,
             headers: {
+                ...extraSafeHeaders,
                 'User-Agent': headers['user-agent'] || fallbackUa, Accept: headers.accept || 'application/json; charset=utf-8,application/x-protobuf',
                 'x-ss-req-ticket': signature['x-ss-req-ticket'], 'sdk-version': '2', 'x-xs-from-web': '0',
                 'passport-sdk-version': '5051452', 'x-ss-dp': String(profile.aid || '8662'),
@@ -176,7 +184,7 @@ function signedRoute(base, values, body, route = {}, { field21, method = 'POST',
         const query = pythonUrlEncode({ ...profile, ts: String(khronos), _rticket: String(requestTicket) });
         return {
             url: `${route.url || base}${query ? `?${query}` : ''}`, body, method,
-            headers: { 'User-Agent': headers['user-agent'] || fallbackUa, Accept: headers.accept || 'application/json',
+            headers: { ...extraSafeHeaders, 'User-Agent': headers['user-agent'] || fallbackUa, Accept: headers.accept || 'application/json',
                 ...(body ? { 'Content-Type': 'application/json; charset=UTF-8', 'Content-Encoding': 'gzip' } : {}) },
         };
     }
@@ -185,7 +193,7 @@ function signedRoute(base, values, body, route = {}, { field21, method = 'POST',
         ...(field21 != null ? { field21 } : {}), ...(route.field21 != null ? { field21: route.field21 } : {}),
     });
     return {
-        ...signed, body, method, headers: { ...signed.headers,
+        ...signed, body, method, headers: { ...extraSafeHeaders, ...signed.headers,
             'User-Agent': headers['user-agent'] || 'okhttp/4.12.0',
             Accept: headers.accept || 'application/json',
             ...(body ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' } : {}) },
@@ -755,7 +763,7 @@ async function requestJson(url, options, deadline, signal) {
     delete requestOptions.preserveLargeIntegerFields;
     for (let redirects = 0; redirects < 4; redirects++) {
         throwIfAborted(signal);
-        url = checkedUrl(url, ['fqnovel.com', 'snssdk.com']);
+        url = checkedUrl(url, sourcePolicy.SAFE_HOSTS);
         const timeout = deadline - Date.now();
         if (timeout <= 0) throw Object.assign(new Error('App 片源请求超时'), { code: 'ETIMEDOUT' });
         let response;
@@ -782,7 +790,7 @@ async function requestJson(url, options, deadline, signal) {
             // Signatures/session headers bind the final URL and must not follow a redirect.
             const bound = Object.keys(requestOptions.headers || {}).some(name => /^(?:x-argus|x-ladon|x-gorgon|x-medusa|cookie|authorization)$/i.test(name));
             if (requestOptions.method === 'POST' || bound || !response.headers.location) throw Object.assign(new Error('App 接口发生不支持的跳转'), { code: 'SECURITY_BLOCKED' });
-            url = checkedUrl(new URL(response.headers.location, url).href, ['fqnovel.com', 'snssdk.com']);
+            url = checkedUrl(new URL(response.headers.location, url).href, sourcePolicy.SAFE_HOSTS);
             continue;
         }
         if (response.status !== 200) throw Object.assign(new Error(`App 片源请求失败（HTTP ${response.status}）`), { status: response.status });
@@ -939,58 +947,83 @@ async function fetchAppPlayUrlFresh(vid, options) {
     // Reusing one identity avoids turning a transient upstream refusal into an
     // identity-registration storm. Rotation is paced by fetchAppPlayUrl.
     const getIdentity = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
-    const identity = await getIdentity(requestJson, { signal: options.signal });
-    throwIfAborted(options.signal);
+    let identity = null;
+    const ensureIdentity = async () => {
+        if (identity) return identity;
+        identity = await getIdentity(requestJson, { signal: options.signal });
+        throwIfAborted(options.signal);
+        return identity;
+    };
+    const policyRevision = sourcePolicy.getPolicy().revision;
+    if (policyRevision !== preferredPlaybackPolicyRevision) {
+        preferredPlaybackRoute = '';
+        preferredPlaybackPolicyRevision = policyRevision;
+    }
+    let candidates = sourcePolicy.applyRoutes([
+        { id: 'video_tab', order: 5, auth: 'player', create: (id) => videoTabRequest(id, vid, 'video_tab', 'player') },
+        { id: 'preload_current', order: 10, auth: 'v5', create: (id) => preloadRequest(id, vid, contentType, 'preload_current') },
+        { id: 'player_b', order: 30, auth: 'v5', create: (id) => playbackRequest(payload, id, vid, 'player_b') },
+        { id: 'player_a', order: 40, auth: 'v5', create: (id) => playbackRequest(payload, id, vid, 'player_a') },
+        ...MODEL_APIS.map((base, index) => ({
+            id: `model_${index}`, order: 50 + index * 10, auth: 'v5',
+            create: (id) => playbackModelRequest(id, vid, base, contentType, `model_${index}`),
+        })),
+        { id: 'legacy', order: 70, auth: 'player', create: (id) => {
+            const legacy = playbackRequest(payload, id, '', 'legacy');
+            legacy.headers.Connection = 'close';
+            return legacy;
+        } },
+    ]);
+    // Legacy revision 1 policy packs ranked offline V5 preload_current ahead of video_tab;
+    // keep video_tab first until a newer policy revision explicitly supersedes it.
+    if (policyRevision === 1) {
+        const tabIndex = candidates.findIndex(route => route.id === 'video_tab');
+        if (tabIndex > 0) {
+            candidates = [candidates[tabIndex], ...candidates.slice(0, tabIndex), ...candidates.slice(tabIndex + 1)];
+        }
+    }
+    const preferred = candidates.find(route => route.id === preferredPlaybackRoute);
+    const routes = preferred ? [preferred, ...candidates.filter(route => route !== preferred)] : candidates;
+    // If the first route needs Hongguo identity, register before starting the 12s model budget.
+    if (routes.length > 0 && (!sourcePolicy.isCustomRouteId(routes[0].id) || routes[0].auth !== 'none')) {
+        await ensureIdentity();
+    }
     // Registration has its own 8s budget; it must not consume the model request budget.
     const deadline = Date.now() + 12000;
     const request = boundedSignal(options.signal, 12000);
     const { signal } = request;
     try {
-        const policyRevision = sourcePolicy.getPolicy().revision;
-        if (policyRevision !== preferredPlaybackPolicyRevision) {
-            preferredPlaybackRoute = '';
-            preferredPlaybackPolicyRevision = policyRevision;
-        }
-        let candidates = sourcePolicy.applyRoutes([
-            { id: 'video_tab', order: 5, auth: 'player', create: () => videoTabRequest(identity, vid, 'video_tab', 'player') },
-            { id: 'preload_current', order: 10, auth: 'v5', create: () => preloadRequest(identity, vid, contentType, 'preload_current') },
-            { id: 'player_b', order: 30, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_b') },
-            { id: 'player_a', order: 40, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_a') },
-            ...MODEL_APIS.map((base, index) => ({
-                id: `model_${index}`, order: 50 + index * 10, auth: 'v5',
-                create: () => playbackModelRequest(identity, vid, base, contentType, `model_${index}`),
-            })),
-            { id: 'legacy', order: 70, auth: 'player', create: () => {
-                const legacy = playbackRequest(payload, identity, '', 'legacy');
-                legacy.headers.Connection = 'close';
-                return legacy;
-            } },
-        ]);
-        // Legacy revision 1 policy packs ranked offline V5 preload_current ahead of video_tab;
-        // keep video_tab first until a newer policy revision explicitly supersedes it.
-        if (policyRevision === 1) {
-            const tabIndex = candidates.findIndex(route => route.id === 'video_tab');
-            if (tabIndex > 0) {
-                candidates = [candidates[tabIndex], ...candidates.slice(0, tabIndex), ...candidates.slice(tabIndex + 1)];
-            }
-        }
-        const preferred = candidates.find(route => route.id === preferredPlaybackRoute);
-        const routes = preferred ? [preferred, ...candidates.filter(route => route !== preferred)] : candidates;
         let response, lastError, successfulRoute = '', model = null;
         const rememberPreferredRoute = () => Promise.resolve().then(() => {
             if (!signal.aborted && successfulRoute) preferredPlaybackRoute = successfulRoute;
         });
         for (const routeCandidate of routes) {
             throwIfAborted(signal);
+            const isCustomRoute = sourcePolicy.isCustomRouteId(routeCandidate.id);
+            const routeNeedsIdentity = !isCustomRoute || routeCandidate.auth !== 'none';
+            const routeIdentity = routeNeedsIdentity ? await ensureIdentity() : null;
+            const createReq = typeof routeCandidate.create === 'function'
+                ? () => routeCandidate.create(routeIdentity)
+                : () => upstreamProbe.buildCustomRouteRequest(routeCandidate, {
+                    identity: routeIdentity,
+                    vid,
+                    contentType,
+                    signedRoute,
+                    playbackDeviceParams: routeIdentity ? { ...PLAYBACK_DEVICE, ...identityProfileParams(routeIdentity) } : PLAYBACK_DEVICE,
+                    defaultUserAgent: routeIdentity ? buildProfileUserAgent(routeIdentity, '74332') : PLAYBACK_UA,
+                });
             for (let attempt = 0; attempt < 2; attempt++) {
-                const route = routeCandidate.create(attempt);
+                const route = createReq(attempt);
                 try {
-                    response = await requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal);
+                    response = route.allowPublicHost
+                        ? await upstreamProbe.requestPublicJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal)
+                        : await requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal);
                     lastError = undefined;
                     break;
                 } catch (error) {
                     throwIfAborted(signal);
                     lastError = error;
+                    if (isCustomRoute) break;
                     if (error.code !== 'EMPTY_RESPONSE') throw error;
                     if (!options.v8Fallback) {
                         playbackV8CooldownUntil = Date.now() + V8_EMPTY_COOLDOWN_MS;
@@ -1003,6 +1036,31 @@ async function fetchAppPlayUrlFresh(vid, options) {
                 }
             }
             if (!response) continue;
+            if (isCustomRoute || routeCandidate.extract) {
+                try {
+                    const extracted = await upstreamProbe.extractPlayResultFromResponse(response, {
+                        vid,
+                        contentType,
+                        routeCfg: routeCandidate,
+                        options,
+                        deadline,
+                        signal,
+                        resolveModelFn: resolveAppPlayModel,
+                    });
+                    if (extracted?.url) {
+                        successfulRoute = routeCandidate.id;
+                        playbackV8CooldownUntil = 0;
+                        playbackEmptyRounds = 0;
+                        rememberPreferredRoute();
+                        return extracted;
+                    }
+                } catch (extractError) {
+                    throwIfAborted(signal);
+                    lastError = extractError;
+                    response = null;
+                    continue;
+                }
+            }
             const businessCode = Number(response.Code || response.code || 0);
             if (businessCode !== 0) {
                 lastError = Object.assign(new Error('App 接口暂未提供本集播放信息'), {
@@ -1032,105 +1090,9 @@ async function fetchAppPlayUrlFresh(vid, options) {
         }
         playbackV8CooldownUntil = 0;
         playbackEmptyRounds = 0;
-        const inline = model.video_list && typeof model.video_list === 'object' && Object.keys(model.video_list).length > 0;
-        const readFallback = async ({ codec = '', forceCodec = '' } = {}) => {
-            let fallback = parseFallback(model.fallback_api);
-            if (!fallback) throw Object.assign(new Error('App 接口未返回本集片源地址'), { code: 'MISSING_MODEL' });
-            if (codec) {
-                const target = new URL(fallback);
-                target.searchParams.set('codec_type', codec);
-                if (forceCodec) target.searchParams.set('force_codec', forceCodec);
-                fallback = target.href;
-            }
-            const outer = await requestJson(fallback, { headers: { 'User-Agent': VIDEO_UA } }, deadline, signal);
-            throwIfAborted(signal);
-            if ([outer, outer.video_info].some(value => Number(value?.Code || value?.code || 0) !== 0)) {
-                throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-            }
-            return outer?.video_info?.data;
-        };
-        if (!inline) {
-            const info = await readFallback();
-            throwIfAborted(signal);
-            const parsed = parseAppPlayModel(info, vid, options, false);
-            rememberPreferredRoute();
-            return parsed;
-        }
-        const duration = Number(model.video_duration);
-        const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
-            && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
-        const validateFallback = info => {
-            const fallbackDuration = Number(info?.video_duration);
-            if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
-                || Math.abs(fallbackDuration - duration) > 0.5) {
-                throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
-            }
-            return info;
-        };
-        try {
-            const parsed = parseAppPlayModel(model, vid, options, true);
-            const requestedQuality = normalizeDownloadQuality(options.quality);
-            const targetQuality = requestedQuality === 'auto'
-                ? (options.preferH264 === true ? '' : '1080p')
-                : (options.allowLowerQuality === true ? requestedQuality : '');
-            if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
-                const inlinePixels = Math.min(Number(parsed.width) || 0, Number(parsed.height) || 0);
-                const upgradeOptions = { ...options, quality: targetQuality, allowLowerQuality: true };
-                let bestUpgraded = null;
-                let bestPixels = inlinePixels;
-                let bestIsBytevc2 = parsed.codec === 'bytevc2';
-                for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
-                    try {
-                        const info = validateFallback(await readFallback(attempt));
-                        throwIfAborted(signal);
-                        const upgraded = parseAppPlayModel(info, vid, upgradeOptions, false);
-                        if (meetsDownloadQuality(upgraded, targetQuality)) {
-                            rememberPreferredRoute();
-                            return upgraded;
-                        }
-                        const upgradedPixels = Math.min(Number(upgraded.width) || 0, Number(upgraded.height) || 0);
-                        const upgradedIsBytevc2 = upgraded.codec === 'bytevc2';
-                        if (upgradedPixels > bestPixels || (upgradedPixels === bestPixels && bestIsBytevc2 && !upgradedIsBytevc2)) {
-                            bestUpgraded = upgraded;
-                            bestPixels = upgradedPixels;
-                            bestIsBytevc2 = upgradedIsBytevc2;
-                        }
-                    } catch (fallbackError) {
-                        throwIfAborted(signal);
-                    }
-                }
-                if (bestUpgraded) {
-                    rememberPreferredRoute();
-                    return bestUpgraded;
-                }
-            }
-            rememberPreferredRoute();
-            return parsed;
-        } catch (error) {
-            const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
-            if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback) || !canUseFallback) throw error;
-            if (error.incompleteEncryptionMetadata) {
-                const info = validateFallback(await readFallback());
-                throwIfAborted(signal);
-                const parsed = parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
-                rememberPreferredRoute();
-                return parsed;
-            }
-            let lastError = error;
-            for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
-                try {
-                    const info = validateFallback(await readFallback(attempt));
-                    throwIfAborted(signal);
-                    const parsed = parseAppPlayModel(info, vid, options, false);
-                    rememberPreferredRoute();
-                    return parsed;
-                } catch (fallbackError) {
-                    throwIfAborted(signal);
-                    lastError = fallbackError;
-                }
-            }
-            throw lastError;
-        }
+        const resolved = await resolveAppPlayModel(model, vid, options, deadline, signal);
+        rememberPreferredRoute();
+        return resolved;
     } finally {
         request.dispose();
     }
@@ -1441,17 +1403,30 @@ const DEFAULT_PLAYBACK_ROUTES = Object.freeze([
     Object.freeze({ id: 'legacy', order: 70, auth: 'player', enabled: true }),
 ]);
 function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', batchVids = null, policyOverride = null) {
+    const policy = policyOverride || sourcePolicy.getPolicy();
+    if (sourcePolicy.isCustomRouteId(kind)) {
+        const customRoute = sourcePolicy.route(kind, policy);
+        if (!customRoute) throw Object.assign(new Error(`自定义取源路由 ${kind} 不存在`), { code: 'INVALID_OPTIONS' });
+        return upstreamProbe.buildCustomRouteRequest(customRoute, {
+            identity,
+            vid,
+            contentType,
+            batchVids,
+            signedRoute,
+            playbackDeviceParams: { ...PLAYBACK_DEVICE, ...identityProfileParams(identity) },
+            defaultUserAgent: buildProfileUserAgent(identity, '74332'),
+        });
+    }
     const cleanHost = str(host).toLowerCase();
     const withHost = (baseUrl) => {
         if (!cleanHost) return baseUrl;
         const parsed = new URL(baseUrl);
         parsed.hostname = cleanHost;
-        return checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
+        return checkedUrl(parsed.href, sourcePolicy.SAFE_HOSTS);
     };
     const routeId = RACE_POLICY_ROUTES.has(kind) ? kind : ({
         preload: 'preload_current', player: 'player_b', model: 'model_0', legacy: 'legacy',
     }[kind] || 'video_tab');
-    const policy = policyOverride || sourcePolicy.getPolicy();
     const configured = sourcePolicy.route(routeId, policy) || {};
     const policyRoute = configured && policy.revision <= 1 && routeId === 'video_tab' && configured.auth === 'v5'
         ? { ...configured, auth: 'player' } : configured;
@@ -1559,42 +1534,79 @@ async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now
         }
         return outer?.video_info?.data;
     };
-    if (!inline) {
-        const info = await readFallback();
-        throwIfAborted(signal);
-        return parseAppPlayModel(info, vid, options, false);
-    }
-    const duration = Number(model.video_duration);
-    const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
-        && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
-    const validateFallback = info => {
+    const codecAttempts = options.preferH264 === true
+        ? [{ codec: '0', forceCodec: 'h264' }, { codec: '1' }]
+        : [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }];
+    const validateAgainst = (expectedVideoId, expectedDuration) => info => {
         const fallbackDuration = Number(info?.video_duration);
-        if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
-            || Math.abs(fallbackDuration - duration) > 0.5) {
+        if (info?.video_id !== expectedVideoId || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
+            || Math.abs(fallbackDuration - expectedDuration) > 0.5) {
             throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
         }
         return info;
     };
+    const swapBytevc2ViaFallback = async (current, validator, parseOptions, minimumPixels = 0) => {
+        if (current.codec !== 'bytevc2' || !model.fallback_api) return current;
+        const currentPixels = Math.min(Number(current.width) || 0, Number(current.height) || 0);
+        for (const attempt of codecAttempts) {
+            try {
+                const raw = await readFallback(attempt);
+                throwIfAborted(signal);
+                const info = validator ? validator(raw) : raw;
+                const alt = parseAppPlayModel(info, vid, parseOptions, false, minimumPixels > 0, minimumPixels);
+                const altPixels = Math.min(Number(alt.width) || 0, Number(alt.height) || 0);
+                if (alt.codec !== 'bytevc2' && altPixels >= currentPixels) return alt;
+            } catch (fallbackError) {
+                throwIfAborted(signal);
+            }
+        }
+        return current;
+    };
+    if (!inline) {
+        const info = await readFallback();
+        throwIfAborted(signal);
+        const parsed = parseAppPlayModel(info, vid, options, false);
+        const fallbackDuration = Number(info?.video_duration);
+        const validator = typeof info?.video_id === 'string' && info.video_id.trim()
+            && Number.isFinite(fallbackDuration) && fallbackDuration > 0
+            ? validateAgainst(info.video_id, fallbackDuration)
+            : null;
+        return swapBytevc2ViaFallback(parsed, validator, options);
+    }
+    const duration = Number(model.video_duration);
+    const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
+        && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
+    const validateFallback = validateAgainst(model.video_id, duration);
     try {
         const parsed = parseAppPlayModel(model, vid, options, true);
         const requestedQuality = normalizeDownloadQuality(options.quality);
         const targetQuality = requestedQuality === 'auto'
             ? (options.preferH264 === true ? '' : '1080p')
             : (options.allowLowerQuality === true ? requestedQuality : '');
-        if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
+        const needQualityUpgrade = Boolean(targetQuality && !meetsDownloadQuality(parsed, targetQuality));
+        const needCodecSwap = parsed.codec === 'bytevc2';
+        if ((needQualityUpgrade || needCodecSwap) && canUseFallback) {
             const inlinePixels = Math.min(Number(parsed.width) || 0, Number(parsed.height) || 0);
-            const upgradeOptions = { ...options, quality: targetQuality, allowLowerQuality: true };
+            const upgradeQuality = targetQuality || (requestedQuality === 'auto' ? 'auto' : requestedQuality);
+            const upgradeOptions = {
+                ...options,
+                quality: upgradeQuality,
+                allowLowerQuality: needQualityUpgrade ? true : options.allowLowerQuality === true,
+            };
             let bestUpgraded = null;
             let bestPixels = inlinePixels;
             let bestIsBytevc2 = parsed.codec === 'bytevc2';
-            for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+            for (const attempt of codecAttempts) {
                 try {
                     const info = validateFallback(await readFallback(attempt));
                     throwIfAborted(signal);
                     const upgraded = parseAppPlayModel(info, vid, upgradeOptions, false);
-                    if (meetsDownloadQuality(upgraded, targetQuality)) return upgraded;
                     const upgradedPixels = Math.min(Number(upgraded.width) || 0, Number(upgraded.height) || 0);
                     const upgradedIsBytevc2 = upgraded.codec === 'bytevc2';
+                    if (!upgradedIsBytevc2 && (!targetQuality || meetsDownloadQuality(upgraded, targetQuality))
+                        && upgradedPixels >= bestPixels) {
+                        return upgraded;
+                    }
                     if (upgradedPixels > bestPixels || (upgradedPixels === bestPixels && bestIsBytevc2 && !upgradedIsBytevc2)) {
                         bestUpgraded = upgraded;
                         bestPixels = upgradedPixels;
@@ -1613,19 +1625,24 @@ async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now
         if (error.incompleteEncryptionMetadata) {
             const info = validateFallback(await readFallback());
             throwIfAborted(signal);
-            return parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
+            const recovered = parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
+            return swapBytevc2ViaFallback(recovered, validateFallback, options, error.minimumPixels);
         }
         let lastError = error;
-        for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+        let bestFallback = null;
+        for (const attempt of codecAttempts) {
             try {
                 const info = validateFallback(await readFallback(attempt));
                 throwIfAborted(signal);
-                return parseAppPlayModel(info, vid, options, false);
+                const parsed = parseAppPlayModel(info, vid, options, false);
+                if (parsed.codec !== 'bytevc2') return parsed;
+                bestFallback ||= parsed;
             } catch (fallbackError) {
                 throwIfAborted(signal);
                 lastError = fallbackError;
             }
         }
+        if (bestFallback) return bestFallback;
         throw lastError;
     }
 }
@@ -1645,21 +1662,40 @@ async function probePolicyRoutes(vid, candidatePolicy = null, options = {}) {
     const probeAll = options.probeAll === true;
     const perRouteTimeoutMs = Math.max(2000, Math.min(12000, Number(options.perRouteTimeoutMs) || 6000));
     const totalTimeoutMs = Math.max(perRouteTimeoutMs, Math.min(30000, Number(options.totalTimeoutMs) || (probeAll ? 18000 : 14000)));
-    const reqFn = typeof options.request === 'function' ? options.request : requestJson;
+    const customRequestInjected = typeof options.request === 'function';
+    const reqFn = customRequestInjected ? options.request : requestJson;
     const resolveModelFn = typeof options.resolveModel === 'function' ? options.resolveModel : resolveAppPlayModel;
+    const shouldVerifyStream = options.verifyStream === true
+        || typeof options.verifyStream === 'function'
+        || (options.verifyStream !== false && !customRequestInjected);
+    const verifyStreamFn = typeof options.verifyStream === 'function'
+        ? options.verifyStream
+        : upstreamProbe.verifyPlayableStreamUrl;
     const overallStart = Date.now();
     const overallDeadline = overallStart + totalTimeoutMs;
     const overallBudget = boundedSignal(options.signal, totalTimeoutMs);
     const { signal } = overallBudget;
     try {
-        const getIdentity = typeof options.getIdentity === 'function'
-            ? options.getIdentity
-            : (playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice);
-        const identity = options.identity || await getIdentity(reqFn, { signal });
-        throwIfAborted(signal);
         const defaults = DEFAULT_PLAYBACK_ROUTES.map(item => ({ ...item }));
         const activeRoutes = sourcePolicy.applyRoutes(defaults, normalizedPolicy);
         const activeIds = new Set(activeRoutes.map(item => item.id));
+        const getIdentity = typeof options.getIdentity === 'function'
+            ? options.getIdentity
+            : (playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice);
+        let identity = options.identity || null;
+        let identityFailed = null;
+        const ensureIdentity = async (sig) => {
+            if (identity) return identity;
+            if (identityFailed) throw identityFailed;
+            try {
+                identity = await getIdentity(reqFn, { signal: sig });
+                return identity;
+            } catch (err) {
+                identityFailed = err;
+                throw err;
+            }
+        };
+        throwIfAborted(signal);
         const routeResults = [];
         let matched = null;
 
@@ -1671,60 +1707,69 @@ async function probePolicyRoutes(vid, candidatePolicy = null, options = {}) {
             const routeDeadline = Math.min(overallDeadline, routeStart + Math.min(perRouteTimeoutMs, remaining));
             const routeBudget = boundedSignal(signal, Math.max(500, routeDeadline - routeStart));
             try {
-                const req = buildRaceRequest(routeCandidate.id, identity, episodeVid, contentType, '', null, normalizedPolicy);
-                const response = await reqFn(req.url, {
-                    method: req.method,
-                    headers: req.headers,
-                    data: req.body,
-                }, routeDeadline, routeBudget.signal);
+                const routeNeedsIdentity = !sourcePolicy.isCustomRouteId(routeCandidate.id) || routeCandidate.auth !== 'none';
+                const routeIdentity = routeNeedsIdentity ? await ensureIdentity(routeBudget.signal) : null;
+                const req = buildRaceRequest(routeCandidate.id, routeIdentity, episodeVid, contentType, '', null, normalizedPolicy);
+                const usePublicFetcher = req.allowPublicHost && !customRequestInjected;
+                const response = usePublicFetcher
+                    ? await upstreamProbe.requestPublicJson(req.url, {
+                        method: req.method,
+                        headers: req.headers,
+                        data: req.body,
+                    }, routeDeadline, routeBudget.signal)
+                    : await reqFn(req.url, {
+                        method: req.method,
+                        headers: req.headers,
+                        data: req.body,
+                    }, routeDeadline, routeBudget.signal);
                 throwIfAborted(routeBudget.signal);
-                const businessCode = Number(response?.Code || response?.code || 0);
-                if (businessCode !== 0) {
-                    routeResults.push({
-                        id: routeCandidate.id,
-                        enabled: true,
-                        auth: routeCandidate.auth,
-                        order: routeCandidate.order,
-                        ok: false,
-                        elapsedMs: Date.now() - routeStart,
-                        code: 'BUSINESS_REJECTED',
-                        status: 200,
-                        businessCode,
-                        error: `业务拒绝 (${businessCode})`,
-                    });
-                    continue;
-                }
-                const entries = response?.data?.[contentType] ?? response?.data?.video_model_data ?? response?.data;
-                const entry = entries?.[episodeVid];
-                const rawModel = typeof entry?.video_model === 'string' ? jsonBody(entry.video_model) : entry?.video_model;
-                if (!rawModel || typeof rawModel !== 'object' || Array.isArray(rawModel)) {
-                    routeResults.push({
-                        id: routeCandidate.id,
-                        enabled: true,
-                        auth: routeCandidate.auth,
-                        order: routeCandidate.order,
-                        ok: false,
-                        elapsedMs: Date.now() - routeStart,
-                        code: entry?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL',
-                        status: 200,
-                        error: '未返回有效视频模型',
-                    });
-                    continue;
-                }
-                const parsed = await resolveModelFn(rawModel, episodeVid, { quality: 'auto' }, routeDeadline, routeBudget.signal);
+
+                const routeCfg = sourcePolicy.route(routeCandidate.id, normalizedPolicy) || routeCandidate;
+                const parsed = await upstreamProbe.extractPlayResultFromResponse(response, {
+                    vid: episodeVid,
+                    contentType,
+                    routeCfg,
+                    options: { quality: 'auto' },
+                    deadline: routeDeadline,
+                    signal: routeBudget.signal,
+                    resolveModelFn,
+                });
                 const shortSide = parsed?.width && parsed?.height ? Math.min(Number(parsed.width), Number(parsed.height)) : 0;
                 const quality = parsed?.quality || (shortSide > 0 ? `${shortSide}p` : '');
+
+                let streamCheck = null;
+                if (parsed?.url && shouldVerifyStream) {
+                    const streamHeaders = {
+                        ...(parsed.headers || {}),
+                        ...(parsed.userAgent ? { 'user-agent': parsed.userAgent } : {}),
+                        ...(parsed.referer ? { referer: parsed.referer } : {}),
+                    };
+                    streamCheck = await verifyStreamFn(parsed.url, {
+                        headers: streamHeaders,
+                        timeoutMs: Math.min(6000, Math.max(1800, overallDeadline - Date.now())),
+                        signal: routeBudget.signal,
+                    });
+                }
+
+                const streamOk = !shouldVerifyStream || Boolean(streamCheck?.ok);
+                const isOk = Boolean(parsed?.url) && streamOk;
                 const resultRow = {
                     id: routeCandidate.id,
                     enabled: true,
                     auth: routeCandidate.auth,
                     order: routeCandidate.order,
-                    ok: Boolean(parsed?.url),
+                    ok: isOk,
                     elapsedMs: Date.now() - routeStart,
                     status: 200,
-                    code: parsed?.url ? 'OK' : 'MISSING_URL',
+                    code: !parsed?.url ? 'MISSING_URL' : (streamOk ? 'OK' : 'STREAM_UNPLAYABLE'),
                     quality,
                     codec: parsed?.codec || '',
+                    ...(streamCheck ? {
+                        streamVerified: Boolean(streamCheck.ok),
+                        streamStatus: Number(streamCheck.status || 0),
+                        streamBytes: Number(streamCheck.bytes || 0),
+                    } : {}),
+                    ...(!streamOk && streamCheck?.error ? { error: streamCheck.error } : {}),
                 };
                 routeResults.push(resultRow);
                 if (resultRow.ok && !matched) {
@@ -1773,6 +1818,11 @@ async function probePolicyRoutes(vid, candidatePolicy = null, options = {}) {
             quality: matched?.quality || '',
             codec: matched?.codec || '',
             elapsedMs: Date.now() - overallStart,
+            ...(matched?.streamVerified !== undefined ? {
+                streamVerified: matched.streamVerified,
+                streamStatus: matched.streamStatus || 0,
+                streamBytes: matched.streamBytes || 0,
+            } : {}),
             routeResults,
             ...(matched ? {} : { error: routeResults.find(r => r.error)?.error || '候选策略未取得可播放视频流' }),
         };
@@ -1781,4 +1831,17 @@ async function probePolicyRoutes(vid, candidatePolicy = null, options = {}) {
     }
 }
 
-module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+async function probeUpstreamRequest(spec = {}, options = {}) {
+    return upstreamProbe.probeUpstreamRequest(spec, {
+        getIdentity: options.getIdentity || (async ({ signal }) => {
+            const getId = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
+            return getId(requestJson, { signal });
+        }),
+        signedRoute,
+        playbackDeviceParams: PLAYBACK_DEVICE,
+        defaultUserAgent: PLAYBACK_UA,
+        ...options,
+    });
+}
+
+module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, probeUpstreamRequest, verifyPlayableStreamUrl: upstreamProbe.verifyPlayableStreamUrl, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

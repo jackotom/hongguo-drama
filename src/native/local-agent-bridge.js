@@ -75,15 +75,16 @@ function readJsonBody(req) {
 function buildAgentInstructions(baseUrl, token) {
   const curlExample = `curl -sS -H "Authorization: Bearer ${token}" "${baseUrl}/v1/diagnostics"`;
   const promptTemplate = [
-    '你正在协助排查「红果短剧」桌面端的播放与取源策略异常。请仅通过以下受控本机桥接接口（127.0.0.1）读取脱敏诊断并提交白名单候选策略：',
+    '你正在协助排查「红果短剧」桌面端的播放与取源策略异常。请仅通过以下受控本机桥接接口（127.0.0.1）读取脱敏诊断、探测上游并提交候选策略（支持 v2 自定义路由与响应提取）：',
     `- Base URL: ${baseUrl}`,
     `- Authorization: Bearer ${token}`,
-    '可用接口（4 个）：',
-    '1. GET /v1/diagnostics — 获取脱敏后的本地播放诊断与 7 条路由探活结果',
-    '2. GET /v1/policy — 获取当前生效策略与白名单字段 Schema',
-    '3. POST /v1/policy/test — 提交 {"routes":[...]} 做白名单校验 + 内存沙盒试播（不修改线上策略）',
-    '4. POST /v1/policy/apply — 提交 {"routes":[...],"label":"修复说明","diagnosis":"原因说明"}，沙盒试播通过后推送到桌面端「播放诊断」待用户一键确认应用',
-    '要求：先调用 GET /v1/diagnostics 与 GET /v1/policy 分析根因；若需调整策略，先用 POST /v1/policy/test 验证拿到真实可播流后再调用 POST /v1/policy/apply。',
+    '可用接口（5 个）：',
+    '1. GET /v1/diagnostics — 获取脱敏后的本地播放诊断、测试样本 vid 与路由探活结果',
+    '2. GET /v1/policy — 获取当前生效策略与 v2 白名单字段 Schema（支持 custom_* 路由、extract 响应提取、任意公网 HTTPS 的 auth=none 路由）',
+    '3. POST /v1/upstream/probe — 提交 {"url":"https://...","method":"GET","auth":"player|v5|none","values":{...},"body":{...},"headers":{...}} 实测上游接口，返回状态码与脱敏 JSON 骨架（自动拦内网 IP 且不带用户 Cookie）',
+    '4. POST /v1/policy/test — 提交 {"routes":[...]} 做安全校验 + 内存沙盒试播 + 视频流 Range 实测（不修改线上策略）',
+    '5. POST /v1/policy/apply — 提交 {"routes":[...],"label":"修复说明","diagnosis":"原因说明"}，沙盒真播通过后推送到桌面端「播放诊断」待用户一键确认应用',
+    '要求：先调用 GET /v1/diagnostics 与 GET /v1/policy；若内置路由失效，用 POST /v1/upstream/probe 实测上游并构造自定义路由/extract 规则，先用 POST /v1/policy/test 验证拿到真实可播流后再调用 POST /v1/policy/apply。',
   ].join('\n');
   return { promptTemplate, curlExample };
 }
@@ -91,6 +92,7 @@ function buildAgentInstructions(baseUrl, token) {
 function createLocalAgentBridge({
   getDiagnostics,
   getPolicyState,
+  probeUpstream,
   testCandidatePolicy,
   submitCandidateDraft,
   onStateChange,
@@ -196,6 +198,29 @@ function createLocalAgentBridge({
           },
           schema: sourcePolicy.getPolicySchema(),
         });
+        return;
+      }
+
+      if (pathname === '/v1/upstream/probe') {
+        if (method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (typeof probeUpstream !== 'function') {
+          sendJson(res, 503, { ok: false, error: '上游主动探测能力暂不可用' });
+          return;
+        }
+        try {
+          const result = await probeUpstream(body);
+          sendJson(res, 200, {
+            ok: Boolean(result?.ok),
+            ...result,
+          });
+        } catch (error) {
+          const code = ['SECURITY_BLOCKED', 'INVALID_URL', 'INVALID_OPTIONS'].includes(error?.code) ? 400 : 400;
+          sendJson(res, code, { ok: false, error: safeErrorText(error?.message || '上游探测参数无效或被安全拦截') });
+        }
         return;
       }
 

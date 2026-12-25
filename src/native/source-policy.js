@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 
+const net = require('node:net');
+
 const ROUTE_IDS = new Set([
   'preload_current', 'video_tab', 'player_b', 'player_a', 'model_0', 'model_1', 'legacy',
 ]);
-const SAFE_HOSTS = ['fqnovel.com', 'snssdk.com'];
+const CUSTOM_ROUTE_ID_RE = /^custom_[a-z0-9][a-z0-9_-]{0,31}$/;
+const MAX_ROUTES = 12;
+const SAFE_HOSTS = ['fqnovel.com', 'snssdk.com', 'toutiaoapi.com', 'bytedance.com'];
 const AUTH_MODES = new Set(['v5', 'player', 'none']);
-const HEADER_NAMES = new Set(['user-agent', 'accept']);
+const HTTP_METHODS = new Set(['GET', 'POST']);
+const HEADER_NAMES = new Set([
+  'user-agent', 'accept', 'accept-language', 'referer', 'origin', 'content-type', 'cache-control', 'pragma',
+]);
+const FORBIDDEN_HEADER_RE = /^(?:cookie|set-cookie|authorization|proxy-authorization|host|connection|content-length|transfer-encoding|upgrade|te|trailer|keep-alive|x-forwarded-.*|x-real-ip|x-client-ip)$|(?:cookie|auth|token|secret|key|session)/i;
+const SAFE_CUSTOM_HEADER_RE = /^x-[a-z0-9-]{1,40}$/;
 const PROTECTED_QUERY_FIELDS = new Set(['iid', 'cdid', 'device_id', 'ts', '_rticket']);
+const EXTRACT_PATH_RE = /^[A-Za-z0-9_.\[\]{}-]{1,160}$/;
+const FORBIDDEN_PATH_PARTS = new Set(['__proto__', 'prototype', 'constructor']);
 const MAX_VALUE_LENGTH = 256;
 
 const EMPTY_POLICY = Object.freeze({ revision: 0, routes: Object.freeze([]) });
@@ -16,11 +27,104 @@ const OVERRIDE_SOURCES = new Set(['ai-heal', 'community-import', 'local-agent', 
 let officialPolicy = EMPTY_POLICY;
 let localOverride = null;
 
-function safeUrl(value) {
-  const url = new URL(String(value || ''));
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')
-      || url.search
-      || !SAFE_HOSTS.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+function isCustomRouteId(id) {
+  return typeof id === 'string' && CUSTOM_ROUTE_ID_RE.test(id);
+}
+
+function isValidRouteId(id) {
+  return ROUTE_IDS.has(id) || isCustomRouteId(id);
+}
+
+function isOfficialHost(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (!host) return false;
+  return SAFE_HOSTS.some(domain => host === domain || host.endsWith(`.${domain}`));
+}
+
+function isPrivateOrReservedIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark
+  if (a === 198 && b === 51 && parts[2] === 100) return true;
+  if (a === 203 && b === 0 && parts[2] === 113) return true;
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp) {
+  const ip = String(rawIp || '').replace(/^\[|\]$/g, '').trim().toLowerCase();
+  if (!ip) return true;
+  const zoneIdx = ip.indexOf('%');
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const version = net.isIP(clean);
+  if (version === 4) return isPrivateOrReservedIpv4(clean);
+  if (version === 6) {
+    if (clean === '::' || clean === '::1') return true;
+    const mappedV4 = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
+    const mappedHex = clean.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      return isPrivateOrReservedIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+    }
+    const firstWord = parseInt(clean.split(':')[0] || '0', 16);
+    if (Number.isNaN(firstWord)) return true;
+    if ((firstWord & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+    if ((firstWord & 0xffc0) === 0xfe80) return true; // Link-local fe80::/10
+    if ((firstWord & 0xff00) === 0xff00) return true; // Multicast ff00::/8
+    if ((firstWord & 0xffc0) === 0xfec0) return true; // Deprecated site-local
+    if (clean.startsWith('2001:db8:')) return true;
+    return false;
+  }
+  return true;
+}
+
+function isPublicHostname(rawHost) {
+  const host = String(rawHost || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').trim().toLowerCase();
+  if (!host || host.length > 253 || /[\s/\\@:?#]/.test(host)) return false;
+  if (host === 'localhost' || /\.(?:localhost|local|internal|lan|home\.arpa|localdomain|corp|intranet)$/i.test(host)) {
+    return false;
+  }
+  const ipVer = net.isIP(host);
+  if (ipVer === 4 || ipVer === 6) {
+    return !isPrivateOrReservedIp(host);
+  }
+  // Reject single-label hostnames (e.g. metadata, redis, host.docker.internal already caught)
+  if (!host.includes('.')) return false;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
+    return false;
+  }
+  return true;
+}
+
+function safeUrl(value, { allowAnyPublicHost = false, allowQuery = false } = {}) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    throw new Error('动态取源地址格式无效');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
+    throw new Error(allowAnyPublicHost
+      ? '自定义取源地址必须使用标准 HTTPS（禁止内嵌凭据或非 443 端口）'
+      : '动态取源地址不是受支持的红果官方 HTTPS 域名');
+  }
+  if (!allowQuery && url.search) {
+    throw new Error('动态取源地址不得直接包含查询参数，请放入 values 字段');
+  }
+  if (allowAnyPublicHost) {
+    if (!isPublicHostname(url.hostname)) {
+      throw new Error('自定义取源地址必须是合法的公网 HTTPS 地址（禁止内网与回环地址）');
+    }
+  } else if (!isOfficialHost(url.hostname)) {
     throw new Error('动态取源地址不是受支持的红果官方 HTTPS 域名');
   }
   url.hash = '';
@@ -35,7 +139,7 @@ function safeMap(value, label) {
   const result = {};
   for (const [key, raw] of entries) {
     if (!/^[A-Za-z0-9_.-]{1,80}$/.test(key)) throw new Error(`${label}字段名无效`);
-    if (key.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part))) {
+    if (key.split('.').some(part => FORBIDDEN_PATH_PARTS.has(part))) {
       throw new Error(`${label}字段名无效`);
     }
     if (label === '查询字段' && PROTECTED_QUERY_FIELDS.has(key)) throw new Error(`不允许动态覆盖身份或时间字段 ${key}`);
@@ -47,15 +151,57 @@ function safeMap(value, label) {
   return result;
 }
 
+function isAllowedHeaderName(rawName) {
+  const name = String(rawName || '').trim().toLowerCase();
+  if (!name || name.length > 48) return false;
+  if (FORBIDDEN_HEADER_RE.test(name)) return false;
+  return HEADER_NAMES.has(name) || SAFE_CUSTOM_HEADER_RE.test(name);
+}
+
 function safeHeaders(value) {
   const map = safeMap(value, '请求头');
   const result = {};
   for (const [key, raw] of Object.entries(map)) {
     const name = key.toLowerCase();
-    if (!HEADER_NAMES.has(name)) throw new Error(`不允许动态修改请求头 ${key}`);
+    if (!isAllowedHeaderName(name)) throw new Error(`不允许动态修改请求头 ${key}`);
     result[name] = String(raw);
   }
   return result;
+}
+
+function safeExtractPath(value, fieldName) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (!EXTRACT_PATH_RE.test(text)) throw new Error(`提取路径 ${fieldName} 格式无效`);
+  const parts = text.split(/[.\[\]]+/).filter(Boolean);
+  if (parts.some(part => FORBIDDEN_PATH_PARTS.has(part))) {
+    throw new Error(`提取路径 ${fieldName} 包含非法字段`);
+  }
+  return text;
+}
+
+function safeExtract(value) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('响应提取规则 extract 必须为对象');
+  }
+  const out = {};
+  for (const field of ['videoModelPath', 'playUrlPath', 'backupUrlPath', 'codecPath', 'qualityPath']) {
+    if (value[field] != null && String(value[field]).trim()) {
+      out[field] = safeExtractPath(value[field], field);
+    }
+  }
+  if (typeof value.base64Decode === 'boolean' && value.base64Decode) {
+    out.base64Decode = true;
+  }
+  if (value.playHeaders != null) {
+    const ph = safeHeaders(value.playHeaders);
+    if (Object.keys(ph).length) out.playHeaders = ph;
+  }
+  if (!out.videoModelPath && !out.playUrlPath) {
+    throw new Error('响应提取规则 extract 必须至少包含 videoModelPath 或 playUrlPath');
+  }
+  return out;
 }
 
 function normalizePolicy(input = {}) {
@@ -63,29 +209,95 @@ function normalizePolicy(input = {}) {
   const revision = Number(input.revision);
   if (!Number.isSafeInteger(revision) || revision < 1 || revision > 1_000_000_000) throw new Error('动态取源策略版本无效');
   const routes = Array.isArray(input.routes) ? input.routes : [];
-  if (routes.length > ROUTE_IDS.size) throw new Error('动态取源入口数量过多');
+  if (routes.length > MAX_ROUTES) throw new Error('动态取源入口数量过多');
   const seen = new Set();
   const normalized = routes.map(route => {
-    if (!route || typeof route !== 'object' || !ROUTE_IDS.has(route.id)) throw new Error('动态取源入口不支持');
+    if (!route || typeof route !== 'object' || !isValidRouteId(route.id)) throw new Error('动态取源入口不支持');
     if (seen.has(route.id)) throw new Error('动态取源入口重复');
     seen.add(route.id);
+    const custom = isCustomRouteId(route.id);
     const order = Number(route.order ?? 100);
     if (!Number.isSafeInteger(order) || order < 0 || order > 1000) throw new Error('动态取源入口顺序无效');
-    const auth = String(route.auth || 'v5');
+    const auth = String(route.auth || (custom ? 'none' : 'v5'));
     if (!AUTH_MODES.has(auth)) throw new Error('动态取源签名方式不支持');
+    if (custom && !route.url) throw new Error('自定义取源路由必须提供 url');
+    const allowAnyPublicHost = custom && auth === 'none';
+    const normalizedUrl = route.url ? safeUrl(route.url, { allowAnyPublicHost }) : '';
+    let method;
+    if (route.method != null && String(route.method).trim()) {
+      const m = String(route.method).trim().toUpperCase();
+      if (!HTTP_METHODS.has(m)) throw new Error('动态取源请求方法仅支持 GET 或 POST');
+      method = m;
+    }
+    const gzipBody = typeof route.gzipBody === 'boolean' ? route.gzipBody : undefined;
+    const extract = route.extract != null ? safeExtract(route.extract) : null;
     return {
       id: route.id,
       enabled: route.enabled !== false,
       order,
       auth,
-      ...(route.url ? { url: safeUrl(route.url) } : {}),
+      ...(method ? { method } : {}),
+      ...(gzipBody !== undefined ? { gzipBody } : {}),
+      ...(normalizedUrl ? { url: normalizedUrl } : {}),
       ...(route.values ? { values: safeMap(route.values, '查询字段') } : {}),
       ...(route.body ? { body: safeMap(route.body, '请求正文字段') } : {}),
       ...(route.headers ? { headers: safeHeaders(route.headers) } : {}),
       ...(route.field21 != null ? { field21: Math.max(0, Math.min(1_000_000, Math.trunc(Number(route.field21) || 0))) } : {}),
+      ...(extract ? { extract } : {}),
     };
   });
   return Object.freeze({ revision, routes: Object.freeze(normalized) });
+}
+
+function renderTemplateString(text, vars = {}) {
+  return String(text).replace(/\{\{(vid|contentType|vids)\}\}/g, (_m, key) => {
+    if (key === 'vid') return String(vars.vid ?? '');
+    if (key === 'contentType') return String(vars.contentType ?? '1004');
+    if (key === 'vids') return Array.isArray(vars.vidList) ? vars.vidList.join(',') : String(vars.vid ?? '');
+    return '';
+  });
+}
+
+function renderTemplateMap(map, vars = {}) {
+  const out = {};
+  for (const [rawKey, rawVal] of Object.entries(map || {})) {
+    const key = renderTemplateString(rawKey, vars);
+    if (rawVal === '{{vidList}}') {
+      out[key] = Array.isArray(vars.vidList) && vars.vidList.length ? vars.vidList.map(String) : [String(vars.vid ?? '')];
+    } else if (typeof rawVal === 'string') {
+      out[key] = renderTemplateString(rawVal, vars);
+    } else {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
+function extractByPath(root, pathExpr, vars = {}) {
+  const rendered = renderTemplateString(String(pathExpr || '').trim(), vars);
+  if (!rendered || root == null) return undefined;
+  const tokens = [];
+  const tokenRe = /[^.\[\]]+|\[\s*([^\]]+)\s*\]/g;
+  let m;
+  while ((m = tokenRe.exec(rendered)) !== null) {
+    const seg = m[1] !== undefined ? m[1].replace(/^['"]|['"]$/g, '').trim() : m[0];
+    if (!seg || FORBIDDEN_PATH_PARTS.has(seg)) return undefined;
+    tokens.push(seg);
+  }
+  let cur = root;
+  for (const seg of tokens) {
+    if (cur == null) return undefined;
+    if (Array.isArray(cur)) {
+      if (!/^\d+$/.test(seg)) return undefined;
+      cur = cur[Number(seg)];
+    } else if (typeof cur === 'object') {
+      if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+      cur = cur[seg];
+    } else {
+      return undefined;
+    }
+  }
+  return cur;
 }
 
 function setPolicy(policy) {
@@ -144,7 +356,11 @@ function applyRoutes(defaults, policyOverride = null) {
   const policy = policyOverride || getPolicy();
   const defaultsById = new Map(defaults.map(item => [item.id, item]));
   for (const item of policy?.routes || []) {
-    if (defaultsById.has(item.id)) defaultsById.set(item.id, { ...defaultsById.get(item.id), ...item });
+    if (defaultsById.has(item.id)) {
+      defaultsById.set(item.id, { ...defaultsById.get(item.id), ...item });
+    } else if (isCustomRouteId(item.id)) {
+      defaultsById.set(item.id, { ...item });
+    }
   }
   const seen = new Set();
   return [...defaultsById.values()]
@@ -160,21 +376,29 @@ function applyRoutes(defaults, policyOverride = null) {
 function getPolicySchema() {
   return {
     routeIds: [...ROUTE_IDS],
+    customRoutePattern: 'custom_<a-z0-9_-{1,32}>',
+    maxRoutes: MAX_ROUTES,
     safeHosts: [...SAFE_HOSTS],
+    allowPublicHttpsForCustomNoneAuth: true,
     authModes: [...AUTH_MODES],
+    methods: [...HTTP_METHODS],
     headerNames: [...HEADER_NAMES],
+    allowSafeXHeaders: true,
     protectedQueryFields: [...PROTECTED_QUERY_FIELDS],
     maxValueLength: MAX_VALUE_LENGTH,
     fields: {
-      id: 'one of routeIds',
+      id: 'built-in routeId OR custom_<name>',
       enabled: 'boolean (optional, default true)',
       order: 'integer 0..1000 (smaller runs first)',
-      auth: 'one of authModes (v5 | player | none)',
-      url: 'optional HTTPS URL under safeHosts with no query string',
+      auth: 'v5 | player | none (non-official public HTTPS custom routes MUST use none)',
+      method: 'optional GET | POST',
+      gzipBody: 'optional boolean (for POST custom routes)',
+      url: 'HTTPS URL with no query string (official hosts for built-in/signed routes; any public HTTPS host for custom_* with auth=none)',
       field21: 'optional integer 0..1000000 for v5 signature',
-      values: 'optional flat key/value map (no protectedQueryFields)',
-      body: 'optional flat dot-path key/value map for JSON body overrides',
-      headers: 'optional map allowing only user-agent / accept',
+      values: 'optional flat key/value map supporting {{vid}}/{{contentType}}/{{vids}} (no protectedQueryFields)',
+      body: 'optional flat dot-path key/value map supporting {{vid}}/{{contentType}}/{{vidList}}',
+      headers: 'optional safe request headers (Cookie/Authorization/Host forbidden)',
+      extract: 'optional { videoModelPath?, playUrlPath?, backupUrlPath?, codecPath?, qualityPath?, base64Decode?, playHeaders? }',
     },
   };
 }
@@ -190,9 +414,25 @@ module.exports = {
   route,
   applyRoutes,
   getPolicySchema,
+  isCustomRouteId,
+  isValidRouteId,
+  isOfficialHost,
+  isPrivateOrReservedIp,
+  isPublicHostname,
+  isAllowedHeaderName,
+  safeUrl,
+  safeMap,
+  safeHeaders,
+  safeExtract,
+  renderTemplateString,
+  renderTemplateMap,
+  extractByPath,
   ROUTE_IDS,
+  CUSTOM_ROUTE_ID_RE,
+  MAX_ROUTES,
   SAFE_HOSTS,
   AUTH_MODES,
+  HTTP_METHODS,
   HEADER_NAMES,
   PROTECTED_QUERY_FIELDS,
   MAX_VALUE_LENGTH,

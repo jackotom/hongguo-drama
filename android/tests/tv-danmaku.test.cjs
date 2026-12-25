@@ -16,6 +16,7 @@ const built = esbuild.build({ stdin: { contents: `
   inject: [path.join(root, 'web/globals.js')], alias: {
     'axios': path.join(root, 'web/axios.cjs'), 'node:fs': path.join(root, 'mobile/fs.cjs'),
     'node:path': path.join(root, 'mobile/path.cjs'), 'node:crypto': path.join(root, 'web/crypto.js'),
+    'node:net': path.join(root, 'mobile/net.cjs'), 'node:dns': path.join(root, 'mobile/dns.cjs'),
   } });
 const plain = value => JSON.parse(JSON.stringify(value));
 const rawPage = (vid, entries = [], more = false) => ({ code: 0, data: {

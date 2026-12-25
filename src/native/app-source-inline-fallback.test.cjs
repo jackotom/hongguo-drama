@@ -27,7 +27,7 @@ function fixture(inline, fallback, { status = 200, code = 0, stringModel = false
             };
             if (name === 'axios') return async config => {
                 calls.push(config);
-                const isFallback = config.url === fallbackUrl;
+                const isFallback = config.url === fallbackUrl || config.url.startsWith(`${fallbackUrl}?`);
                 return { status: isFallback ? status : 200, headers: {}, data: isFallback && empty ? '' : JSON.stringify(isFallback
                     ? { code, video_info: { data: fallback } }
                     : { code: 0, data: { [vid]: { video_model: stringModel ? JSON.stringify(inline) : inline } } }) };
@@ -75,13 +75,18 @@ for (const encrypt of [true, 1, '1', 'true', undefined]) {
 }
 
 test('ByteVC2-only episodes retain the codec and validated dimensions for conversion', async () => {
-    const f = fixture(model({ video_list: [{ ...row(1080, { encrypt: false }), codec_type: 'bytevc2' }] }), null);
+    const f = fixture(model({ fallback_api: undefined, video_list: [{ ...row(1080, { encrypt: false }), codec_type: 'bytevc2' }] }), null);
     const result = await f.fetch();
     assert.equal(result.codec, 'bytevc2');
     assert.equal(result.width, 1080);
     assert.equal(result.height, 2160);
     assert.equal(result.duration, 56.007);
     assert.equal(f.calls.length, 1);
+
+    const withFailedFallback = fixture(model({ video_list: [{ ...row(1080, { encrypt: false }), codec_type: 'bytevc2' }] }), null);
+    const retained = await withFailedFallback.fetch();
+    assert.equal(retained.codec, 'bytevc2');
+    assert.equal(retained.width, 1080);
 });
 
 test('normal codecs stay preferred when a ByteVC2 rendition is also present', async () => {

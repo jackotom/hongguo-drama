@@ -4,6 +4,7 @@
 const appSource = require('./app-source');
 const playbackDevice = require('./playback-device');
 const sourcePolicy = require('./source-policy');
+const upstreamProbe = require('./upstream-probe');
 const { abortError, throwIfAborted, boundedSignal, createAbortController } = require('./request-signal');
 
 const DEFAULT_EDGE_HOSTS = Object.freeze([
@@ -42,7 +43,7 @@ const POLICY_RACE_ROUTES = Object.freeze([
 ]);
 const POLICY_ROUTE_IDS = new Set(POLICY_RACE_ROUTES.map(route => route.id));
 const hostKindOf = kind => kind === 'preload' || kind === 'preload_current' ? 'preload' : 'player';
-const policyRouteIdOf = kind => POLICY_ROUTE_IDS.has(kind) ? kind : ({
+const policyRouteIdOf = kind => (POLICY_ROUTE_IDS.has(kind) || sourcePolicy.isCustomRouteId(kind)) ? kind : ({
   preload: 'preload_current', player: 'player_b', model: 'model_0', legacy: 'legacy',
 }[kind] || 'video_tab');
 const DEFAULT_MAX_DEVICES = 5;
@@ -353,7 +354,8 @@ function createAppRaceSource({
       if (policyRoute?.url) {
         try { policyHost = new URL(policyRoute.url).hostname.toLowerCase(); } catch (_) {}
       }
-      const baseHosts = hostPicker.order(hostKindOf(kind));
+      const isCustom = sourcePolicy.isCustomRouteId(kind);
+      const baseHosts = isCustom ? [] : hostPicker.order(hostKindOf(kind));
       const hosts = policyHost
         ? [policyHost, ...baseHosts.filter(host => host !== policyHost)]
         : baseHosts;
@@ -410,70 +412,91 @@ function createAppRaceSource({
 
   async function runCandidate(candidate, vid, contentType, options, usedDevices, deadline, waveSignal, outerSignal) {
     throwIfAborted(waveSignal);
-    // Use outerSignal for shared device registration so aborting a slower wave
-    // never cancels an in-flight registration being awaited by another wave.
-    const { slotIndex, identity } = await devicePool.acquire({
-      excludeIndices: usedDevices,
-      signal: outerSignal || waveSignal,
-    });
-    usedDevices.add(slotIndex);
-    throwIfAborted(waveSignal);
+    const routeCfg = sourcePolicy.route(policyRouteIdOf(candidate.kind));
+    const isCustom = sourcePolicy.isCustomRouteId(candidate.kind);
+    const needsDevice = !isCustom || (routeCfg?.auth && routeCfg.auth !== 'none');
+    let slotIndex = -1;
+    let identity = null;
+    if (needsDevice) {
+      // Use outerSignal for shared device registration so aborting a slower wave
+      // never cancels an in-flight registration being awaited by another wave.
+      const acquired = await devicePool.acquire({
+        excludeIndices: usedDevices,
+        signal: outerSignal || waveSignal,
+      });
+      slotIndex = acquired.slotIndex;
+      identity = acquired.identity;
+      usedDevices.add(slotIndex);
+      throwIfAborted(waveSignal);
+    }
     const startedAt = now();
     const batchVids = Array.isArray(options.batchVids) ? options.batchVids : null;
-    const route = buildRaceRequest(candidate.kind, identity, vid, contentType, candidate.host, batchVids);
+    const route = buildRaceRequest(candidate.kind, identity, vid, contentType, isCustom ? '' : candidate.host, batchVids);
     try {
-      const response = await requestJson(
-        route.url,
-        { method: route.method, headers: route.headers, data: route.body },
-        deadline,
-        waveSignal,
+      const usePublicFetcher = route.allowPublicHost && requestJson === appSource.requestJson;
+      const response = await (usePublicFetcher
+        ? upstreamProbe.requestPublicJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, waveSignal)
+        : requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, waveSignal)
       ).catch(error => {
         // Record only an empty model request, never a registration, media or permission failure.
-        if (error.code === 'EMPTY_RESPONSE') {
+        if (error.code === 'EMPTY_RESPONSE' && identity) {
           candidate.emptyIdentity = identity;
           candidate.emptySlotIndex = slotIndex;
         }
         throw error;
       });
       throwIfAborted(waveSignal);
-      const businessCode = Number(response?.Code || response?.code || 0);
-      if (businessCode !== 0) {
-        throw Object.assign(new Error('App 多节点竞速接口拒绝请求'), {
-          code: 'BUSINESS_REJECTED',
-          businessCode,
+      let parsed;
+      if (isCustom || routeCfg?.extract) {
+        parsed = await upstreamProbe.extractPlayResultFromResponse(response, {
+          vid,
+          contentType,
+          routeCfg,
+          options: { ...options, sourceProvider: 'app_race' },
+          deadline,
+          signal: waveSignal,
+          resolveModelFn: resolveAppPlayModel,
         });
-      }
-      const entries = response?.data?.[contentType] ?? response?.data?.video_model_data ?? response?.data;
-      if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
-        for (const [entryVid, row] of Object.entries(entries)) {
-          if (!/^\d{1,30}$/.test(entryVid)) continue;
-          const siblingModel = typeof row?.video_model === 'string' ? jsonBody(row.video_model) : row?.video_model;
-          if (siblingModel && typeof siblingModel === 'object' && !Array.isArray(siblingModel)) {
-            writeCachedModel(contentType, entryVid, siblingModel, {
-              routeKind: candidate.kind,
-              host: candidate.host,
-            });
+      } else {
+        const businessCode = Number(response?.Code || response?.code || 0);
+        if (businessCode !== 0) {
+          throw Object.assign(new Error('App 多节点竞速接口拒绝请求'), {
+            code: 'BUSINESS_REJECTED',
+            businessCode,
+          });
+        }
+        const entries = response?.data?.[contentType] ?? response?.data?.video_model_data ?? response?.data;
+        if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
+          for (const [entryVid, row] of Object.entries(entries)) {
+            if (!/^\d{1,30}$/.test(entryVid)) continue;
+            const siblingModel = typeof row?.video_model === 'string' ? jsonBody(row.video_model) : row?.video_model;
+            if (siblingModel && typeof siblingModel === 'object' && !Array.isArray(siblingModel)) {
+              writeCachedModel(contentType, entryVid, siblingModel, {
+                routeKind: candidate.kind,
+                host: candidate.host,
+              });
+            }
           }
         }
+        const entry = entries?.[vid];
+        const model = typeof entry?.video_model === 'string' ? jsonBody(entry.video_model) : entry?.video_model;
+        if (!model || typeof model !== 'object' || Array.isArray(model)) {
+          throw Object.assign(new Error('App 多节点竞速未返回有效片源模型'), {
+            code: entry?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL',
+          });
+        }
+        parsed = await resolveAppPlayModel(
+          model,
+          vid,
+          { ...options, sourceProvider: 'app_race' },
+          deadline,
+          waveSignal,
+        );
       }
-      const entry = entries?.[vid];
-      const model = typeof entry?.video_model === 'string' ? jsonBody(entry.video_model) : entry?.video_model;
-      if (!model || typeof model !== 'object' || Array.isArray(model)) {
-        throw Object.assign(new Error('App 多节点竞速未返回有效片源模型'), {
-          code: entry?.video_model ? 'INVALID_RESPONSE' : 'MISSING_MODEL',
-        });
-      }
-      const parsed = await resolveAppPlayModel(
-        model,
-        vid,
-        { ...options, sourceProvider: 'app_race' },
-        deadline,
-        waveSignal,
-      );
       throwIfAborted(waveSignal);
       const elapsedMs = Math.max(1, now() - startedAt);
-      hostPicker.markGood(candidate.host, elapsedMs);
-      devicePool.markGood(slotIndex);
+      if (!isCustom) hostPicker.markGood(candidate.host, elapsedMs);
+      if (slotIndex >= 0) devicePool.markGood(slotIndex);
       routeCooldownUntil.delete(candidate.kind);
       winningRouteKind = candidate.kind;
       winningRouteHits = candidate.kind === 'video_tab' ? winningRouteHits + 1 : 0;
@@ -487,8 +510,8 @@ function createAppRaceSource({
     } catch (error) {
       if (waveSignal.aborted) throw abortError(waveSignal);
       const v5RouteRejected = error?.code === 'EMPTY_RESPONSE' && candidate.kind !== 'video_tab';
-      if (isHostError(error) && !v5RouteRejected) hostPicker.markBad(candidate.host);
-      if (isDeviceRiskError(error) && !v5RouteRejected) devicePool.markBad(slotIndex, { hard: true });
+      if (!isCustom && isHostError(error) && !v5RouteRejected) hostPicker.markBad(candidate.host);
+      if (slotIndex >= 0 && isDeviceRiskError(error) && !v5RouteRejected) devicePool.markBad(slotIndex, { hard: true });
       if (isRouteRejectError(error)) routeCooldownUntil.set(candidate.kind, now() + routeCooldownMs);
       throw error;
     }
