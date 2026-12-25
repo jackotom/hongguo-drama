@@ -1,7 +1,7 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
-## 社区多语系界面贡献致谢（2026-12-25）
+## 10.4.2 社区多语系界面贡献致谢（2026-12-25）
 
 - **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #301](https://github.com/jackotom/hongguo-drama/pull/301)，新增越南语（Tiếng Việt）界面与完整翻译词典/模板、系统语系自动识别、macOS/托盘/原生弹窗与新集通知本地化、热度与计数格式化、嵌套报错翻译及多处组件遗漏翻译补齐。
 

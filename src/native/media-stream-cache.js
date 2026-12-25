@@ -55,7 +55,7 @@ function createMediaStreamCache({
 
   // Map<`${streamKey}:${blockIndex}`, { buffer: Buffer, streamKey: string, size: number, at: number }>
   const blocks = new Map();
-  // Map<`${streamKey}:${blockIndex}`, Promise<Buffer>>
+  // Map<`${streamKey}:${blockIndex}`, { promise: Promise<Buffer>, controller: AbortController, waiters: number, settled: boolean }>
   const inflight = new Map();
   // Map<streamKey, { totalSize: number, contentType: string, acceptRanges: boolean, at: number }>
   const metaCache = new Map();
@@ -135,40 +135,95 @@ function createMediaStreamCache({
     return Buffer.concat(chunks, length);
   }
 
+  function raceWithSignal(promise, signal, onCancel) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+      onCancel?.();
+      return Promise.reject(Object.assign(new Error('分块请求已取消'), { name: 'AbortError', code: 'ERR_CANCELED' }));
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        onCancel?.();
+        reject(Object.assign(new Error('分块请求已取消'), { name: 'AbortError', code: 'ERR_CANCELED' }));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      );
+    });
+  }
+
   async function fetchBlock(streamKey, index, totalSize, fetchRange, signal) {
     const cached = getBlock(streamKey, index);
     if (cached) return cached;
-
-    const key = blockKey(streamKey, index);
-    if (inflight.has(key)) {
-      return inflight.get(key);
+    if (signal?.aborted) {
+      throw Object.assign(new Error('分块请求已取消'), { name: 'AbortError', code: 'ERR_CANCELED' });
     }
 
-    misses += 1;
-    const start = index * safeBlockSize;
-    const end = Math.min(totalSize - 1, start + safeBlockSize - 1);
-    const expectedLen = end - start + 1;
+    const key = blockKey(streamKey, index);
+    let entry = inflight.get(key);
+    if (!entry) {
+      misses += 1;
+      const start = index * safeBlockSize;
+      const end = Math.min(totalSize - 1, start + safeBlockSize - 1);
+      const expectedLen = end - start + 1;
+      const controller = new AbortController();
 
-    const promise = (async () => {
-      const startedAt = now();
-      const res = await fetchRange({ start, end, signal });
-      if (!res || res.status !== 206) {
-        res?.data?.destroy?.();
-        throw new Error(`分块请求未返回 206 (${res?.status || 'unknown'})`);
-      }
-      const buffer = await readStreamToBuffer(res.data, expectedLen + 64 * 1024);
-      if (buffer.length !== expectedLen) {
-        throw new Error(`分块长度不匹配 (${buffer.length}/${expectedLen})`);
-      }
-      putBlock(streamKey, index, buffer);
-      if (res.url) recordLineStat(res.url, true, Math.max(1, now() - startedAt));
-      return buffer;
-    })().finally(() => {
-      inflight.delete(key);
-    });
+      entry = { promise: null, controller, waiters: 0, settled: false };
+      entry.promise = (async () => {
+        const startedAt = now();
+        const res = await fetchRange({ start, end, signal: controller.signal });
+        if (!res || res.status !== 206) {
+          res?.data?.destroy?.();
+          throw new Error(`分块请求未返回 206 (${res?.status || 'unknown'})`);
+        }
+        const rangeHeader = res.headers?.['content-range'];
+        if (rangeHeader) {
+          const parsedRange = parseContentRange(rangeHeader);
+          if (!parsedRange || parsedRange.start !== start || parsedRange.end !== end) {
+            res.data?.destroy?.();
+            throw new Error(`分块区间不匹配 (${rangeHeader})`);
+          }
+        }
+        const buffer = await readStreamToBuffer(res.data, expectedLen + 64 * 1024);
+        if (buffer.length !== expectedLen) {
+          throw new Error(`分块长度不匹配 (${buffer.length}/${expectedLen})`);
+        }
+        putBlock(streamKey, index, buffer);
+        if (res.url) recordLineStat(res.url, true, Math.max(1, now() - startedAt));
+        return buffer;
+      })().finally(() => {
+        entry.settled = true;
+        inflight.delete(key);
+      });
+      // Prevent unhandled rejection when all waiters abort before upstream rejects.
+      entry.promise.catch(() => {});
+      inflight.set(key, entry);
+    }
 
-    inflight.set(key, promise);
-    return promise;
+    entry.waiters += 1;
+    let released = false;
+    const release = (abortedByWaiter) => {
+      if (released) return;
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (abortedByWaiter && entry.waiters === 0 && !entry.settled) {
+        entry.controller.abort();
+      }
+    };
+
+    try {
+      return await raceWithSignal(entry.promise, signal, () => release(true));
+    } finally {
+      release(false);
+    }
   }
 
   async function probe(streamKey, fetchRange, signal) {
@@ -192,8 +247,9 @@ function createMediaStreamCache({
     }
 
     const expectedLen = parsed.end - parsed.start + 1;
+    const fullFirstBlockLen = Math.min(safeBlockSize, parsed.total);
     const buffer = await readStreamToBuffer(res.data, expectedLen + 64 * 1024);
-    if (buffer.length === expectedLen && expectedLen <= safeBlockSize) {
+    if (buffer.length === expectedLen && expectedLen === fullFirstBlockLen) {
       putBlock(streamKey, 0, buffer);
     }
 

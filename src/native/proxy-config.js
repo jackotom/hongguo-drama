@@ -100,12 +100,27 @@ function createProxyConfig({ env = process.env, testUrl = DEFAULT_TEST_URL } = {
   }
 
   function applyToEnv(resolved, targetEnv = env) {
+    const mergeLoopbackNoProxy = (raw) => {
+      const items = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+      const lower = new Set(items.map(s => s.toLowerCase()));
+      for (const host of ['127.0.0.1', 'localhost', '::1']) {
+        if (!lower.has(host)) {
+          items.push(host);
+          lower.add(host);
+        }
+      }
+      return items.join(',');
+    };
     for (const key of PROXY_ENV_KEYS) {
       if (resolved.mode === 'system') {
         if (originalEnv[key] !== undefined) targetEnv[key] = originalEnv[key];
         else delete targetEnv[key];
-      } else if (resolved.mode === 'custom' && resolved.url && key.toLowerCase() !== 'no_proxy') {
-        targetEnv[key] = resolved.url;
+      } else if (resolved.mode === 'custom' && resolved.url) {
+        if (key.toLowerCase() === 'no_proxy') {
+          targetEnv[key] = mergeLoopbackNoProxy(targetEnv.NO_PROXY || targetEnv.no_proxy || originalEnv[key]);
+        } else {
+          targetEnv[key] = resolved.url;
+        }
       } else {
         delete targetEnv[key];
       }

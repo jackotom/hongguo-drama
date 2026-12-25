@@ -58,6 +58,38 @@ function isPrivateOrReservedIpv4(ip) {
   return false;
 }
 
+function parseIpv6Words(raw) {
+  const parts = raw.split('::');
+  if (parts.length > 2) return null;
+  const parseSide = (side, allowV4) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (allowV4 && i === tokens.length - 1 && tok.includes('.')) {
+        const v4 = tok.split('.').map(Number);
+        if (v4.length !== 4 || v4.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else if (/^[0-9a-f]{1,4}$/i.test(tok)) {
+        out.push(parseInt(tok, 16));
+      } else {
+        return null;
+      }
+    }
+    return out;
+  };
+  if (parts.length === 1) {
+    const words = parseSide(parts[0], true);
+    return words && words.length === 8 ? words : null;
+  }
+  const left = parseSide(parts[0], false);
+  const right = parseSide(parts[1], true);
+  if (!left || !right || left.length + right.length >= 8) return null;
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
 function isPrivateOrReservedIp(rawIp) {
   const ip = String(rawIp || '').replace(/^\[|\]$/g, '').trim().toLowerCase();
   if (!ip) return true;
@@ -66,22 +98,16 @@ function isPrivateOrReservedIp(rawIp) {
   const version = net.isIP(clean);
   if (version === 4) return isPrivateOrReservedIpv4(clean);
   if (version === 6) {
-    if (clean === '::' || clean === '::1') return true;
-    const mappedV4 = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
-    const mappedHex = clean.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16);
-      const lo = parseInt(mappedHex[2], 16);
-      return isPrivateOrReservedIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+    const w = parseIpv6Words(clean);
+    if (!w) return true;
+    // IPv4-mapped ::ffff:0:0/96 -> delegate to IPv4 private/reserved check
+    if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0xffff) {
+      return isPrivateOrReservedIpv4(`${(w[6] >> 8) & 255}.${w[6] & 255}.${(w[7] >> 8) & 255}.${w[7] & 255}`);
     }
-    const firstWord = parseInt(clean.split(':')[0] || '0', 16);
-    if (Number.isNaN(firstWord)) return true;
-    if ((firstWord & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
-    if ((firstWord & 0xffc0) === 0xfe80) return true; // Link-local fe80::/10
-    if ((firstWord & 0xff00) === 0xff00) return true; // Multicast ff00::/8
-    if ((firstWord & 0xffc0) === 0xfec0) return true; // Deprecated site-local
-    if (clean.startsWith('2001:db8:')) return true;
+    // Strict allowlist: only global unicast 2000::/3 minus Teredo (2001::/32), docs (2001:db8::/32), and 6to4 (2002::/16)
+    if ((w[0] & 0xe000) !== 0x2000) return true;
+    if (w[0] === 0x2001 && (w[1] === 0x0000 || w[1] === 0x0db8)) return true;
+    if (w[0] === 0x2002) return true;
     return false;
   }
   return true;

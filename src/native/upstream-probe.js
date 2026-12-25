@@ -57,6 +57,55 @@ async function assertPublicDns(hostname, { lookup = dns.promises.lookup } = {}) 
   }
 }
 
+function createCheckedLookup(lookup = dns.promises.lookup) {
+  return (hostname, options, callback) => {
+    const cb = typeof options === 'function' ? options : callback;
+    const settings = typeof options === 'number' ? { family: options } : (typeof options === 'object' && options ? options : {});
+    const host = String(hostname || '').replace(/^\[|\]$/g, '').trim().toLowerCase();
+    if (!sourcePolicy.isPublicHostname(host)) {
+      cb(Object.assign(new Error('目标主机不是允许访问的公网地址（已拦截内网或回环地址）'), { code: 'SECURITY_BLOCKED' }));
+      return;
+    }
+    const ipVer = net.isIP(host);
+    if (ipVer === 4 || ipVer === 6) {
+      if (sourcePolicy.isPrivateOrReservedIp(host)) {
+        cb(Object.assign(new Error('目标 IP 属于内网或保留地址，已拦截'), { code: 'SECURITY_BLOCKED' }));
+        return;
+      }
+      if (settings.all) cb(null, [{ address: host, family: ipVer }]);
+      else cb(null, host, ipVer);
+      return;
+    }
+    Promise.resolve(lookup(host, { ...settings, all: true, verbatim: true }))
+      .then((records) => {
+        const list = Array.isArray(records) ? records : (records ? [records] : []);
+        if (!list.length) {
+          cb(Object.assign(new Error('域名未解析到有效地址'), { code: 'ENOTFOUND' }));
+          return;
+        }
+        for (const item of list) {
+          if (sourcePolicy.isPrivateOrReservedIp(item?.address)) {
+            cb(Object.assign(new Error('目标域名解析到内网或保留 IP，已拦截 SSRF'), { code: 'SECURITY_BLOCKED' }));
+            return;
+          }
+        }
+        if (settings.all) cb(null, list);
+        else cb(null, list[0].address, list[0].family || net.isIP(list[0].address));
+      })
+      .catch((error) => cb(error));
+  };
+}
+
+function directPublicSocketOptions(parsedUrl, { lookup = dns.promises.lookup } = {}) {
+  // Third-party/custom hosts must bypass any local proxy and validate DNS at socket connect time to prevent proxy SSRF and DNS rebinding.
+  if (sourcePolicy.isOfficialHost(parsedUrl.hostname)) return {};
+  return {
+    proxy: false,
+    adapter: 'http',
+    lookup: createCheckedLookup(lookup),
+  };
+}
+
 function validatePublicUrl(rawUrl, { allowHttp = false, allowQuery = true, requireOfficial = false } = {}) {
   let url;
   try {
@@ -70,8 +119,11 @@ function validatePublicUrl(rawUrl, { allowHttp = false, allowQuery = true, requi
       code: 'SECURITY_BLOCKED',
     });
   }
-  if (!allowHttp && url.port && url.port !== '443') {
-    throw Object.assign(new Error('仅支持默认 HTTPS 443 端口'), { code: 'SECURITY_BLOCKED' });
+  const allowedPort = url.protocol === 'https:' ? '443' : '80';
+  if (url.port && url.port !== allowedPort) {
+    throw Object.assign(new Error(allowHttp ? '仅支持标准 HTTP(80) / HTTPS(443) 端口' : '仅支持默认 HTTPS 443 端口'), {
+      code: 'SECURITY_BLOCKED',
+    });
   }
   if (!allowQuery && url.search) {
     throw Object.assign(new Error('URL 不得直接携带查询参数，请放入 values'), { code: 'INVALID_URL' });
@@ -299,8 +351,10 @@ async function requestPublicJson(url, options = {}, deadline = Date.now() + 1000
     if (timeout <= 0) throw Object.assign(new Error('上游片源请求超时'), { code: 'ETIMEDOUT' });
     let response;
     try {
+      const directGuard = directPublicSocketOptions(parsed, { lookup });
       response = await httpClient({
         ...reqOpts,
+        ...directGuard,
         url: parsed.href,
         timeout,
         signal,
@@ -314,6 +368,7 @@ async function requestPublicJson(url, options = {}, deadline = Date.now() + 1000
     } catch (error) {
       if (signal?.aborted) throw abortError(signal);
       if (error?.code === 'ERR_CANCELED') throw abortError();
+      if (error?.code === 'SECURITY_BLOCKED') throw error;
       const detail = networkFailure(error?.code);
       const code = detail || ['ECONNABORTED', 'ETIMEDOUT'].includes(error?.code) ? error.code : 'ERR_NETWORK';
       throw Object.assign(new Error(['ECONNABORTED', 'ETIMEDOUT'].includes(code)
@@ -401,7 +456,9 @@ async function verifyPlayableStreamUrl(playUrl, {
       if (httpClient === axios) {
         await assertPublicDns(parsed.hostname, { lookup });
       }
+      const directGuard = directPublicSocketOptions(parsed, { lookup });
       const res = await httpClient({
+        ...directGuard,
         method: 'GET',
         url: parsed.href,
         headers: reqHeaders,
@@ -667,7 +724,9 @@ async function probeUpstreamRequest(spec = {}, {
   throwIfAborted(signal);
 
   try {
+    const directGuard = directPublicSocketOptions(parsedUrl, { lookup });
     const res = await httpClient({
+      ...directGuard,
       method: req.method,
       url: req.url,
       headers: req.headers,

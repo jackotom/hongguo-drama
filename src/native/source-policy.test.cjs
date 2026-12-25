@@ -92,3 +92,63 @@ test('v2 custom routes allow public HTTPS with auth=none + extract, block SSRF a
     assert.throws(() => policy.normalizePolicy({ revision: 2, routes: [bad] }), `Expected rejection for ${bad.id}`);
   }
 });
+
+test('isPrivateOrReservedIp blocks IPv6 transition/reserved forms and upstream-probe hardens public requests', async () => {
+  const upstreamProbe = require('./upstream-probe');
+
+  for (const blockedIp of [
+    '::',
+    '::1',
+    '::127.0.0.1',
+    '::7f00:1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '::ffff:0:7f00:1',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::',
+    '2001:0::1',
+    '2001:db8::1',
+    '100::1',
+    'fc00::1',
+    'fe80::1',
+    'ff02::1',
+  ]) {
+    assert.equal(policy.isPrivateOrReservedIp(blockedIp), true, `Expected ${blockedIp} to be blocked`);
+  }
+  for (const publicIp of ['1.1.1.1', '8.8.8.8', '::ffff:1.1.1.1', '2606:4700:4700::1111', '2400:da00::6666']) {
+    assert.equal(policy.isPrivateOrReservedIp(publicIp), false, `Expected ${publicIp} to be allowed`);
+  }
+
+  // Non-80/443 HTTP ports must be rejected even when allowHttp=true
+  assert.throws(
+    () => upstreamProbe.validatePublicUrl('http://api.example.org:11434/api/tags', { allowHttp: true }),
+    /仅支持标准 HTTP\(80\) \/ HTTPS\(443\) 端口/,
+  );
+
+  // Third-party public host requests must pass proxy:false, adapter:'http', and socket-level checked lookup
+  let capturedReq = null;
+  const rebindingLookup = async () => [{ address: '127.0.0.1', family: 4 }];
+  await upstreamProbe.requestPublicJson(
+    'https://api.example.org/play',
+    { method: 'GET' },
+    Date.now() + 5000,
+    undefined,
+    {
+      lookup: rebindingLookup,
+      httpClient: async (cfg) => {
+        capturedReq = cfg;
+        return { status: 200, data: '{"ok":true}', headers: {} };
+      },
+    },
+  );
+  assert.equal(capturedReq.proxy, false);
+  assert.equal(capturedReq.adapter, 'http');
+  assert.equal(typeof capturedReq.lookup, 'function');
+  await new Promise((resolve) => {
+    capturedReq.lookup('api.example.org', { all: true }, (err) => {
+      assert.ok(err, 'socket-level lookup must reject rebinding to 127.0.0.1');
+      assert.equal(err.code, 'SECURITY_BLOCKED');
+      resolve();
+    });
+  });
+});
