@@ -138,3 +138,56 @@ test('syncDownloadsSnapshot removes deleted task rows from downloads table', () 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('syncDownloadsSnapshot only writes changed rows and skips WAL writes when unchanged', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-sqlite-diff-'));
+  const store = createSqliteStore(dir);
+  try {
+    const tasks = Array.from({ length: 50 }, (_, idx) => ({
+      id: `t${idx + 1}`,
+      title: `Episode ${idx + 1}`,
+      filename: `ep-${idx + 1}.mp4`,
+      status: 'completed',
+      savePath: `/tmp/ep-${idx + 1}.mp4`,
+      hongguoInfo: { series_id: 's1', vid: `v${idx + 1}`, vid_index: idx + 1 },
+    }));
+    store.syncDownloadsSnapshot(tasks);
+
+    const walPath = path.join(dir, `${DB_FILENAME}-wal`);
+    const walBefore = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    // Repeated sync with identical snapshot (even with transient non-SQLite fields like temporaryDownloads) must not grow WAL.
+    for (let i = 0; i < 10; i++) {
+      store.syncDownloadsSnapshot(tasks.map(item => ({ ...item, progress: i * 10, temporaryDownloads: [{ token: i }] })));
+    }
+    const walAfterNoop = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    assert.equal(walAfterNoop, walBefore);
+
+    // Updating a single task only touches that row's updated_at.
+    const dbReadBefore = new DatabaseSync(path.join(dir, DB_FILENAME));
+    const tsBefore = new Map(dbReadBefore.prepare('SELECT id, updated_at FROM downloads').all().map(r => [r.id, r.updated_at]));
+    dbReadBefore.close();
+
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const updated = tasks.map((item, idx) => (idx === 0 ? { ...item, status: 'failed' } : item));
+    store.syncDownloadsSnapshot(updated);
+    store.close();
+
+    const dbAfter = new DatabaseSync(path.join(dir, DB_FILENAME));
+    try {
+      const rows = dbAfter.prepare('SELECT id, status, updated_at FROM downloads').all();
+      const t1 = rows.find(r => r.id === 't1');
+      const t2 = rows.find(r => r.id === 't2');
+      assert.equal(t1.status, 'failed');
+      assert.ok(t1.updated_at > tsBefore.get('t1'));
+      assert.equal(t2.updated_at, tsBefore.get('t2'));
+    } finally {
+      dbAfter.close();
+    }
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

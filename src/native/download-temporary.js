@@ -10,6 +10,11 @@ const ownerMarker = token => `hongguo-download-v2:${token}\n`;
 const identityOf = stat => typeof stat.ino === 'bigint'
   ? { dev:String(stat.dev), ino:String(stat.ino), birthtimeNs:String(stat.birthtimeNs) }
   : { dev:stat.dev, ino:stat.ino, birthtimeMs:stat.birthtimeMs };
+const sameIdentitySnapshot = (a, b) => Boolean(a && b)
+  && a.dev === b.dev
+  && a.ino === b.ino
+  && a.birthtimeNs === b.birthtimeNs
+  && a.birthtimeMs === b.birthtimeMs;
 const statOptions = identity => ({ bigint:typeof identity?.ino !== 'number' });
 const sameIdentity = (stat, identity) => {
   if (typeof identity?.ino === 'number') return Number.isSafeInteger(stat.ino) && stat.ino > 0
@@ -146,8 +151,14 @@ async function removeOwnedFile(file, identity, canRemove = () => true) {
 
 async function reserveOwnedFile(file, onChange = () => {}) {
   const handle = await fs.open(file, 'wx', 0o600);
-  let identity, open = true;
-  const inspect = async () => {
+  let identity, notifiedIdentity = null, open = true;
+  const notifyIfChanged = stat => {
+    const snapshot = identityOf(stat);
+    if (sameIdentitySnapshot(notifiedIdentity, snapshot)) return;
+    notifiedIdentity = snapshot;
+    onChange(stat);
+  };
+  const inspect = async ({ notify = true } = {}) => {
     let stat = await handle.stat({ bigint:true });
     // Some removable filesystems allocate their durable ID when the first byte is written.
     if (stat.size === 0n) {
@@ -156,7 +167,8 @@ async function reserveOwnedFile(file, onChange = () => {}) {
     }
     const current = await fs.lstat(file, statOptions(stat));
     if (!current.isFile() || !sameLiveIdentity(current, stat)) return null;
-    identity = stat; onChange(stat);
+    identity = stat;
+    if (notify) notifyIfChanged(stat);
     return stat;
   };
   const check = async () => {
@@ -169,11 +181,17 @@ async function reserveOwnedFile(file, onChange = () => {}) {
   } catch (error) { await handle.close().catch(() => {}); throw error; }
   return { check,
     remove: async () => {
+      let stat = null;
       try {
-        if (!await inspect()) return false;
+        stat = await inspect({ notify: false });
+        if (!stat) return false;
         await fs.unlink(file);
         return true;
-      } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+      } catch (error) {
+        if (error.code === 'ENOENT') return true;
+        if (stat) notifyIfChanged(stat);
+        throw error;
+      }
     },
     close: async () => { if (open) { open = false; await handle.close(); } } };
 }
@@ -229,8 +247,14 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
       return await cleanupDownloadTemporary(record, owner);
     } finally { await Promise.all([...reservations.values()].map(reserved => reserved.close())); }
   };
-  try { onChange(record); await reserve(input); }
-  catch (error) { await cleanup().catch(() => {}); throw error; }
+  try { await reserve(input); }
+  catch (error) {
+    const cleaned = await cleanup().catch(() => null);
+    if (!cleaned?.missing) {
+      try { onChange(record); } catch (_) {}
+    }
+    throw error;
+  }
   return { input, output, transcoded, record, reserveOutput: () => reserve(output), reserveTranscoded: () => reserve(transcoded),
     removeOutput, removeTranscoded, close, cleanup,
     checkInput: async () => {

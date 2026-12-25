@@ -396,3 +396,25 @@ test('legacy v1 receipts still require exact positive directory identities', asy
   assert.equal((await cleanupDownloadTemporary(unknown, owner)).count, 0);
   assert.equal((await cleanupDownloadTemporary(restored, owner)).missing, true);
 });
+
+test('stable files fire onChange once per reservation instead of rewriting on unchanged checks or cleanup', async t => {
+  const { root, owner } = fixture(t);
+  let notifications = 0;
+  const temporary = await createDownloadTemporary(root, {
+    owner,
+    onChange() { notifications += 1; },
+  });
+  assert.equal(notifications, 1, 'initial creation + input reservation should notify once');
+  fs.writeFileSync(temporary.input, 'downloaded bytes');
+  await temporary.checkInput();
+  await temporary.checkInput();
+  assert.equal(notifications, 1, 'unchanged file identity checks must not trigger redundant persistence');
+  await temporary.reserveOutput();
+  assert.equal(notifications, 2, 'reserving output notifies once');
+  fs.writeFileSync(temporary.output, 'decoded bytes');
+  await temporary.checkOutput();
+  assert.equal(notifications, 2, 'unchanged output identity check must not notify');
+  const result = await temporary.cleanup();
+  assert.equal(result.missing, true);
+  assert.equal(notifications, 2, 'successful cleanup must not trigger redundant onChange writes');
+});

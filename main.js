@@ -1114,8 +1114,11 @@ async function verifyDownloadQuality(file, quality, existing = false, verifyDeco
 }
 
 async function publishDownloadFile(temporary, destination) {
-  // A hard link would change the final file's ctime when deferred temporary cleanup runs.
-  await fsp.copyFile(temporary, destination, fs.constants.COPYFILE_EXCL);
+  // Prefer copy-on-write clone (APFS/Btrfs/XFS) to avoid rewriting the entire video file;
+  // libuv automatically falls back to standard copy on filesystems without reflink support.
+  // Unlike a hard link, a COW clone keeps an independent inode/ctime when temporary cleanup runs.
+  const flags = fs.constants.COPYFILE_EXCL | (fs.constants.COPYFILE_FICLONE || 0);
+  await fsp.copyFile(temporary, destination, flags);
 }
 
 async function completeNasExports(task) {
@@ -1141,6 +1144,22 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
   const source = axios.CancelToken.source();
   task.cancelSource = source;
   let tmpPath, writer, temporary, finalPath;
+  const cleanupTemporary = async ({ persist = false } = {}) => {
+    if (!temporary) return;
+    const current = temporary;
+    temporary = null;
+    const result = await current.cleanup().catch(() => null);
+    if (!result?.missing) {
+      console.warn('下载临时文件未清理完毕，已保留身份记录供后续安全清理');
+      return;
+    }
+    if (Array.isArray(task.temporaryDownloads)) {
+      task.temporaryDownloads = task.temporaryDownloads.filter(record => record !== current.record);
+    }
+    if (persist) {
+      try { saveDownloadTasks(); } catch (_) { /* The stored receipt remains recoverable on restart. */ }
+    }
+  };
   const numeric = /^\d{1,30}$/.test(String(vid));
   const preferV8 = numeric;
   try {
@@ -1468,6 +1487,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     const extras = hasOfflineExtras(finalPath);
     task.hasDanmaku = extras.hasDanmaku;
     task.hasComments = extras.hasComments;
+    await cleanupTemporary({ persist: false });
     saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
   } catch (error) {
     if (writer && !writer.destroyed) writer.destroy();
@@ -1478,6 +1498,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         task.fileIdentity = readFileIdentity(finalPath);
         task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
         delete task.error; delete task.sourceRetries; delete task.sourceRetryLimit;
+        await cleanupTemporary({ persist: false });
         saveDownloadTasks();
         sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
         return;
@@ -1522,16 +1543,10 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       sendToRenderer('download-failed', { id, error: task.error, retryAt: task.retryAt || null,
         sourceRetries: task.sourceRetries || 0, sourceRetryLimit: task.sourceRetryLimit || 3, qualityNotice: '' });
     }
+    await cleanupTemporary({ persist: false });
     saveDownloadTasks();
   } finally {
-    if (temporary) {
-      const result = await temporary.cleanup().catch(() => null);
-      if (!result?.missing) console.warn('下载临时文件未清理完毕，已保留身份记录供后续安全清理');
-      if (result?.missing) {
-        task.temporaryDownloads = task.temporaryDownloads.filter(record => record !== temporary.record);
-        try { saveDownloadTasks(); } catch (_) { /* The stored receipt remains recoverable on restart. */ }
-      }
-    }
+    await cleanupTemporary({ persist: true });
     if (task.cancelSource === source) delete task.cancelSource;
     if (task.writer === writer) delete task.writer;
   }

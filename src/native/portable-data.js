@@ -11,6 +11,7 @@ const path = require('path');
 const DATA_FILES = Object.freeze([
   'data.json',
   'data.playback.json',
+  'data.series.json',
   'danmaku-client.json',
   'account-session.bin',
   'source-packs.json',

@@ -12,6 +12,7 @@ fs.mkdirSync(appData, { recursive: true });
 fs.mkdirSync(portableDir, { recursive: true });
 fs.writeFileSync(path.join(appData, 'data.json'), '{"settings":{"theme":"dark"}}');
 fs.writeFileSync(path.join(appData, 'data.playback.json'), '{"series":{"time":12}}');
+fs.writeFileSync(path.join(appData, 'data.series.json'), '[{"series_id":"s1"}]');
 fs.writeFileSync(path.join(appData, 'danmaku-client.json'), '{"id":"device-1"}');
 fs.writeFileSync(path.join(appData, 'account-session.bin'), 'encrypted-session');
 fs.writeFileSync(path.join(appData, 'source-packs.json'), '{"version":1}');

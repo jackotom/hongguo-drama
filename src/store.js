@@ -1,6 +1,7 @@
 /**
  * store.js - 红果短剧持久化模块（兼容原资料格式）
- * 主 JSON 保存设置与资料索引；高频播放进度单独原子写入，避免拖慢播放。
+ * 主 JSON 保存设置与下载队列；短剧档案与高频播放进度分别独立原子写入，
+ * 避免下载队列更新时反复重写体积较大的短剧剧库或拖慢播放。
  */
 const fs = require('fs');
 const path = require('path');
@@ -8,13 +9,19 @@ const { writeJsonAtomic } = require('./native/atomic-json');
 
 let dataFile = null;
 let playbackFile = null;
+let seriesFile = null;
 let cache = null; // { settings, tasks }
 let playbackCache = null;
+let seriesCache = null;
 let durable = '{}';
+let durableCompact = null;
+let durableSeriesCompact = null;
 let errorHandler = null;
 let readError = null;
 let playbackReadError = null;
+let seriesReadError = null;
 let playbackCleanupPending = false;
+let seriesCleanupPending = false;
 let writeError = false;
 let safeStorage = null;
 let runtimeProxyPassword = '';
@@ -23,6 +30,8 @@ let runtimeAiApiKey = '';
 let aiApiKeyWarning = '';
 let maxBytes = 32 * 1024 * 1024;
 let playbackMaxBytes = 16 * 1024 * 1024;
+let seriesMaxBytes = 32 * 1024 * 1024;
+const COMPACT_JSON_THRESHOLD_BYTES = 64 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
 const AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
 const SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；代理密码仅在本次运行期间保留，重启后需要重新输入。';
@@ -31,6 +40,7 @@ const AI_SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；AI API Key 
 const AI_KEY_DECRYPT_FAILED = '已保存的 AI API Key 无法解密；原密文已保留，可重新输入或清除。';
 const READ_ERROR_MESSAGE = '读取本地数据失败，已保留原文件并暂停保存；请检查文件或目录权限，恢复数据后重启应用。';
 const PLAYBACK_READ_ERROR_MESSAGE = '读取播放进度失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
+const SERIES_READ_ERROR_MESSAGE = '读取短剧档案失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
 
 function reportReadError(message = READ_ERROR_MESSAGE) {
   try { errorHandler?.({ error: message }); } catch {}
@@ -167,6 +177,7 @@ function hydrateProxyPassword(settings) {
 function serializableCache() {
   const copy = structuredClone(cache || {});
   if (playbackCache !== null) delete copy.playback;
+  if (seriesCache !== null) delete copy.series;
   if (copy.settings) {
     stripPublicSecretFields(copy.settings);
     if (!copy.settings[PROXY_PASSWORD_CIPHER]) delete copy.settings[PROXY_PASSWORD_CIPHER];
@@ -228,15 +239,17 @@ function syncCompactedSeries(payload) {
 }
 
 function writeStoreWithCompaction(payload) {
+  const compactBytes = Buffer.byteLength(JSON.stringify(payload));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
   try {
-    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: false };
+    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: false };
   } catch (error) {
     if (error.code !== 'STORE_TOO_LARGE') throw error;
   }
   let compacted = compactSeriesList(payload.series, { includeDismissed: false });
   if (compacted) {
     try {
-      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: true };
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: true };
     } catch (error) {
       if (error.code !== 'STORE_TOO_LARGE') throw error;
     }
@@ -244,15 +257,17 @@ function writeStoreWithCompaction(payload) {
   if (compactSeriesList(payload.series, { includeDismissed: true })) {
     compacted = true;
     try {
-      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes }), compacted: true };
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: true };
     } catch (error) {
       if (error.code !== 'STORE_TOO_LARGE') throw error;
     }
   }
-  try {
-    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
-  } catch (error) {
-    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  if (initialPretty !== 0) {
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
   }
   if (compactOldestActiveSeries(payload, maxBytes)) {
     compacted = true;
@@ -260,13 +275,54 @@ function writeStoreWithCompaction(payload) {
   return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
 }
 
+function writeSeriesWithCompaction(list, limitBytes = seriesMaxBytes) {
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const compactBytes = Buffer.byteLength(JSON.stringify(next));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: false };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(next, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(next, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: 0 }), list: next, compacted };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  const wrapper = { series: next };
+  if (compactOldestActiveSeries(wrapper, limitBytes)) {
+    compacted = true;
+  }
+  return { serialized: writeJsonAtomic(seriesFile, wrapper.series, { maxBytes: limitBytes, pretty: 0 }), list: wrapper.series, compacted };
+}
+
 function loadCache() {
   if (!dataFile) throw new Error('store 未初始化');
   if (cache) return cache;
   let secretsChanged = false;
   let oversizedRecovery = false;
+  let fileExisted = false;
   try {
     const fileSize = fs.statSync(dataFile).size;
+    fileExisted = true;
     if (fileSize > maxBytes * 2) {
       throw Object.assign(new Error('STORE_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
     }
@@ -287,15 +343,17 @@ function loadCache() {
         && (typeof cache.localStrategyOverride !== 'object' || Array.isArray(cache.localStrategyOverride))) {
       throw new TypeError('Invalid store localStrategyOverride');
     }
-    if (oversizedRecovery) {
+    if (oversizedRecovery && !(Array.isArray(cache.series) && cache.series.length > 0)) {
       const payload = serializableCache();
       const { serialized, compacted } = writeStoreWithCompaction(payload);
       if (compacted) syncCompactedSeries(payload);
       durable = serialized;
+      durableCompact = JSON.stringify(payload);
       oversizedRecovery = false;
     }
   } catch (e) {
     cache = {};
+    fileExisted = false;
     if (e.code !== 'ENOENT') {
       const message = e.code === 'STORE_TOO_LARGE'
         ? `本地记录超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。`
@@ -310,7 +368,9 @@ function loadCache() {
   if (!cache.aiConfig || typeof cache.aiConfig !== 'object' || Array.isArray(cache.aiConfig)) cache.aiConfig = {};
   secretsChanged = hydrateProxyPassword(cache.settings);
   if (hydrateAiApiKey(cache.aiConfig)) secretsChanged = true;
-  durable = JSON.stringify(serializableCache());
+  const compactSnapshot = JSON.stringify(serializableCache());
+  durable = compactSnapshot;
+  durableCompact = fileExisted && !oversizedRecovery && !secretsChanged ? compactSnapshot : null;
   if (secretsChanged && !readError) flush();
   return cache;
 }
@@ -324,14 +384,21 @@ function flush() {
   }
   try {
     const payload = serializableCache();
+    const compact = JSON.stringify(payload);
+    if (!playbackCleanupPending && !seriesCleanupPending && durableCompact !== null
+        && compact === durableCompact && Buffer.byteLength(compact) <= maxBytes && fs.existsSync(dataFile)) {
+      return;
+    }
     const { serialized, compacted } = writeStoreWithCompaction(payload);
     if (compacted) syncCompactedSeries(payload);
     durable = serialized;
+    durableCompact = JSON.stringify(payload);
     if (writeError) {
       writeError = false;
       try { errorHandler?.(null); } catch {}
     }
     if (playbackCache !== null) playbackCleanupPending = false;
+    if (seriesCache !== null) seriesCleanupPending = false;
   } catch (e) {
     cache = JSON.parse(durable);
     writeError = true;
@@ -348,10 +415,107 @@ function playbackPathFor(filePath) {
   return path.join(path.dirname(filePath), `${path.basename(filePath, extension)}.playback${extension || '.json'}`);
 }
 
+function seriesPathFor(filePath) {
+  const extension = path.extname(filePath);
+  return path.join(path.dirname(filePath), `${path.basename(filePath, extension)}.series${extension || '.json'}`);
+}
+
 function playbackReadFailure(cause) {
   const error = new Error(PLAYBACK_READ_ERROR_MESSAGE, { cause });
   error.code = 'PLAYBACK_READ_FAILED';
   return error;
+}
+
+function seriesReadFailure(cause) {
+  const error = new Error(SERIES_READ_ERROR_MESSAGE, { cause });
+  error.code = 'SERIES_READ_FAILED';
+  return error;
+}
+
+function mergeSeriesLists(primary, legacy) {
+  const merged = Array.isArray(primary) ? structuredClone(primary) : [];
+  if (!Array.isArray(legacy) || legacy.length === 0) return { list: merged, changed: false };
+  const byId = new Map();
+  merged.forEach((item, index) => {
+    if (item && typeof item === 'object' && item.series_id != null) byId.set(String(item.series_id), index);
+  });
+  let changed = false;
+  for (const item of legacy) {
+    if (!item || typeof item !== 'object') continue;
+    const sid = item.series_id != null ? String(item.series_id) : '';
+    if (!sid || !byId.has(sid)) {
+      if (sid) byId.set(sid, merged.length);
+      merged.push(structuredClone(item));
+      changed = true;
+      continue;
+    }
+    const index = byId.get(sid);
+    const current = merged[index];
+    if ((Number(item.updatedAt) || 0) > (Number(current?.updatedAt) || 0)) {
+      merged[index] = structuredClone(item);
+      changed = true;
+    }
+  }
+  return { list: merged, changed };
+}
+
+function loadSeriesCache() {
+  if (seriesCache) return seriesCache;
+  if (seriesReadError) throw seriesReadError;
+  const legacy = Array.isArray(cache?.series) ? cache.series : null;
+  try {
+    if (fs.existsSync(seriesFile)) {
+      const fileSize = fs.statSync(seriesFile).size;
+      if (fileSize > seriesMaxBytes * 2) {
+        throw Object.assign(new Error('SERIES_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
+      }
+      const oversizedRecovery = fileSize > seriesMaxBytes;
+      const parsed = JSON.parse(fs.readFileSync(seriesFile, 'utf8'));
+      const list = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray(parsed.series) ? parsed.series : null);
+      if (!list) throw new TypeError('Invalid series document');
+      const { list: merged, changed } = mergeSeriesLists(list, legacy);
+      if (changed || oversizedRecovery) {
+        const result = writeSeriesWithCompaction(merged, seriesMaxBytes);
+        seriesCache = result.list;
+        durableSeriesCompact = JSON.stringify(result.list);
+      } else {
+        seriesCache = merged;
+        durableSeriesCompact = JSON.stringify(merged);
+      }
+    } else {
+      if (legacy && legacy.length > 0) {
+        const result = writeSeriesWithCompaction(legacy, seriesMaxBytes);
+        seriesCache = result.list;
+        durableSeriesCompact = JSON.stringify(result.list);
+      } else {
+        seriesCache = [];
+        durableSeriesCompact = null;
+      }
+    }
+    if (cache && Object.prototype.hasOwnProperty.call(cache, 'series')) {
+      delete cache.series;
+      if (!readError) {
+        try {
+          flush();
+          seriesCleanupPending = false;
+        } catch {
+          seriesCleanupPending = true;
+        }
+      }
+    }
+    return seriesCache;
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      seriesCache = legacy ? structuredClone(legacy) : [];
+      durableSeriesCompact = null;
+      return seriesCache;
+    }
+    seriesReadError = seriesReadFailure(error);
+    reportReadError(SERIES_READ_ERROR_MESSAGE);
+    throw seriesReadError;
+  }
 }
 
 function loadPlaybackCache() {
@@ -411,25 +575,37 @@ function init(filePath, {
   safeStorage: injectedSafeStorage,
   maxBytes: injectedMaxBytes,
   playbackMaxBytes: injectedPlaybackMaxBytes,
+  seriesMaxBytes: injectedSeriesMaxBytes,
 } = {}) {
   dataFile = filePath;
   playbackFile = playbackPathFor(filePath);
+  seriesFile = seriesPathFor(filePath);
   safeStorage = injectedSafeStorage || null;
   maxBytes = Number(injectedMaxBytes) > 0 ? Number(injectedMaxBytes) : 32 * 1024 * 1024;
   playbackMaxBytes = Number(injectedPlaybackMaxBytes) > 0 ? Number(injectedPlaybackMaxBytes) : 16 * 1024 * 1024;
+  seriesMaxBytes = Number(injectedSeriesMaxBytes) > 0 ? Number(injectedSeriesMaxBytes) : maxBytes;
   cache = null;
   playbackCache = null;
+  seriesCache = null;
+  durableCompact = null;
+  durableSeriesCompact = null;
   readError = null;
   playbackReadError = null;
+  seriesReadError = null;
   playbackCleanupPending = false;
+  seriesCleanupPending = false;
   writeError = false;
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
   runtimeAiApiKey = '';
   aiApiKeyWarning = '';
   loadCache();
-  try { loadPlaybackCache(); }
-  catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+  if (!readError) {
+    try { loadSeriesCache(); }
+    catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+    try { loadPlaybackCache(); }
+    catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+  }
 }
 
 function getSettings() {
@@ -615,16 +791,54 @@ function saveTasks(tasks) {
   flush();
 }
 
-// ===== 短剧档案（让播放页在没有下载任务时也能列出完整分集）=====
+// ===== 短剧档案（独立文件保存，避免下载队列高频持久化时反复重写庞大剧库）=====
 function getSeries() {
-  const c = loadCache();
-  if (!Array.isArray(c.series)) c.series = [];
-  return c.series;
+  loadCache();
+  if (readError) return [];
+  try {
+    const list = loadSeriesCache();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 function saveSeries(list) {
-  loadCache().series = list || [];
-  flush();
+  loadCache();
+  if (readError) throw readError;
+  loadSeriesCache();
+  if (seriesCleanupPending) {
+    delete cache.series;
+    try {
+      flush();
+      seriesCleanupPending = false;
+    } catch {
+      /* Series is saved independently; a later main save will retry the cleanup. */
+    }
+  }
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const compact = JSON.stringify(next);
+  if (durableSeriesCompact !== null && compact === durableSeriesCompact
+      && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
+    seriesCache = next;
+    return;
+  }
+  try {
+    const result = writeSeriesWithCompaction(next, seriesMaxBytes);
+    seriesCache = result.list;
+    durableSeriesCompact = JSON.stringify(result.list);
+    if (writeError) {
+      writeError = false;
+      try { errorHandler?.(null); } catch {}
+    }
+  } catch (error) {
+    writeError = true;
+    const message = error.code === 'STORE_TOO_LARGE'
+      ? error.message
+      : '短剧档案保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+    try { errorHandler?.({ error: message }); } catch {}
+    throw error;
+  }
 }
 
 // ===== 播放进度（断点续播）=====

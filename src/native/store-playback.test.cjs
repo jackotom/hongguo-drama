@@ -11,7 +11,12 @@ function fixture(t, name, initial = {}) {
   const file = path.join(directory, 'data.json');
   fs.writeFileSync(file, JSON.stringify(initial));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  return { directory, file, playback: path.join(directory, 'data.playback.json') };
+  return {
+    directory,
+    file,
+    playback: path.join(directory, 'data.playback.json'),
+    series: path.join(directory, 'data.series.json'),
+  };
 }
 
 test('legacy playback migrates to a small file and later progress saves leave the main store untouched', t => {
@@ -138,11 +143,12 @@ test('flush compacts forgotten and dismissed episode payloads and falls back to 
     ...store.getSeries(),
     { series_id: 'new-series', series_title: 'New', episodes: [{ vid: 'n1', vid_index: 1 }], dismissed: false, forgotten: false },
   ]);
-  const saved = JSON.parse(fs.readFileSync(f.file, 'utf8'));
-  assert.equal(saved.series.find(item => item.series_id === 'active').episodes.length, 1);
-  assert.equal(saved.series.find(item => item.series_id === 'new-series').episodes.length, 1);
-  assert.deepEqual(saved.series.find(item => item.series_id === 'old-forgotten').episodes, []);
-  assert.ok(fs.statSync(f.file).size <= 1200);
+  const saved = JSON.parse(fs.readFileSync(f.series, 'utf8'));
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(f.file, 'utf8')), 'series'), false);
+  assert.equal(saved.find(item => item.series_id === 'active').episodes.length, 1);
+  assert.equal(saved.find(item => item.series_id === 'new-series').episodes.length, 1);
+  assert.deepEqual(saved.find(item => item.series_id === 'old-forgotten').episodes, []);
+  assert.ok(fs.statSync(f.series).size <= 1200);
 });
 
 test('init recovers a slightly oversized pretty-printed store instead of deadlocking writes', t => {
@@ -153,6 +159,7 @@ test('init recovers a slightly oversized pretty-printed store instead of deadloc
   }));
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-store-oversized-init-'));
   const file = path.join(directory, 'data.json');
+  const seriesFile = path.join(directory, 'data.series.json');
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const oversized = JSON.stringify({
     settings: { root: '/keep' },
@@ -169,6 +176,7 @@ test('init recovers a slightly oversized pretty-printed store instead of deadloc
 
   store.init(file, { maxBytes });
   assert.ok(fs.statSync(file).size <= maxBytes);
+  assert.ok(fs.statSync(seriesFile).size <= maxBytes);
   store.saveSettings({ root: '/recovered' });
   assert.equal(store.getSettings().root, '/recovered');
   assert.deepEqual(store.getSeries().find(item => item.series_id === 'forgotten').episodes, []);
@@ -192,11 +200,49 @@ test('flush compacts oldest active series episode caches while preserving total 
   });
   store.init(f.file, { maxBytes: 1200 });
   store.saveSeries(store.getSeries());
-  const saved = JSON.parse(fs.readFileSync(f.file, 'utf8'));
-  const oldest = saved.series.find(item => item.series_id === 'oldest');
-  const newest = saved.series.find(item => item.series_id === 'newest');
+  const saved = JSON.parse(fs.readFileSync(f.series, 'utf8'));
+  const oldest = saved.find(item => item.series_id === 'oldest');
+  const newest = saved.find(item => item.series_id === 'newest');
   assert.deepEqual(oldest.episodes, []);
   assert.equal(oldest.total, 8);
   assert.equal(newest.episodes.length, 2);
-  assert.ok(fs.statSync(f.file).size <= 1200);
+  assert.ok(fs.statSync(f.series).size <= 1200);
+});
+
+test('legacy series migrates to data.series.json so saveTasks never rewrites the series catalog', t => {
+  const f = fixture(t, 'series-split', {
+    settings: { root: '/fixture' },
+    tasks: [{ id: 't1', status: 'pending' }],
+    series: [{ series_id: 's1', series_title: '漫剧一', updatedAt: 100, episodes: [{ vid: 'v1', vid_index: 1 }] }],
+  });
+  store.init(f.file);
+  assert.equal(fs.existsSync(f.series), true);
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(f.file, 'utf8')), 'series'), false);
+  assert.equal(store.getSeries().length, 1);
+
+  const seriesBefore = fs.readFileSync(f.series, 'utf8');
+  const seriesStatBefore = fs.statSync(f.series, { bigint: true });
+  store.saveTasks([{ id: 't1', status: 'completed' }]);
+  assert.equal(fs.readFileSync(f.series, 'utf8'), seriesBefore);
+  assert.equal(fs.statSync(f.series, { bigint: true }).ino, seriesStatBefore.ino);
+
+  // Saving identical tasks again skips rewriting data.json altogether.
+  const mainStatBefore = fs.statSync(f.file, { bigint: true });
+  store.saveTasks([{ id: 't1', status: 'completed' }]);
+  assert.equal(fs.statSync(f.file, { bigint: true }).ino, mainStatBefore.ino);
+
+  // Saving series leaves data.json untouched.
+  store.saveSeries([{ series_id: 's1', series_title: '漫剧一', updatedAt: 200, episodes: [{ vid: 'v1', vid_index: 1 }] }]);
+  assert.equal(fs.statSync(f.file, { bigint: true }).ino, mainStatBefore.ino);
+
+  // Re-upgrade merge: newer legacy series in data.json merges into data.series.json.
+  const doc = JSON.parse(fs.readFileSync(f.file, 'utf8'));
+  doc.series = [
+    { series_id: 's1', series_title: '漫剧一新版', updatedAt: 300, episodes: [] },
+    { series_id: 's2', series_title: '漫剧二', updatedAt: 150, episodes: [] },
+  ];
+  fs.writeFileSync(f.file, JSON.stringify(doc));
+  store.init(f.file);
+  assert.equal(store.getSeries().find(item => item.series_id === 's1').series_title, '漫剧一新版');
+  assert.equal(store.getSeries().find(item => item.series_id === 's2').series_title, '漫剧二');
 });
