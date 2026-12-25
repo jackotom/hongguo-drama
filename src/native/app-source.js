@@ -483,7 +483,7 @@ const metadataDevice = { ...DEVICE, version_code: '73532', version_name: '7.3.5.
     update_version_code: '73532', pv_player: '73532', iid: localId(), device_id: localId() };
 function signedMetadataRequest(apiPath, values = {}, payload = null) {
     if (!['/reading/distribution/category/landpage/v/', '/reading/bookapi/bookmall/cell/change/v',
-        '/novel/player/album_detail/v1/'].includes(apiPath)) {
+        '/novel/player/album_detail/v1/', '/reading/bookapi/plan/v'].includes(apiPath)) {
         throw new Error('不支持的 App 目录接口');
     }
     const device = apiPath === '/novel/player/album_detail/v1/'

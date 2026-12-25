@@ -47,11 +47,14 @@ export function rankSearchResults(results, keyword) {
     const title = normalizeSearchText(item.series_title);
     const description = normalizeSearchText(item.series_intro || item.description || '');
     const titleMatch = !!query && title.includes(query);
-    // App 上新补搜支持“用户多打了季数/后缀”的反向匹配；这类结果仍算标题命中，
-    // 不能因为标题比搜索词短就被排到“其他结果”里。
+    // App 上新补搜支持“用户多打了季数/后缀”的反向匹配；同系列展开的其他季同样算标题命中，
+    // 不能因为搜了某一季或标题比搜索词短就被排到“其他结果”里。
     const reverseMatch = item.new_release === true && title.length >= 2 && !!query && query.includes(title);
+    const sameSeriesMatch = item.same_series === true;
     const contentMatch = !!query && description.includes(query);
-    return { ...item, contentMatch,
-      relevance: title === query ? 0 : titleMatch ? 1 : reverseMatch ? 1 : contentMatch ? 2 : 3 };
-  }).sort((a, b) => a.relevance - b.relevance || (a.fuzzy === b.fuzzy ? 0 : a.fuzzy ? -1 : 1));
+    const relevance = title === query ? 0 : titleMatch || reverseMatch || sameSeriesMatch ? 1 : contentMatch ? 2 : 3;
+    const sortRank = typeof item.series_group_relevance === 'number' ? item.series_group_relevance : relevance;
+    return { ...item, contentMatch, relevance, _sortRank: sortRank };
+  }).sort((left, right) => left._sortRank - right._sortRank || (left.fuzzy === right.fuzzy ? 0 : left.fuzzy ? -1 : 1))
+    .map(({ _sortRank, ...rest }) => rest);
 }

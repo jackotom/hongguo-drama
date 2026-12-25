@@ -63,10 +63,14 @@ function applyEpisodeUpdate(record, oldSeries, freshSeries, now = Date.now()) {
     lastEpisodeCheckError: '', lastCheckError: record.lastSequelCheckError || '' };
 }
 
+function stripSeasonSeparator(value) {
+  return String(value || '').replace(/[:：\-—·/_、,，]+$/u, '');
+}
+
 function seasonTitle(title) {
   const text = String(title || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
   const match = text.match(/^(.*?)(?:(?:第)?([一二三四五六七八九十百零两\d]+)[季部]|[（(](?:第)?([一二三四五六七八九十百零两\d]+)(?:[季部])?[）)]|season(\d+))$/i);
-  if (!match) return { base: text, season: 1, explicit: false };
+  if (!match) return { base: stripSeasonSeparator(text), season: 1, explicit: false };
   const value = match[2] || match[3] || match[4];
   let season = Number(value);
   if (!Number.isFinite(season)) {
@@ -79,9 +83,9 @@ function seasonTitle(title) {
     season = /[十百]/.test(value) ? n + digit : Number([...value].map(char => digits[char]).join(''));
   }
   // Bare bracket numbers can be years or other title metadata; accept only modest season numbers.
-  if (match[3] && season > 99) return { base: text, season: 1, explicit: false };
-  if (!Number.isSafeInteger(season) || season < 1) return { base: text, season: 1, explicit: false, invalid: true };
-  return { base: match[1], season, explicit: true };
+  if (match[3] && season > 99) return { base: stripSeasonSeparator(text), season: 1, explicit: false };
+  if (!Number.isSafeInteger(season) || season < 1) return { base: stripSeasonSeparator(text), season: 1, explicit: false, invalid: true };
+  return { base: stripSeasonSeparator(match[1]), season, explicit: true };
 }
 
 function sourceOf(id) {

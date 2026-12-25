@@ -1,9 +1,14 @@
 // Registered, signed App search; the caller chooses website/new-release fallback.
-const { signedSearchRequest, parseSearchInteger, requestJson } = require('./app-source');
+const { signedSearchRequest, signedMetadataRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 
 const SEARCH_TAB = 11;
 const DEFAULT_TIMEOUT_MS = 8000;
+const SERIES_PLAN_PATH = '/reading/bookapi/plan/v';
+const SERIES_PLAN_CACHE_TTL_MS = 5 * 60 * 1000;
+const SERIES_PLAN_CACHE_LIMIT = 120;
+const seriesSeasonsCache = new Map();
+const seriesSeasonsPending = new Map();
 
 function appError(message, code) {
   return Object.assign(new Error(message), { code });
@@ -68,7 +73,7 @@ function normalizeHeatText(value) {
 function heatOf(...sources) {
   for (const src of sources) {
     if (!src || typeof src !== 'object') continue;
-    for (const key of ['heat_text', 'heatText', 'hot_text', 'hotText', 'heat', 'popularity_text', 'read_count_text', 'play_count_text']) {
+    for (const key of ['heat_text', 'heatText', 'hot_text', 'hotText', 'rec_text', 'heat', 'popularity_text', 'read_count_text', 'play_count_text']) {
       const formatted = normalizeHeatText(src[key]);
       if (formatted) return formatted;
     }
@@ -98,6 +103,74 @@ async function defaultRequest(signed, deadline) {
   }
 }
 
+function playableSeries(item) {
+  const contentType = item?.content_type == null ? 1004 : Number(item.content_type);
+  if (![1, 1003, 1004].includes(contentType)) return false;
+  if (contentType === 1003) {
+    const albumId = String(item?.album_info?.album_id_str || item?.album_info?.album_id || '');
+    return /^\d{1,30}$/.test(albumId) && albumId === String(item?.series_id || '')
+      && Number(item.album_info?.episode_cnt) > 0;
+  }
+  return /^\d{1,30}$/.test(String(item?.series_id || ''));
+}
+
+function tagsFromVideo(video) {
+  const raw = video?.category_schema || video?.video_detail?.category_schema;
+  let parsed = [];
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try { parsed = JSON.parse(raw); } catch { parsed = []; }
+  } else if (Array.isArray(raw)) {
+    parsed = raw;
+  }
+  const tags = [];
+  for (const entry of parsed) {
+    const name = cleanTitle(typeof entry === 'string' ? entry : entry?.name || entry?.tag_name || entry?.title);
+    if (name && !tags.includes(name)) tags.push(name);
+    if (tags.length >= 4) break;
+  }
+  return tags;
+}
+
+function toSearchItem(video, cell = {}, extra = {}) {
+  const contentType = String(video.content_type ?? 1004);
+  const album = contentType === '1003' ? video.album_info || {} : {};
+  const detail = video.video_detail && typeof video.video_detail === 'object' ? video.video_detail : {};
+  const seriesId = String(contentType === '1003' ? album.album_id_str || album.album_id : video.series_id);
+  const title = cleanTitle(
+    cell?.search_high_light?.title?.text
+    || album.title
+    || video.title
+    || detail.series_title
+    || cell?.cell_name
+    || ''
+  );
+  if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
+  const rating = ratingOf(album, video, detail, cell);
+  const heat = heatOf(album, video, detail, cell);
+  const tags = tagsFromVideo(video);
+  return {
+    series_id: seriesId,
+    series_title: title,
+    cover: appCover(album.cover || video?.cover || detail.series_cover),
+    episode_count: Number(album.episode_cnt ?? video?.episode_cnt ?? detail.episode_cnt ?? video?.episode_count ?? 0) || 0,
+    ...(tags.length ? { tags } : {}),
+    description: cleanTitle(album.intro || video?.series_intro || video?.video_desc || detail.series_intro || cell?.series_intro || ''),
+    ...(rating !== null ? { rating } : {}),
+    ...(heat ? { heat } : {}),
+    content_type: contentType,
+    source: 'hongguo',
+    url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,
+    ...extra,
+  };
+}
+
+function parseLynxCell(cell) {
+  if (!cell?.lynx_data) return null;
+  if (typeof cell.lynx_data === 'object') return cell.lynx_data;
+  if (typeof cell.lynx_data !== 'string') return null;
+  try { return JSON.parse(cell.lynx_data); } catch { return null; }
+}
+
 function parseSearchPayload(payload, { page = 1 } = {}) {
   page = parseSearchInteger(page);
   if (page === null || page < 1 || page > 50) throw appError('App 搜索页码需为 1 至 50 的整数', 'APP_INPUT');
@@ -108,40 +181,29 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
   const tab = tabs.find(item => Number(item?.tab_type) === SEARCH_TAB);
   if (!tab) throw appError('App 搜索暂未返回短剧结果', 'APP_TAB_MISSING');
   const seen = new Set(), results = [];
-  const playableSeries = item => {
-    const contentType = item?.content_type == null ? 1004 : Number(item.content_type);
-    if (![1003, 1004].includes(contentType)) return false;
-    if (contentType === 1003) {
-      const albumId = String(item?.album_info?.album_id_str || item?.album_info?.album_id || '');
-      return /^\d{1,30}$/.test(albumId) && albumId === String(item?.series_id || '')
-        && Number(item.album_info?.episode_cnt) > 0;
-    }
-    return /^\d{1,30}$/.test(String(item?.series_id || ''));
+  const pushItem = item => {
+    if (!item || seen.has(item.series_id)) return;
+    seen.add(item.series_id);
+    results.push(item);
   };
   for (const cell of Array.isArray(tab.data) ? tab.data : []) {
-    const video = (Array.isArray(cell?.video_data) ? cell.video_data : []).find(playableSeries);
-    // Header/ad/search-suggestion cells have no video_data; their book_id is not a drama.
-    if (!video) continue;
-    const contentType = String(video.content_type ?? 1004);
-    const album = contentType === '1003' ? video.album_info || {} : {};
-    const seriesId = String(contentType === '1003' ? album.album_id_str || album.album_id : video.series_id);
-    const title = cleanTitle(cell?.search_high_light?.title?.text || album.title || video.title || cell?.cell_name || '');
-    if (!title || seen.has(seriesId)) continue;
-    seen.add(seriesId);
-    const rating = ratingOf(album, video, cell);
-    const heat = heatOf(album, video, cell);
-    results.push({
-      series_id: seriesId,
-      series_title: title,
-      cover: appCover(album.cover || video?.cover),
-      episode_count: Number(album.episode_cnt ?? video?.episode_cnt ?? video?.episode_count ?? 0) || 0,
-      description: cleanTitle(album.intro || video?.series_intro || video?.video_desc || cell?.series_intro || ''),
-      ...(rating !== null ? { rating } : {}),
-      ...(heat ? { heat } : {}),
-      content_type: contentType,
-      source: 'hongguo',
-      url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,
-    });
+    const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+    for (const video of videos) {
+      pushItem(toSearchItem(video, cell));
+    }
+    const lynx = parseLynxCell(cell);
+    const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
+    const lynxUrl = String(cell?.cell_url || lynx?.cell_url || '');
+    const isSeriesCard = lynxName === '系列剧' || lynxUrl.includes('same_ip_same_series_land_page');
+    const isAltVersionCard = lynxName === '其他版本' || lynxUrl.includes('same_ip_diff_series_land_page');
+    if (Array.isArray(lynx?.cell_data) && (isSeriesCard || isAltVersionCard)) {
+      for (const subCell of lynx.cell_data) {
+        const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
+        for (const subVideo of subVideos) {
+          pushItem(toSearchItem(subVideo, subCell, isSeriesCard ? { same_series: true } : {}));
+        }
+      }
+    }
   }
   const hasMore = tab.has_more === true && page < 50;
   return {
@@ -161,6 +223,81 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
   };
 }
 
+function writeSeriesSeasonsCache(key, value) {
+  if (seriesSeasonsCache.size >= SERIES_PLAN_CACHE_LIMIT) {
+    const oldest = seriesSeasonsCache.keys().next().value;
+    if (oldest !== undefined) seriesSeasonsCache.delete(oldest);
+  }
+  seriesSeasonsCache.set(key, { at: Date.now(), value });
+}
+
+async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, request = defaultRequest, useCache } = {}) {
+  const id = String(seriesId || '').trim();
+  if (!/^\d{6,30}$/.test(id)) return { success: false, results: [], error: '无效的剧集 ID' };
+  const caching = useCache === undefined ? request === defaultRequest : useCache === true;
+  if (caching) {
+    const cached = seriesSeasonsCache.get(id);
+    if (cached && Date.now() - cached.at < SERIES_PLAN_CACHE_TTL_MS) {
+      return { success: true, results: cached.value.map(item => ({ ...item })) };
+    }
+    const existing = seriesSeasonsPending.get(id);
+    if (existing) {
+      const shared = await existing;
+      return { ...shared, results: (shared.results || []).map(item => ({ ...item })) };
+    }
+  }
+  const budget = Number(deadline) > 0 ? deadline : Date.now() + DEFAULT_TIMEOUT_MS;
+  const run = (async () => {
+    const seen = new Set();
+    const results = [];
+    let offset = 0;
+    let sessionId = '';
+    const pageLimit = Math.max(1, Math.min(10, Number(maxPages) || 5));
+    for (let pageIndex = 0; pageIndex < pageLimit; pageIndex += 1) {
+      if (budget <= Date.now()) break;
+      const params = {
+        scene: '10',
+        from: 'same_ip_same_series_land_page',
+        stick_ids: id,
+        offset: String(offset),
+      };
+      if (sessionId) params.session_id = sessionId;
+      const signed = signedMetadataRequest(SERIES_PLAN_PATH, params);
+      const payload = await request(signed, budget);
+      if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
+        if (pageIndex === 0) return { success: false, results: [], error: '系列剧接口返回异常' };
+        break;
+      }
+      const block = Array.isArray(payload.data) ? payload.data[0] : null;
+      const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
+      let addedOnPage = 0;
+      for (const cell of cells) {
+        const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+        for (const video of videos) {
+          const item = toSearchItem(video, cell, { same_series: true });
+          if (item && !seen.has(item.series_id)) {
+            seen.add(item.series_id);
+            results.push(item);
+            addedOnPage += 1;
+          }
+        }
+      }
+      if (block?.has_more !== true || !cells.length || addedOnPage === 0) break;
+      const nextOffset = parseSearchInteger(block.next_offset);
+      if (nextOffset === null || nextOffset <= offset) break;
+      offset = nextOffset;
+      if (block.session_id) sessionId = String(block.session_id);
+    }
+    if (caching) writeSeriesSeasonsCache(id, results);
+    return { success: true, results };
+  })().catch(error => ({ success: false, results: [], error: error?.message || '查询同系列季度失败' }))
+    .finally(() => { if (caching) seriesSeasonsPending.delete(id); });
+
+  if (caching) seriesSeasonsPending.set(id, run);
+  const outcome = await run;
+  return { ...outcome, results: (outcome.results || []).map(item => ({ ...item })) };
+}
+
 async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, request = defaultRequest } = {}) {
   const kw = cleanTitle(keyword);
   if (!kw || kw.length > 80) throw appError('App 搜索词无效', 'APP_INPUT');
@@ -178,4 +315,4 @@ async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, reque
   return parseSearchPayload(payload, { page: pg });
 }
 
-module.exports = { searchApp, parseSearchPayload, cleanTitle, appCover, DEFAULT_TIMEOUT_MS };
+module.exports = { searchApp, fetchSeriesSeasons, parseSearchPayload, cleanTitle, appCover, DEFAULT_TIMEOUT_MS };

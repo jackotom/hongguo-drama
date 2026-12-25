@@ -83,3 +83,15 @@ test('formatSearchRating and formatSearchHeat format rating, heat and fallback s
   assert.equal(formatSearchHeat({ favorite_count: 120000000 }), '1.2亿收藏');
   assert.equal(formatSearchHeat({}), '');
 });
+
+test('expanded same-series seasons stay title-matched and grouped in season order', () => {
+  const ranked = rankSearchResults([
+    { source: 'hongguo', series_id: '101', series_title: '持械入宋：第一季', same_series: true, series_group_relevance: 0 },
+    { source: 'hongguo', series_id: '102', series_title: '持械入宋：第二季', same_series: true, series_group_relevance: 0 },
+    { source: 'hongguo', series_id: '111', series_title: '持械入宋：第十一季', same_series: true, series_group_relevance: 0 },
+    { source: 'hongguo', series_id: '201', series_title: '完全无关的剧', series_intro: '提及持械入宋：第十一季' },
+  ], '持械入宋：第十一季');
+  assert.deepEqual(ranked.map(item => item.series_id), ['101', '102', '111', '201']);
+  assert.deepEqual(ranked.map(item => item.relevance), [1, 1, 0, 2]);
+  assert.equal(ranked[0]._sortRank, undefined);
+});
