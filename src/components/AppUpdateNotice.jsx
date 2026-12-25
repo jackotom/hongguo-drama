@@ -174,7 +174,7 @@ export default function AppUpdateNotice({ currentVersion, onStatusChange } = {})
                 : t('已是最新版本。');
   return <section className="app-update-notice" role="dialog" aria-label={t("软件更新")} aria-describedby="app-update-description" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
     <button type="button" className="icon-btn app-update-close" aria-label={t("关闭更新提醒")} title={t("关闭更新提醒")} onClick={close}><X size={18} /></button>
-    <h2 aria-live="polite">{title}</h2>
+    <h2 aria-live="polite">{t(title)}</h2>
     <p id="app-update-description">{description}</p>
     {downloading && <div className="app-update-progress"><progress max="100" value={percent} aria-label={t("更新下载进度")} /><span>{t(percent)}%</span></div>}
     <div className="app-update-actions">

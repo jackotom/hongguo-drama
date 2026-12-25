@@ -1,4 +1,4 @@
-import { t, useLanguage } from '../i18n';
+import { t, translateMetric, useLanguage } from '../i18n';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './Browse.css';
@@ -635,7 +635,7 @@ function Browse({ onNavigate, active = true }) {
 
       {sourcesError && <p className="browse-source-note" role="status">{t("来源列表更新失败，暂用上次列表。可在设置重新保存来源后重试。")}</p>}
       {source === 'hongguo' && catalogChannel === 'app' && <p className="browse-source-note" role="status">{t("App 快速线路只显示部分片单；需要更完整的目录时请切换到“官网”。")}</p>}
-      {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{mediaSourceLabel(source, mediaSources)}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
+      {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{t(mediaSourceLabel(source, mediaSources))}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
       {source === 'xifan' && <p className="browse-source-note">{t("当前提供题材分类，西饭热播榜暂未接入。")}</p>}
       {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。如需按个人会员权限观看，可在「设置 → 内置来源」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
       {source === 'dramabox' && <p className="browse-source-note">{t("DramaBox 官网公开片单；如需按个人会员权限观看，可在「设置 → 内置来源」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
@@ -746,11 +746,11 @@ function Browse({ onNavigate, active = true }) {
                 <div className="browse-card-title">{item.series_title}</div>
                 {item.completion_status === 'completed' && <div className="browse-completion-label">{t("已完结")}</div>}
                 {item.completion_status === 'ongoing' && <div className="browse-completion-label">{t("更新中")}</div>}
-                {item.heat && <div className="browse-card-heat">{t(item.heat)}</div>}
+                {item.heat && <div className="browse-card-heat">{translateMetric(item.heat)}</div>}
                 {item.tags && item.tags.length > 0 && (
                   <div className="browse-card-tags">
                     {item.tags.slice(0, 2).map((tag) => (
-                      <span key={tag} className="browse-tag">{tag}</span>
+                      <span key={tag} className="browse-tag">{translateMetric(tag)}</span>
                     ))}
                   </div>
                 )}
@@ -812,7 +812,7 @@ function Browse({ onNavigate, active = true }) {
                     {detail.cover && <img key={detail.cover} src={detail.cover} alt="" className="browse-drawer-cover" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                     <div className="browse-drawer-meta">
                       <div className="browse-drawer-count">
-                        {mediaSourceLabel(detail.series_id, mediaSources)}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}</div>
+                        {t(mediaSourceLabel(detail.series_id, mediaSources))}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}</div>
                       {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}

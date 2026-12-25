@@ -851,7 +851,7 @@ export default function SourcePackSettings() {
           <strong>{t('当前正在使用本机临时策略')}</strong>
           <span>
             {t('来源：{0}', [t(overrideSourceName)])}
-            {override.label ? ` · ${override.label}` : ''}
+            {override.label ? ` · ${t(override.label)}` : ''}
             {override.shortFingerprint ? ` · #${override.shortFingerprint}` : ''}
           </span>
         </div>
@@ -879,7 +879,7 @@ export default function SourcePackSettings() {
               <li key={item.id} className={isActive ? 'is-active' : ''}>
                 <div className="custom-strategy-copy">
                   <div className="custom-strategy-title">
-                    <strong>{item.name}</strong>
+                    <strong>{t(item.name)}</strong>
                     {isActive && <span className="ai-agent-selected-tag">{t('当前生效')}</span>}
                     {item.verifiedAt > 0 && <span className="custom-strategy-verified-tag">{t('已试播')}</span>}
                   </div>
@@ -1126,7 +1126,7 @@ export default function SourcePackSettings() {
                 rows={9}
                 spellCheck={false}
                 value={customJson}
-                placeholder='{"label":"我的策略","routes":[{"id":"video_tab","enabled":true,"order":10,"auth":"player"}]}'
+                placeholder={t('{"label":"我的策略","routes":[{"id":"video_tab","enabled":true,"order":10,"auth":"player"}]}')}
                 onChange={(e) => {
                   setCustomJson(e.target.value);
                   setCustomPreview(null);
@@ -1218,7 +1218,7 @@ export default function SourcePackSettings() {
                   className="input-field strategy-textarea"
                   rows={5}
                   value={importInput}
-                  placeholder='{"routes": [...]} 或 hongguo-drama://import-strategy?...'
+                  placeholder={t('{"routes": [...]} 或 hongguo-drama://import-strategy?...')}
                   onChange={(e) => setImportInput(e.target.value)}
                 />
                 <div className="source-pack-actions">
@@ -1242,7 +1242,7 @@ export default function SourcePackSettings() {
                 {importDraft.duplicate?.duplicate && (
                   <div className="proxy-test-result warn" role="status">
                     <AlertCircle size={14} />
-                    <span>{t('该策略与「{0}」内容完全一致。', [importDraft.duplicate.label || t('官方策略包')])}</span>
+                    <span>{t('该策略与「{0}」内容完全一致。', [t(importDraft.duplicate.label || '官方策略包')])}</span>
                   </div>
                 )}
                 <StrategyDiffList diff={importDraft.diff} />
@@ -1306,8 +1306,8 @@ export default function SourcePackSettings() {
     {uploadOpen && (() => {
       const selectedTarget = resolveUploadTarget(uploadTargetKey);
       const activeOptionLabel = override
-        ? t('当前生效策略：{0}（{1}）', [override.label || t(overrideSourceName), t(overrideSourceName)])
-        : t('当前生效策略：{0}（官方原包）', [workspace?.active?.label || t('官方策略包')]);
+        ? t('当前生效策略：{0}（{1}）', [t(override.label || overrideSourceName), t(overrideSourceName)])
+        : t('当前生效策略：{0}（官方原包）', [t(workspace?.active?.label || '官方策略包')]);
       return (
         <div className="proxy-modal-mask" onClick={() => setUploadOpen(false)}>
           <div className="proxy-modal strategy-modal" role="dialog" aria-modal="true" aria-labelledby="strategy-upload-title" onClick={e => e.stopPropagation()}>
@@ -1369,7 +1369,7 @@ export default function SourcePackSettings() {
                     <div className="strategy-candidate-box">
                       <div className="strategy-fp-row">
                         <div className="strategy-upload-preview-head">
-                          <strong>{selectedTarget.name}</strong>
+                          <strong>{t(selectedTarget.name)}</strong>
                           <span className="strategy-engine-chip">{t(selectedTarget.sourceBadge)}</span>
                         </div>
                         {(uploadState?.shortFingerprint || selectedTarget.shortFingerprint) && (
@@ -1392,8 +1392,8 @@ export default function SourcePackSettings() {
                       <AlertCircle size={14} />
                       <span>
                         {uploadState.source === 'official'
-                          ? t('所选策略与「{0}」完全一致，无需重复上传。请在上方切换选择你的自定义策略、AI 自愈策略或本地 JSON 文件。', [uploadState.label || t('官方策略包')])
-                          : t('线上已有该策略：{0}，无需重复上传。', [uploadState.existing?.label || uploadState.label || t('官方或社区策略')])}
+                          ? t('所选策略与「{0}」完全一致，无需重复上传。请在上方切换选择你的自定义策略、AI 自愈策略或本地 JSON 文件。', [t(uploadState.label || '官方策略包')])
+                          : t('线上已有该策略：{0}，无需重复上传。', [t(uploadState.existing?.label || uploadState.label || '官方或社区策略')])}
                       </span>
                     </div>
                   ) : uploadState?.uploaded ? (

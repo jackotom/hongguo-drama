@@ -9,6 +9,7 @@ const LOCALIZED_NAMES = {
   zh_CN: '红果短剧',
   'zh-Hans': '红果短剧',
   en: 'Hongguo Drama',
+  vi: 'Hồng Quả',
 };
 
 function ensurePlistLocalization(plistPath, locales) {

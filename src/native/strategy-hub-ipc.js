@@ -17,6 +17,7 @@ const { safeErrorText } = require('./error-text');
 function createStrategyHubController({
   ipcMain,
   dialog,
+  nativeText = zhCN => zhCN,
   store,
   hongguo,
   appVersion = '',
@@ -550,7 +551,7 @@ function createStrategyHubController({
       try {
         const win = getMainWindow?.();
         const picked = await dialog.showOpenDialog(win || undefined, {
-          title: '选择策略 JSON 文件',
+          title: nativeText('选择策略 JSON 文件', 'Chọn tệp JSON cấu hình'),
           properties: ['openFile'],
           filters: [{ name: 'JSON', extensions: ['json'] }],
         });

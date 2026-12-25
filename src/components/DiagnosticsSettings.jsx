@@ -247,7 +247,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
     try {
       const res = await api.rotateDeviceFingerprint();
       if (res?.success) {
-        setNotice(t('已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载', [res.profile?.label || '新设备']));
+        setNotice(t('已切换设备指纹为：{0}，并清空受限缓存，可直接重试播放或下载', [res.profile?.label || t('新设备')]));
       } else {
         setNotice(res?.error || '切换设备指纹失败');
       }
@@ -280,7 +280,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
               <Check size={14} />
               <span>{t('当前已选用于播放诊断：')}</span>
               <strong>{t(activeSummary.name)}</strong>
-              <span className="strategy-engine-chip">{activeSummary.commandSummary || activeSummary.kindLabel}</span>
+              <span className="strategy-engine-chip">{t(activeSummary.commandSummary || activeSummary.kindLabel)}</span>
             </>
           ) : (
             <>
@@ -327,7 +327,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                 ])}
               </strong>
               <small>
-                {(aiProgress.engine?.commandSummary || activeSummary?.commandSummary || '')}
+                {t(aiProgress.engine?.commandSummary || activeSummary?.commandSummary || '')}
                 {` · ${t('已耗时 {0} 秒', [aiElapsedSec])}`}
               </small>
             </div>
@@ -345,7 +345,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                 </span>
                 <span className="strategy-step-copy">
                   <strong>{t(step.label)}</strong>
-                  {step.detail && <small>{step.detail}</small>}
+                  {step.detail && <small>{t(step.detail)}</small>}
                 </span>
               </li>
             ))}
@@ -365,7 +365,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
               {aiProgress.agentTrace.map((item, idx) => (
                 <li key={`${item.turn}-${idx}`} className={item.ok ? 'is-ok' : 'is-fail'}>
                   <span className="strategy-trace-tag">{`#${item.turn} ${t(AGENT_ACTION_LABELS[item.action] || item.action)}`}</span>
-                  <span className="strategy-trace-summary">{item.summary}</span>
+                  <span className="strategy-trace-summary">{t(item.summary)}</span>
                   {item.elapsedMs > 0 && <small>{`${item.elapsedMs}ms`}</small>}
                 </li>
               ))}
@@ -408,7 +408,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                 {aiResult.agentTrace.map((item, idx) => (
                   <li key={`${item.turn}-${idx}`} className={item.ok ? 'is-ok' : 'is-fail'}>
                     <span className="strategy-trace-tag">{`#${item.turn} ${t(AGENT_ACTION_LABELS[item.action] || item.action)}`}</span>
-                    <span className="strategy-trace-summary">{item.summary}</span>
+                    <span className="strategy-trace-summary">{t(item.summary)}</span>
                     {item.elapsedMs > 0 && <small>{`${item.elapsedMs}ms`}</small>}
                   </li>
                 ))}
@@ -441,7 +441,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                       ? t('内存沙盒试播通过：命中 {0}{1}{2}（{3}ms）', [
                         aiResult.sandbox.playback?.matchedRoute || 'app',
                         aiResult.sandbox.playback?.quality ? ` · ${aiResult.sandbox.playback.quality}` : '',
-                        aiResult.sandbox.playback?.streamVerified ? ' · 真流已验通' : '',
+                        aiResult.sandbox.playback?.streamVerified ? t(' · 真流已验通') : '',
                         aiResult.sandbox.playback?.elapsedMs || 0,
                       ])
                       : t('内存沙盒试播未通过：{0}', [aiResult.sandbox.error || t('未取得有效视频流')])}

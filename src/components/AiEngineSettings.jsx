@@ -661,7 +661,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                               : t('本机 CLI（未在常用 PATH 中检测到）')}
                         </small>
                         {probe?.status === 'ok' && probe.detail && (
-                          <small className="ai-agent-probe-ok" role="status">{probe.detail}</small>
+                          <small className="ai-agent-probe-ok" role="status">{t(probe.detail)}</small>
                         )}
                         {probe?.status === 'fail' && probe.error && (
                           <small className="source-order-probe-error" role="status">{t(probe.error)}</small>

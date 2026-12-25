@@ -178,13 +178,15 @@ function createDesktopUxController({
     if (appTitle === '红果短剧') {
       if (interfaceLanguage === 'en') return 'Hongguo Drama';
       if (interfaceLanguage === 'zh-TW') return '紅果短劇';
+      if (interfaceLanguage === 'vi') return 'Hồng Quả';
     }
     return appTitle;
   }
 
-  function trayLabel(zhCN, en, zhTW = zhCN) {
+  function trayLabel(zhCN, en, zhTW = zhCN, vi = en) {
     if (interfaceLanguage === 'en') return en;
     if (interfaceLanguage === 'zh-TW') return zhTW;
+    if (interfaceLanguage === 'vi') return vi;
     return zhCN;
   }
 
@@ -192,21 +194,21 @@ function createDesktopUxController({
     if (!tray || tray.isDestroyed?.() || !Menu?.buildFromTemplate) return;
     const title = currentAppTitle();
     const items = [
-      { label: trayLabel(`显示 ${title}`, `Show ${title}`, `顯示 ${title}`), click: () => showMainWindow() },
+      { label: trayLabel(`显示 ${title}`, `Show ${title}`, `顯示 ${title}`, `Hiện ${title}`), click: () => showMainWindow() },
     ];
     if (passthrough) {
-      items.push({ label: trayLabel('关闭鼠标穿透', 'Disable Click-Through', '關閉滑鼠穿透'), click: () => setMousePassthrough(false) });
+      items.push({ label: trayLabel('关闭鼠标穿透', 'Disable Click-Through', '關閉滑鼠穿透', 'Tắt xuyên chuột'), click: () => setMousePassthrough(false) });
     }
     if (isStealthEnabled()) {
-      items.push({ label: trayLabel('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗'), click: () => onExitStealth() });
+      items.push({ label: trayLabel('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗', 'Thoát cửa sổ nhỏ'), click: () => onExitStealth() });
     }
     items.push({ type: 'separator' });
-    items.push({ label: trayLabel(`退出 ${title}`, `Quit ${title}`, `結束 ${title}`), click: () => onQuit() });
+    items.push({ label: trayLabel(`退出 ${title}`, `Quit ${title}`, `結束 ${title}`, `Thoát ${title}`), click: () => onQuit() });
     tray.setContextMenu(Menu.buildFromTemplate(items));
   }
 
   function setInterfaceLanguage(language) {
-    interfaceLanguage = ['zh-CN', 'zh-TW', 'en'].includes(language) ? language : 'zh-CN';
+    interfaceLanguage = ['zh-CN', 'zh-TW', 'en', 'vi'].includes(language) ? language : 'zh-CN';
     if (tray && !tray.isDestroyed?.()) {
       tray.setToolTip?.(currentAppTitle());
       updateTrayMenu();

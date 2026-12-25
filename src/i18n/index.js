@@ -4,6 +4,8 @@ import english from './en.json';
 import templates from './templates.json';
 import traditionalChinese from './zh-TW.json';
 import templatesTraditionalChinese from './templates.zh-TW.json';
+import vietnamese from './vi.json';
+import templatesVietnamese from './templates.vi.json';
 import { resolveLanguage, readPreference, savePreference, LANGUAGE_KEY } from './language.mjs';
 
 let locale = typeof navigator === 'undefined' ? '' : navigator.language;
@@ -14,18 +16,34 @@ let language = resolveLanguage(preference, locale);
 const listeners = new Set();
 const translateEnglish = createTranslator(english, templates);
 const translateTraditionalChinese = createTranslator(traditionalChinese, templatesTraditionalChinese);
+const translateVietnamese = createTranslator(vietnamese, templatesVietnamese, { nested: true });
 
 export function t(value, values) {
   if (language === 'en') return translateEnglish(value, values);
   if (language === 'zh-TW') return translateTraditionalChinese(value, values);
+  if (language === 'vi') return translateVietnamese(value, values);
   return formatMessage(value, values);
+}
+// Compact counts: 58.4M in English, 58,4 triệu in Vietnamese; null where Chinese units apply.
+export function formatCompactCount(value) {
+  if (language === 'en') return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  if (language !== 'vi') return null;
+  const [unit, name] = value >= 1e9 ? [1e9, ' tỷ'] : value >= 1e6 ? [1e6, ' triệu'] : value >= 1e3 ? [1e3, ' nghìn'] : [1, ''];
+  return new Intl.NumberFormat('vi', { maximumFractionDigits: 1 }).format(value / unit) + name;
+}
+// Sources report metrics as text with Chinese units, such as "5837万热度" or "1.2亿赞".
+export function translateMetric(text) {
+  const match = /^(?:热度\s*)?(\d+(?:\.\d+)?)\s*(亿|万)?\s*(热度|赞|收藏|分)?$/.exec(String(text ?? '').trim());
+  const count = match && formatCompactCount(Number(match[1]) * ({ 亿: 1e8, 万: 1e4 }[match[2]] || 1));
+  if (!count) return t(text);
+  return count + ({ 赞: t('赞'), 收藏: t('人收藏'), 分: t('分') }[match[3]] || '');
 }
 export function getLanguagePreference() { return preference; }
 export function getLanguage() { return language; }
 function refresh() {
   language = resolveLanguage(preference, locale);
   document.documentElement.lang = language;
-  document.title = language === 'en' ? 'Hongguo Drama' : language === 'zh-TW' ? '紅果短劇' : '红果短剧';
+  document.title = language === 'en' ? 'Hongguo Drama' : language === 'zh-TW' ? '紅果短劇' : language === 'vi' ? 'Hồng Quả' : '红果短剧';
   for (const listener of listeners) listener();
   try {
     Promise.resolve(window.electronAPI?.setInterfaceLanguage?.(language)).catch(() => {});

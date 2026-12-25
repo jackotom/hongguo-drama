@@ -99,7 +99,7 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
     finally { if (!controller.signal.aborted) setResolving(false); }
   };
 
-  const sourceLabel = id => mediaSourceLabel(id, mediaSources);
+  const sourceLabel = id => t(mediaSourceLabel(id, mediaSources));
   return <div className="random-drama">
     <div className="random-drama-toolbar">
       <p>{t("不想挑？把下一部交给短剧签筒。")}</p>

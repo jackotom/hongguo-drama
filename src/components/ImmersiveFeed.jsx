@@ -1,4 +1,4 @@
-import { getLanguage, t, useLanguage } from '../i18n';
+import { getLanguage, t, useLanguage, formatCompactCount } from '../i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Player from './Player';
 import useMediaSources from './useMediaSources';
@@ -61,7 +61,8 @@ const readSeriesLock = () => {
 
 const formatCount = value => {
   if (!Number.isFinite(value) || value < 0) return '';
-  if (getLanguage() === 'en') return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  const compact = formatCompactCount(value);
+  if (compact) return compact;
   if (value >= 100000000) return t('{0}亿', [(value / 100000000).toFixed(value >= 1000000000 ? 0 : 1).replace(/\.0$/, '')]);
   if (value >= 10000) return t('{0}万', [(value / 10000).toFixed(value >= 100000 ? 0 : 1).replace(/\.0$/, '')]);
   return value.toLocaleString(getLanguage());

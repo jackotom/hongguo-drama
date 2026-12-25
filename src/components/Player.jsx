@@ -2093,8 +2093,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       const converting = compatPrefetchRef.current.filter(task => !task.ready).length;
       slots -= converting;
       const cached = kept.filter(item => item.ready).length;
-      const detail = [targets.length ? `在线预取 ${cached}/${targets.length} 集` : '',
-        converting ? `后台转码中 ${converting} 集` : '', queuedBytes >= 2 * 1024 ** 3 ? '已达预取容量，随播放继续' : ''];
+      const detail = [targets.length ? t('在线预取 {0}/{1} 集', [cached, targets.length]) : '',
+        converting ? t('后台转码中 {0} 集', [converting]) : '', queuedBytes >= 2 * 1024 ** 3 ? t('已达预取容量，随播放继续') : ''];
       setGroupProgress(detail.filter(Boolean).join(' · '));
     }
     const existing = new Set(kept.map(request => prefetchKey(request.seriesId, request.vid, request.quality)));
@@ -2283,10 +2283,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       }
       if (!mountedRef.current) return;
       if (group) {
-        const size = count ? `已释放 ${fmtSize(freed)}` : '没有可释放的原集缓存';
-        const note = [temporary?.freed ? `另释放拼接临时文件 ${fmtSize(temporary.freed)}` : '',
-          skipped ? `${skipped} 集按设置保留` : '', failure].filter(Boolean).join(' · ');
-        setCleanupReport({ sid, label: `第 ${group.number} 大集 · ${size}`, note, failed: !!failure });
+        const size = count ? t('已释放 {0}', [fmtSize(freed)]) : t('没有可释放的原集缓存');
+        const note = [temporary?.freed ? t('另释放拼接临时文件 {0}', [fmtSize(temporary.freed)]) : '',
+          skipped ? t('{0} 集按设置保留', [skipped]) : '', failure && t(failure)].filter(Boolean).join(' · ');
+        setCleanupReport({ sid, label: t('第 {0} 大集 · {1}', [group.number, size]), note, failed: !!failure });
       } else if (failure) showToast(failure);
       else if (count) showToast(`第 ${ci} 集已看完，清理文件和缓存（释放 ${fmtSize(freed)}）`);
       refreshCacheInfo();
@@ -2799,11 +2799,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         return;
       }
       const parts = [];
-      if (dm.ok) parts.push(`成功 ${dm.ok} 份`);
-      if (dm.skipped) parts.push(`已跳过 ${dm.skipped} 份`);
-      if (dm.fail) parts.push(`失败 ${dm.fail} 份`);
-      const countText = Number.isFinite(dm.items) ? `，共 ${dm.items} 条` : '';
-      const msg = `弹幕导出完成：${parts.join('、') || '无新增'}${countText}`;
+      if (dm.ok) parts.push(t('成功 {0} 份', [dm.ok]));
+      if (dm.skipped) parts.push(t('已跳过 {0} 份', [dm.skipped]));
+      if (dm.fail) parts.push(t('失败 {0} 份', [dm.fail]));
+      const countText = Number.isFinite(dm.items) ? t('，共 {0} 条', [dm.items]) : '';
+      const msg = `弹幕导出完成：${parts.join('、') || t('无新增')}${countText}`;
       setDanmakuProgress({
         requestId: request.requestId,
         status: dm.fail && !dm.ok && !dm.skipped ? 'error' : 'done',
@@ -3309,17 +3309,17 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       {!mobile && <div className="player-online-quality-row" hidden={actionsHidden}>
           {!immersive && <div className="episode-group-tools">
             <button className={`btn btn-outline ${groupSize ? 'btn-autonext-on' : ''}`} aria-pressed={!!groupSize}
-              disabled={!groupSize && !validSize} title="每部剧单独设置。组内连续播放，进度条按可播放的原集等分"
-              onClick={() => changeGrouping(groupSize ? 0 : Number(draftSize))}>多集合一 {groupSize ? '开' : '关'}</button>
-            <label>每 <input className="input-field" type="number" min="2" step="1" aria-label="每个大集的原集数"
+              disabled={!groupSize && !validSize} title={t("每部剧单独设置。组内连续播放，进度条按可播放的原集等分")}
+              onClick={() => changeGrouping(groupSize ? 0 : Number(draftSize))}>{t("多集合一 ")}{t(groupSize ? '开' : '关')}</button>
+            <label>{t("每 ")}<input className="input-field" type="number" min="2" step="1" aria-label={t("每个大集的原集数")}
               aria-invalid={!validSize} value={draftSize} onChange={event => setGroupEdit({ key: groupKey, value: event.target.value })}
-              onKeyDown={event => { if (event.key === 'Enter' && validSize) changeGrouping(Number(draftSize)); }} /> 集</label>
-            {!validSize ? <span role="alert">请填 2 以上的整数</span> : !!groupSize && Number(draftSize) !== groupSize &&
-              <button className="btn btn-outline" onClick={() => changeGrouping(Number(draftSize))}>应用</button>}
-            {group && <select className="input-field" aria-label="切换大集" value={group.number}
+              onKeyDown={event => { if (event.key === 'Enter' && validSize) changeGrouping(Number(draftSize)); }} />{t(" 集")}</label>
+            {!validSize ? <span role="alert">{t("请填 2 以上的整数")}</span> : !!groupSize && Number(draftSize) !== groupSize &&
+              <button className="btn btn-outline" onClick={() => changeGrouping(Number(draftSize))}>{t("应用")}</button>}
+            {group && <select className="input-field" aria-label={t("切换大集")} value={group.number}
               onChange={event => goToEpisode(grouping.groups[Number(event.target.value) - 1].playable[0].vid_index, 0)}>
               {grouping.groups.map(item => <option key={item.number} value={item.number} disabled={!item.playable.length}>
-                第 {item.number} 大集 · {item.range} 集
+                {t('第 {0} 大集 · {1} 集', [item.number, item.range])}
               </option>)}
             </select>}
           </div>}
@@ -3342,7 +3342,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
               {!mobile && <option value="hardware">{t("高性能显卡快速解码（老电脑请勿使用）")}</option>}
             </select>
           </label>
-          {!mobile && <p id="player-decoder-help" className="player-download-quality-hint">{group && (movieClip || cacheNext) && <strong>{movieClip ? `连续音画 · ${movie.parts[0].index}–${movie.parts.at(-1).index} 集　` : movieNotice ? movieNotice + '　' : ''}</strong>}{group && cacheNext && groupProgress && <strong>{groupProgress}　</strong>}{t("优先使用显卡加速格式转换，ByteVC2仍由CPU解码；不支持时提示并回退。")}</p>}
+          {!mobile && <p id="player-decoder-help" className="player-download-quality-hint">{group && (movieClip || cacheNext) && <strong>{movieClip ? t('连续音画 · {0}–{1} 集', [movie.parts[0].index, movie.parts.at(-1).index]) + '　' : movieNotice ? t(movieNotice) + '　' : ''}</strong>}{group && cacheNext && groupProgress && <strong>{groupProgress}　</strong>}{t("优先使用显卡加速格式转换，ByteVC2仍由CPU解码；不支持时提示并回退。")}</p>}
       </div>}
 
       <div className="player-header" hidden={actionsHidden}>
@@ -3360,16 +3360,16 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             disabled={qualityLoading || playbackSettingSaving}
             onClick={() => savePlaybackSetting('cache_next_episode', !cacheNext, setCacheNext)}
             style={{ whiteSpace: 'nowrap' }}
-            title={group ? "优先预取本组剩余内容，再预取后两个大集。最多同时预取两集，会使用网络和磁盘空间" : t("开始播放后最多预缓存后续两集，减少连续切集等待；会使用网络流量")}>
-            <Download size={15} />{group ? '缓存后续 2 大集 ' : t("缓存后续 2 集 ")}{t(cacheNext ? '开' : '关')}
+            title={group ? t("优先预取本组剩余内容，再预取后两个大集。最多同时预取两集，会使用网络和磁盘空间") : t("开始播放后最多预缓存后续两集，减少连续切集等待；会使用网络流量")}>
+            <Download size={15} />{group ? t('缓存后续 2 大集 ') : t("缓存后续 2 集 ")}{t(cacheNext ? '开' : '关')}
           </button>}
           {!mobile && <button
             aria-pressed={autoNext}
             className={`btn btn-outline ${autoNext ? 'btn-autonext-on' : ''}`}
             onClick={() => setAutoNext(!autoNext)}
-            title={group ? "组内连续播放，开启后自动进入下一大集" : t(`播完自动播放下一集（${formatShortcut(shortcuts.autoNext, t)}）`)}
+            title={group ? t("组内连续播放，开启后自动进入下一大集") : t(`播完自动播放下一集（${formatShortcut(shortcuts.autoNext, t)}）`)}
           >
-            <Layers size={15} />{group ? '跨组连播 ' : t("连播 ")}{t(autoNext ? '开' : '关')}
+            <Layers size={15} />{group ? t('跨组连播 ') : t("连播 ")}{t(autoNext ? '开' : '关')}
           </button>}
           {!mobile && <button aria-pressed={autoCompat} className={`btn btn-outline ${autoCompat ? 'btn-autonext-on' : ''}`}
             disabled={qualityLoading || playbackSettingSaving}
@@ -3380,19 +3380,19 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           {!mobile && <button aria-pressed={bgCompatTranscode} className={`btn btn-outline ${bgCompatTranscode ? 'btn-autonext-on' : ''}`}
             disabled={qualityLoading || playbackSettingSaving}
             onClick={() => savePlaybackSetting('background_compat_transcode', !bgCompatTranscode, setBgCompatTranscode)}
-            title={group ? "按播放顺序为需要转换的分集预转码" : t("配合“缓存后续 2 集”在后台将后续分集预转为 H.264 兼容格式，切集直接播放；默认关闭")}>
+            title={group ? t("按播放顺序为需要转换的分集预转码") : t("配合“缓存后续 2 集”在后台将后续分集预转为 H.264 兼容格式，切集直接播放；默认关闭")}>
             <Zap size={15} />{t("后台转码 ")}{t(bgCompatTranscode ? '开' : '关')}
           </button>}
           {!mobile && <button aria-pressed={autoDelete} className={`btn btn-outline ${autoDelete ? 'btn-autonext-on' : ''}`}
             disabled={qualityLoading || playbackSettingSaving}
-            title={group ? "大集结束时删除本组已播完的原集文件和缓存，跳过的原集保留" : t("看完一集后删除该集的下载文件与播放缓存；开启前需确认")}
+            title={group ? t("大集结束时删除本组已播完的原集文件和缓存，跳过的原集保留") : t("看完一集后删除该集的下载文件与播放缓存；开启前需确认")}
             onClick={() => autoDelete ? savePlaybackSetting('auto_delete_watched', false, setAutoDelete) : setConfirmAsk({
               title: '开启看完自动删除',
               message: group ? '大集结束后，将永久删除本组已播完的原集下载文件、在线播放缓存和转码缓存。跳过的原集保留。' : '看完一集后，将永久删除该集已下载的视频、在线播放缓存和转码缓存。需要时可重新下载。',
               okText: '开启自动删除', danger: true,
               onOk: () => savePlaybackSetting('auto_delete_watched', true, setAutoDelete),
             })}>
-            <Trash2 size={15} />{group ? '组末清已看 ' : t("看完自动删 ")}{t(autoDelete ? '开' : '关')}
+            <Trash2 size={15} />{group ? t('组末清已看 ') : t("看完自动删 ")}{t(autoDelete ? '开' : '关')}
           </button>}
         <div className="player-series-actions">
         {!mobile && <button
@@ -3842,10 +3842,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       {episodes.some((ep) => ep.locked) && <p className="player-tips">{t("锁定集需在来源平台解锁，本应用不提供解锁；连播会跳过锁定集。")}</p>}
 
       {cleanupReport?.sid === activeSeriesId && <p className="player-tips">
-        上次清理 · {cleanupReport.label}{cleanupReport.note && ' · ' + cleanupReport.note}
+        {t('上次清理 · {0}', [cleanupReport.label])}{cleanupReport.note && ' · ' + cleanupReport.note}
       </p>}
       {/* 分集列表 */}
-      {group && <p className="player-tips">第 {group.number} / {grouping.groups.length} 大集 · 原第 {group.range} 集 · 组内连续播放，进度条按可播放原集等分</p>}
+      {group && <p className="player-tips">{t('第 {0} / {1} 大集 · 原第 {2} 集 · 组内连续播放，进度条按可播放原集等分', [group.number, grouping.groups.length, group.range])}</p>}
       <div className="player-episodes">
         {(group?.members || episodes).map((ep) => {
           const isCurrent = ep.vid_index === currentIndex;
