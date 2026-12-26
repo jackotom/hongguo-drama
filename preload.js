@@ -384,6 +384,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('storage-error', listener);
     return () => ipcRenderer.removeListener('storage-error', listener);
   },
+  retrySaveStore: () => ipcRenderer.invoke('retry-save-store'),
 
   // 网络代理
   getProxyStatus: () => ipcRenderer.invoke('get-proxy-status'),

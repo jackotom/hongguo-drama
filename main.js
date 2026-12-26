@@ -6783,6 +6783,21 @@ ipcMain.handle('save-settings', (_event, settings) => {
   return result;
 });
 
+ipcMain.handle('retry-save-store', async () => {
+  try {
+    if (typeof store.retryPendingSaves === 'function') {
+      const result = await store.retryPendingSaves();
+      if (result && result.success === false) {
+        return { success: false, error: result.error || storageError?.error || '保存失败，请检查文件占用后重试。' };
+      }
+      return { success: true };
+    }
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: safeErrorText(error?.message || error, '保存失败，请检查文件占用后重试。') };
+  }
+});
+
 // ===== IPC：网络代理 =====
 registerProxyIpc({
   ipcMain, axios, getCurrentSettings, applyEditableSettings,
@@ -8314,7 +8329,8 @@ app.on('before-quit', event => {
   if (compatClearing) pending.push(compatClearing);
   if (mergeTempCleanup) pending.push(mergeTempCleanup);
   const downloading = downloadRuns.size || downloadQueue.length || sourceRetryTimers.size;
-  if (!pending.length && !downloading) { bossKey.dispose(); desktopUx.dispose(); try { sqliteStore?.close(); } catch (_) {} quitReady = true; return; }
+  const storePending = Boolean(store.hasPendingSaves?.());
+  if (!pending.length && !downloading && !storePending) { bossKey.dispose(); desktopUx.dispose(); try { sqliteStore?.close(); } catch (_) {} quitReady = true; return; }
   event.preventDefault();
   if (downloading) {
     try { pauseAllTasks(); }
@@ -8331,14 +8347,23 @@ app.on('before-quit', event => {
     require('./src/native/merge-runner').stopMergeChildren(task);
   }
   let timer;
+  const finishCleanup = async () => {
+    await Promise.allSettled(pending);
+    if (store.hasPendingSaves?.()) {
+      const flushed = await store.flushPendingSaves?.();
+      if (flushed && flushed.success === false) return 'store_failed';
+    }
+    return 'completed';
+  };
   // A stalled child or predecessor must cancel this quit, never skip cleanup or quit later.
   quitCleanup = Promise.race([
-    Promise.allSettled(pending).then(() => true),
-    new Promise(resolve => { timer = setTimeout(() => resolve(false), 10000); }),
-  ]).then(completed => {
+    finishCleanup(),
+    new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 10000); }),
+  ]).then(outcome => {
     clearTimeout(timer);
     quitCleanup = null;
-    if (completed) { try { sqliteStore?.close(); } catch (_) {} app.quit(); }
+    if (outcome === 'completed') { try { sqliteStore?.close(); } catch (_) {} app.quit(); }
+    else if (outcome === 'store_failed') dialog.showErrorBox(nativeText('退出未完成', 'Chưa thoát được'), nativeText('本地数据暂未保存成功，目标文件可能正被其他程序占用，已取消本次退出。请关闭占用程序后点击“重试保存”，再退出应用。', 'Dữ liệu trên máy chưa lưu được, tệp đích có thể đang bị chương trình khác sử dụng nên đã hủy lần thoát này. Hãy đóng chương trình đang chiếm tệp rồi bấm "Thử lưu lại" trước khi thoát.'));
     else dialog.showErrorBox(nativeText('退出未完成', 'Chưa thoát được'), nativeText('任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。', 'Dọn dẹp tác vụ quá 10 giây, đã hủy lần thoát này. Ứng dụng không bị buộc đóng, các tập gốc được giữ lại; tác vụ vẫn đang kết thúc, hãy thoát lại sau.'));
   });
 });

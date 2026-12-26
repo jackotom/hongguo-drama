@@ -127,6 +127,8 @@ export default function App({ platformPages = {} }) {
   const [calendarOpening, setCalendarOpening] = useState('');
   const [visited, setVisited] = useState(() => [resolveInitialPage(getEffectiveHiddenSidebarItems(readHiddenSidebarItems(), readPureWatchMode()))]);
   const [storageError, setStorageError] = useState('');
+  const [storageErrorRetryable, setStorageErrorRetryable] = useState(false);
+  const [storageRetrying, setStorageRetrying] = useState(false);
   const [updateSummary, setUpdateSummary] = useState({
     hasUpdate: false,
     version: '',
@@ -221,6 +223,31 @@ export default function App({ platformPages = {} }) {
   useEffect(() => window.electronAPI.onStorageError?.((data) => {
     setStorageError(data === null ? '' : data?.error || '数据保存失败，请检查磁盘空间和目录权限后重试。');
   }), []);
+
+  useEffect(() => {
+    return window.electronAPI.onStorageError?.((data) => {
+      setStorageErrorRetryable(Boolean(data && data.retryable));
+      if (data === null) setStorageRetrying(false);
+    });
+  }, []);
+
+  const handleRetrySaveStore = async () => {
+    if (storageRetrying) return;
+    setStorageRetrying(true);
+    try {
+      const result = await window.electronAPI.retrySaveStore?.();
+      if (result?.success) {
+        setStorageError('');
+        setStorageErrorRetryable(false);
+      } else if (result && result.success === false && result.error) {
+        setStorageError(result.error);
+      }
+    } catch (error) {
+      setStorageError(error?.message || '数据保存失败，请检查磁盘空间和目录权限后重试。');
+    } finally {
+      setStorageRetrying(false);
+    }
+  };
 
   // 主进程发来的导航指令（例如浏览页点「立即播放」）
   useEffect(() => {
@@ -538,7 +565,7 @@ export default function App({ platformPages = {} }) {
           <button className="btn btn-outline btn-sm" disabled={wakeSettingsOpening} onClick={() => toggleStealth(false)}>{t("退出小窗")}</button>
         </div></div>}
         {stealthError && <div className="app-storage-error" role="alert">{t(stealthError)}</div>}
-        {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><button className="btn btn-outline btn-sm" onClick={() => setStorageError('')}>{t("关闭提示")}</button></div>}
+        {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><div className="app-storage-error-actions">{storageErrorRetryable && <button className="btn btn-primary btn-sm" disabled={storageRetrying} onClick={handleRetrySaveStore}>{t(storageRetrying ? "正在重试..." : "重试保存")}</button>}<button className="btn btn-outline btn-sm" onClick={() => { setStorageError(''); setStorageErrorRetryable(false); }}>{t("关闭提示")}</button></div></div>}
         {visited.map((id) => <main className="main-content" data-page={id} hidden={page !== id} key={id}>{renderPage(id)}</main>)}
         {mobile && <nav className="mobile-navigation" aria-label={t("手机主导航")}>
           {MENU.filter(item => ['browse','download','player','history'].includes(item.id)).map(item => {

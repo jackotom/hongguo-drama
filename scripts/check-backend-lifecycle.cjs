@@ -322,6 +322,34 @@ const checks = [
     assert.equal(h.state.mergeSaves.at(-1)[0].status, 'stopped');
     assert.equal(h.state.quits, 0); assert.equal(fs.readFileSync(input, 'utf8'), 'original');
   }],
+  ['retry-save-store IPC and before-quit guard wait for pending store saves and cancel quit on failure', async () => {
+    const h = fixture('win32');
+    const flushResult = { success: false, error: '保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。' };
+    h.run('store.hasPendingSaves = () => pendingFlag; store.flushPendingSaves = async () => flushOutcome; store.retryPendingSaves = async () => flushOutcome;');
+    h.context.pendingFlag = true;
+    h.context.flushOutcome = flushResult;
+    const failedRetry = await h.handlers['retry-save-store']({});
+    assert.equal(failedRetry.success, false);
+    assert.match(failedRetry.error, /被其他程序占用/);
+
+    let prevented = false;
+    h.app.emit('before-quit', { preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true, 'pending store saves must block immediate quit');
+    await flush();
+    assert.equal(h.state.quits, 0, 'failed store flush must cancel quit');
+    assert.equal(h.state.errors.length, 1);
+    assert.match(h.state.errors[0].message, /被其他程序占用/);
+
+    h.context.flushOutcome = { success: true };
+    const okRetry = await h.handlers['retry-save-store']({});
+    assert.equal(okRetry.success, true);
+
+    prevented = false;
+    h.app.emit('before-quit', { preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    await flush();
+    assert.equal(h.state.quits, 1, 'successful store flush allows quit to proceed');
+  }],
 ];
 (async () => {
   let failed = 0;

@@ -2474,5 +2474,11 @@
   "大集": "Group",
   "反转": "Plot Twist",
   "西饭来源暂不可用，请稍后重试": "Xifan is unavailable. Try again later.",
-  "河马来源暂不可用，请稍后重试": "Hema is unavailable. Try again later."
+  "河马来源暂不可用，请稍后重试": "Hema is unavailable. Try again later.",
+  "重试保存": "Retry Save",
+  "正在重试...": "Retrying...",
+  "保存失败，请检查文件占用后重试。": "Save failed. Check whether another program is using the file and retry.",
+  "保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Save failed because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\".",
+  "短剧档案保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Could not save the drama library because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\".",
+  "播放进度保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Could not save watch progress because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\"."
 }

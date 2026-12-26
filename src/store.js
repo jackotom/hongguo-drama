@@ -5,7 +5,36 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { writeJsonAtomic } = require('./native/atomic-json');
+const {
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  isRetryableRenameError,
+  DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS,
+} = require('./native/atomic-json');
+
+function createWriteChannel() {
+  return {
+    generation: 0,
+    persistedGeneration: 0,
+    inFlight: false,
+    exhausted: false,
+    lastError: null,
+    lastErrorMessage: '',
+    lastErrorCode: '',
+    wakeSleep: null,
+    abortController: null,
+    retryPromise: null,
+    retryResetRequested: false,
+  };
+}
+
+function createWriteChannels() {
+  return {
+    data: createWriteChannel(),
+    series: createWriteChannel(),
+    playback: createWriteChannel(),
+  };
+}
 
 let dataFile = null;
 let playbackFile = null;
@@ -25,6 +54,10 @@ let seriesCleanupPending = false;
 let playbackPersisted = false;
 let seriesPersisted = false;
 let writeError = false;
+let retryDelaysMs = DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS;
+let retryPlatform = null;
+let storeInstanceId = 0;
+let channels = createWriteChannels();
 let safeStorage = null;
 let runtimeProxyPassword = '';
 let proxyPasswordWarning = '';
@@ -43,6 +76,83 @@ const AI_KEY_DECRYPT_FAILED = '已保存的 AI API Key 无法解密；原密文�
 const READ_ERROR_MESSAGE = '读取本地数据失败，已保留原文件并暂停保存；请检查文件或目录权限，恢复数据后重启应用。';
 const PLAYBACK_READ_ERROR_MESSAGE = '读取播放进度失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
 const SERIES_READ_ERROR_MESSAGE = '读取短剧档案失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
+const DATA_WRITE_ERROR_MESSAGE = '保存失败，请检查磁盘空间或目录权限；本次变更未能保存。';
+const SERIES_WRITE_ERROR_MESSAGE = '短剧档案保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+const PLAYBACK_WRITE_ERROR_MESSAGE = '播放进度保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+const DATA_LOCK_ERROR_MESSAGE = '保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+const SERIES_LOCK_ERROR_MESSAGE = '短剧档案保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+const PLAYBACK_LOCK_ERROR_MESSAGE = '播放进度保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+
+function effectivePlatform() {
+  return retryPlatform || (typeof process !== 'undefined' ? process.platform : '');
+}
+
+function isLockError(error) {
+  return isRetryableRenameError(error, effectivePlatform());
+}
+
+function lockErrorMessageFor(name) {
+  if (name === 'series') return SERIES_LOCK_ERROR_MESSAGE;
+  if (name === 'playback') return PLAYBACK_LOCK_ERROR_MESSAGE;
+  return DATA_LOCK_ERROR_MESSAGE;
+}
+
+function nonLockErrorMessageFor(name, error) {
+  if (error?.code === 'STORE_TOO_LARGE') return error.message;
+  if (name === 'series') return SERIES_WRITE_ERROR_MESSAGE;
+  if (name === 'playback') return PLAYBACK_WRITE_ERROR_MESSAGE;
+  return DATA_WRITE_ERROR_MESSAGE;
+}
+
+function firstExhaustedChannel() {
+  for (const name of ['data', 'series', 'playback']) {
+    if (channels[name].exhausted) return channels[name];
+  }
+  return null;
+}
+
+function reportChannelError(ch) {
+  try {
+    errorHandler?.({
+      error: ch.lastErrorMessage,
+      code: ch.lastErrorCode,
+      retryable: ch.lastErrorCode !== 'STORE_TOO_LARGE',
+    });
+  } catch {}
+}
+
+function markChannelExhausted(ch, error, message, code) {
+  ch.exhausted = true;
+  ch.lastError = error;
+  ch.lastErrorMessage = message;
+  ch.lastErrorCode = code;
+  writeError = true;
+  reportChannelError(ch);
+}
+
+function clearChannelError(ch) {
+  ch.exhausted = false;
+  ch.lastError = null;
+  ch.lastErrorMessage = '';
+  ch.lastErrorCode = '';
+  const remaining = firstExhaustedChannel();
+  if (remaining) {
+    writeError = true;
+    reportChannelError(remaining);
+  } else if (writeError) {
+    writeError = false;
+    try { errorHandler?.(null); } catch {}
+  }
+}
+
+function disposePendingChannels() {
+  storeInstanceId++;
+  for (const ch of Object.values(channels)) {
+    try { ch.abortController?.abort(); } catch {}
+    try { ch.wakeSleep?.('disposed'); } catch {}
+  }
+  channels = createWriteChannels();
+}
 
 function reportReadError(message = READ_ERROR_MESSAGE) {
   try { errorHandler?.({ error: message }); } catch {}
@@ -316,6 +426,117 @@ function writeSeriesWithCompaction(list, limitBytes = seriesMaxBytes) {
   return { serialized: writeJsonAtomic(seriesFile, wrapper.series, { maxBytes: limitBytes, pretty: 0 }), list: wrapper.series, compacted };
 }
 
+async function writeStoreWithCompactionAsync(payload, writeOptions) {
+  const compactBytes = Buffer.byteLength(JSON.stringify(payload));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return {
+      serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+      compacted: false,
+    };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(payload.series, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(payload.series, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: 0 }),
+        compacted,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactOldestActiveSeries(payload, maxBytes)) {
+    compacted = true;
+  }
+  return {
+    serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: 0 }),
+    compacted,
+  };
+}
+
+async function writeSeriesWithCompactionAsync(list, limitBytes, writeOptions) {
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const compactBytes = Buffer.byteLength(JSON.stringify(next));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return {
+      serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+      list: next,
+      compacted: false,
+    };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(next, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+        list: next,
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(next, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+        list: next,
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: 0 }),
+        list: next,
+        compacted,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  const wrapper = { series: next };
+  if (compactOldestActiveSeries(wrapper, limitBytes)) {
+    compacted = true;
+  }
+  return {
+    serialized: await writeJsonAtomicAsync(seriesFile, wrapper.series, { ...writeOptions, maxBytes: limitBytes, pretty: 0 }),
+    list: wrapper.series,
+    compacted,
+  };
+}
+
 function loadCache() {
   if (!dataFile) throw new Error('store 未初始化');
   if (cache) return cache;
@@ -377,6 +598,190 @@ function loadCache() {
   return cache;
 }
 
+function applyDataPersisted(serialized, payload, targetGen) {
+  durable = serialized;
+  durableCompact = JSON.stringify(payload);
+  channels.data.persistedGeneration = Math.max(channels.data.persistedGeneration, targetGen);
+  if (playbackPersisted) {
+    if (cache) delete cache.playback;
+    playbackCleanupPending = false;
+  }
+  if (seriesPersisted) {
+    if (cache) delete cache.series;
+    seriesCleanupPending = false;
+  }
+  if (channels.data.persistedGeneration >= channels.data.generation) {
+    clearChannelError(channels.data);
+  }
+}
+
+function sleepChannel(ch, ms, instanceId) {
+  if (instanceId !== storeInstanceId) return Promise.resolve('disposed');
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      ch.wakeSleep = null;
+      resolve('timeout');
+    }, ms);
+    ch.wakeSleep = reason => {
+      clearTimeout(timer);
+      ch.wakeSleep = null;
+      resolve(reason || 'manual');
+    };
+  });
+}
+
+async function persistChannelAsync(name, targetGen, writeOptions, instanceId) {
+  if (name === 'data') {
+    if (!dataFile) return 'noop';
+    if (readError) throw readError;
+    const payload = serializableCache();
+    const compact = JSON.stringify(payload);
+    if (!playbackCleanupPending && !seriesCleanupPending && durableCompact !== null
+        && compact === durableCompact && Buffer.byteLength(compact) <= maxBytes && fs.existsSync(dataFile)) {
+      channels.data.persistedGeneration = Math.max(channels.data.persistedGeneration, targetGen);
+      return 'noop';
+    }
+    const { serialized, compacted } = await writeStoreWithCompactionAsync(payload, writeOptions);
+    if (instanceId !== storeInstanceId) return 'disposed';
+    if (compacted && targetGen === channels.data.generation) syncCompactedSeries(payload);
+    applyDataPersisted(serialized, payload, targetGen);
+    return 'written';
+  }
+  if (name === 'series') {
+    if (!seriesFile) return 'noop';
+    if (readError) throw readError;
+    if (seriesReadError) throw seriesReadError;
+    const next = Array.isArray(seriesCache) ? structuredClone(seriesCache) : [];
+    const compact = JSON.stringify(next);
+    if (seriesPersisted && durableSeriesCompact !== null && compact === durableSeriesCompact
+        && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
+      channels.series.persistedGeneration = Math.max(channels.series.persistedGeneration, targetGen);
+      return 'noop';
+    }
+    const result = await writeSeriesWithCompactionAsync(next, seriesMaxBytes, writeOptions);
+    if (instanceId !== storeInstanceId) return 'disposed';
+    if (targetGen === channels.series.generation) seriesCache = result.list;
+    durableSeriesCompact = JSON.stringify(result.list);
+    seriesPersisted = true;
+    channels.series.persistedGeneration = Math.max(channels.series.persistedGeneration, targetGen);
+    return 'written';
+  }
+  if (name === 'playback') {
+    if (!playbackFile) return 'noop';
+    if (readError) throw readError;
+    if (playbackReadError) throw playbackReadError;
+    const next = structuredClone(playbackCache || {});
+    await writeJsonAtomicAsync(playbackFile, next, { ...writeOptions, maxBytes: playbackMaxBytes });
+    if (instanceId !== storeInstanceId) return 'disposed';
+    playbackPersisted = true;
+    channels.playback.persistedGeneration = Math.max(channels.playback.persistedGeneration, targetGen);
+    return 'written';
+  }
+  return 'noop';
+}
+
+function startChannelRetry(name, { delays = retryDelaysMs, initialDelay = true } = {}) {
+  const ch = channels[name];
+  if (ch.inFlight) return ch.retryPromise;
+  const instanceId = storeInstanceId;
+  const schedule = Array.isArray(delays) ? [...delays] : [...DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS];
+  ch.inFlight = true;
+  ch.retryResetRequested = false;
+  ch.abortController = typeof AbortController === 'function' ? new AbortController() : null;
+
+  const promise = (async () => {
+    let attempt = 0;
+    let needDelay = initialDelay;
+    try {
+      while (instanceId === storeInstanceId) {
+        if (ch.retryResetRequested) {
+          ch.retryResetRequested = false;
+          attempt = 0;
+          needDelay = false;
+        }
+        if (needDelay) {
+          if (attempt >= schedule.length) {
+            markChannelExhausted(ch, ch.lastError, lockErrorMessageFor(name), 'STORE_LOCKED');
+            return { success: false, error: ch.lastErrorMessage, code: ch.lastErrorCode };
+          }
+          const wakeReason = await sleepChannel(ch, schedule[attempt], instanceId);
+          if (instanceId !== storeInstanceId || wakeReason === 'disposed') {
+            return { success: false, aborted: true };
+          }
+          if (wakeReason === 'manual' || ch.retryResetRequested) {
+            ch.retryResetRequested = false;
+            attempt = 0;
+          } else {
+            attempt++;
+          }
+        }
+        needDelay = false;
+
+        const targetGen = ch.generation;
+        const writeOptions = {
+          retryDelaysMs: [],
+          platform: effectivePlatform(),
+          signal: ch.abortController?.signal || null,
+          shouldAbort: () => instanceId !== storeInstanceId || ch.generation !== targetGen,
+        };
+        try {
+          const status = await persistChannelAsync(name, targetGen, writeOptions, instanceId);
+          if (instanceId !== storeInstanceId || status === 'disposed') {
+            return { success: false, aborted: true };
+          }
+          if (ch.persistedGeneration < ch.generation) {
+            attempt = 0;
+            needDelay = false;
+            continue;
+          }
+          clearChannelError(ch);
+          if (name === 'series') cleanupLegacySeries();
+          if (name === 'playback') cleanupLegacyPlayback();
+          return { success: true };
+        } catch (error) {
+          if (instanceId !== storeInstanceId) return { success: false, aborted: true };
+          if (error?.code === 'ATOMIC_WRITE_ABORTED') {
+            if (ch.abortController?.signal?.aborted) return { success: false, aborted: true };
+            // Newer state arrived before rename: drop stale snapshot and write the latest immediately.
+            needDelay = false;
+            continue;
+          }
+          if (isLockError(error)) {
+            ch.lastError = error;
+            if (ch.retryResetRequested) {
+              ch.retryResetRequested = false;
+              attempt = 0;
+              needDelay = false;
+              continue;
+            }
+            if (attempt < schedule.length) {
+              needDelay = true;
+              continue;
+            }
+            markChannelExhausted(ch, error, lockErrorMessageFor(name), 'STORE_LOCKED');
+            return { success: false, error: ch.lastErrorMessage, code: ch.lastErrorCode };
+          }
+          const message = nonLockErrorMessageFor(name, error);
+          const code = error?.code || 'STORE_WRITE_FAILED';
+          markChannelExhausted(ch, error, message, code);
+          return { success: false, error: message, code };
+        }
+      }
+      return { success: false, aborted: true };
+    } finally {
+      if (instanceId === storeInstanceId) {
+        ch.inFlight = false;
+        ch.wakeSleep = null;
+        ch.abortController = null;
+        ch.retryPromise = null;
+      }
+    }
+  })();
+
+  ch.retryPromise = promise;
+  return promise;
+}
+
 function flush() {
   if (!dataFile) return;
   if (readError) {
@@ -384,35 +789,40 @@ function flush() {
     reportReadError(readError.message);
     throw readError;
   }
+  const ch = channels.data;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) return;
+  const hadExhausted = ch.exhausted;
   try {
     const payload = serializableCache();
     const compact = JSON.stringify(payload);
     if (!playbackCleanupPending && !seriesCleanupPending && durableCompact !== null
         && compact === durableCompact && Buffer.byteLength(compact) <= maxBytes && fs.existsSync(dataFile)) {
+      ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+      if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
       return;
     }
     const { serialized, compacted } = writeStoreWithCompaction(payload);
     if (compacted) syncCompactedSeries(payload);
-    durable = serialized;
-    durableCompact = JSON.stringify(payload);
-    if (writeError) {
-      writeError = false;
-      try { errorHandler?.(null); } catch {}
-    }
-    if (playbackPersisted) {
-      if (cache) delete cache.playback;
-      playbackCleanupPending = false;
-    }
-    if (seriesPersisted) {
-      if (cache) delete cache.series;
-      seriesCleanupPending = false;
-    }
+    applyDataPersisted(serialized, payload, targetGen);
   } catch (e) {
-    cache = JSON.parse(durable);
+    if (isLockError(e)) {
+      ch.lastError = e;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = DATA_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('data', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, e, DATA_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) {
+      cache = JSON.parse(durable);
+      ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    }
     writeError = true;
-    const message = e.code === 'STORE_TOO_LARGE'
-      ? e.message
-      : '保存失败，请检查磁盘空间或目录权限；本次变更未能保存。';
+    const message = nonLockErrorMessageFor('data', e);
     try { errorHandler?.({ error: message }); } catch {}
     throw e;
   }
@@ -472,9 +882,9 @@ function cleanupLegacySeries() {
   const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'series'));
   if (!hasLegacy && !seriesCleanupPending) return;
   if (hasLegacy) delete cache.series;
+  seriesCleanupPending = true;
   try {
     flush();
-    seriesCleanupPending = false;
   } catch {
     seriesCleanupPending = true;
   }
@@ -485,9 +895,9 @@ function cleanupLegacyPlayback() {
   const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'playback'));
   if (!hasLegacy && !playbackCleanupPending) return;
   if (hasLegacy) delete cache.playback;
+  playbackCleanupPending = true;
   try {
     flush();
-    playbackCleanupPending = false;
   } catch {
     playbackCleanupPending = true;
   }
@@ -602,7 +1012,10 @@ function init(filePath, {
   maxBytes: injectedMaxBytes,
   playbackMaxBytes: injectedPlaybackMaxBytes,
   seriesMaxBytes: injectedSeriesMaxBytes,
+  retryDelaysMs: injectedRetryDelaysMs,
+  platform: injectedPlatform,
 } = {}) {
+  disposePendingChannels();
   dataFile = filePath;
   playbackFile = playbackPathFor(filePath);
   seriesFile = seriesPathFor(filePath);
@@ -610,6 +1023,8 @@ function init(filePath, {
   maxBytes = Number(injectedMaxBytes) > 0 ? Number(injectedMaxBytes) : 32 * 1024 * 1024;
   playbackMaxBytes = Number(injectedPlaybackMaxBytes) > 0 ? Number(injectedPlaybackMaxBytes) : 16 * 1024 * 1024;
   seriesMaxBytes = Number(injectedSeriesMaxBytes) > 0 ? Number(injectedSeriesMaxBytes) : maxBytes;
+  retryDelaysMs = Array.isArray(injectedRetryDelaysMs) ? [...injectedRetryDelaysMs] : DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS;
+  retryPlatform = typeof injectedPlatform === 'string' ? injectedPlatform : null;
   cache = null;
   playbackCache = null;
   seriesCache = null;
@@ -703,8 +1118,15 @@ function getAnnouncementState() {
 }
 
 function saveAnnouncementState(patch) {
-  loadCache().announcement = { ...getAnnouncementState(), ...patch };
-  flush();
+  const current = loadCache();
+  const previous = current.announcement;
+  current.announcement = { ...getAnnouncementState(), ...patch };
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.announcement = previous;
+    throw error;
+  }
 }
 
 function getAiConfig({ includeSecret = false } = {}) {
@@ -779,10 +1201,17 @@ function getLocalStrategyOverride() {
 }
 
 function saveLocalStrategyOverride(override) {
-  loadCache().localStrategyOverride = override && typeof override === 'object' && !Array.isArray(override)
+  const current = loadCache();
+  const previous = current.localStrategyOverride;
+  current.localStrategyOverride = override && typeof override === 'object' && !Array.isArray(override)
     ? structuredClone(override)
     : null;
-  flush();
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.localStrategyOverride = previous;
+    throw error;
+  }
   return getLocalStrategyOverride();
 }
 
@@ -792,8 +1221,15 @@ function getCustomStrategies() {
 }
 
 function saveCustomStrategies(list) {
-  loadCache().customStrategies = Array.isArray(list) ? structuredClone(list) : [];
-  flush();
+  const current = loadCache();
+  const previous = current.customStrategies;
+  current.customStrategies = Array.isArray(list) ? structuredClone(list) : [];
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.customStrategies = previous;
+    throw error;
+  }
   return getCustomStrategies();
 }
 
@@ -801,22 +1237,39 @@ function getTasks() {
   return loadCache().tasks;
 }
 
+function stripFunctionsValue(value) {
+  if (typeof value === 'function') return undefined;
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map(stripFunctionsValue).filter(item => item !== undefined);
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
+    return structuredClone(value);
+  }
+  const clean = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'function') continue;
+    const next = stripFunctionsValue(entry);
+    if (next !== undefined) clean[key] = next;
+  }
+  return clean;
+}
+
 function stripTaskFunctions(tasks) {
   if (!Array.isArray(tasks)) return [];
-  return tasks.map((task) => {
-    if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
-    const clean = {};
-    for (const [key, value] of Object.entries(task)) {
-      if (typeof value === 'function') continue;
-      clean[key] = value;
-    }
-    return clean;
-  });
+  return tasks.map(stripFunctionsValue);
 }
 
 function saveTasks(tasks) {
-  loadCache().tasks = stripTaskFunctions(tasks);
-  flush();
+  const current = loadCache();
+  const previousTasks = current.tasks;
+  current.tasks = stripTaskFunctions(tasks);
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.tasks = previousTasks;
+    throw error;
+  }
 }
 
 // ===== 短剧档案（独立文件保存，避免下载队列高频持久化时反复重写庞大剧库）=====
@@ -836,10 +1289,19 @@ function saveSeries(list) {
   if (readError) throw readError;
   loadSeriesCache();
   const next = Array.isArray(list) ? structuredClone(list) : [];
+  const ch = channels.series;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) {
+    seriesCache = next;
+    return;
+  }
+  const hadExhausted = ch.exhausted;
   const compact = JSON.stringify(next);
   if (seriesPersisted && durableSeriesCompact !== null && compact === durableSeriesCompact
       && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
     seriesCache = next;
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
     cleanupLegacySeries();
     return;
   }
@@ -848,15 +1310,24 @@ function saveSeries(list) {
     seriesCache = result.list;
     durableSeriesCompact = JSON.stringify(result.list);
     seriesPersisted = true;
-    if (writeError) {
-      writeError = false;
-      try { errorHandler?.(null); } catch {}
-    }
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
   } catch (error) {
+    if (isLockError(error)) {
+      seriesCache = next;
+      ch.lastError = error;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = SERIES_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('series', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, error, SERIES_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
     writeError = true;
-    const message = error.code === 'STORE_TOO_LARGE'
-      ? error.message
-      : '短剧档案保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+    const message = nonLockErrorMessageFor('series', error);
     try { errorHandler?.({ error: message }); } catch {}
     throw error;
   }
@@ -874,19 +1345,35 @@ function savePlayback(map) {
   if (readError) throw readError;
   loadPlaybackCache();
   const next = structuredClone(map || {});
+  const ch = channels.playback;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) {
+    playbackCache = next;
+    return;
+  }
+  const hadExhausted = ch.exhausted;
   try {
     writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
     playbackCache = next;
     playbackPersisted = true;
-    if (writeError) {
-      writeError = false;
-      try { errorHandler?.(null); } catch {}
-    }
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
   } catch (error) {
+    if (isLockError(error)) {
+      playbackCache = next;
+      ch.lastError = error;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = PLAYBACK_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('playback', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, error, PLAYBACK_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
     writeError = true;
-    const message = error.code === 'STORE_TOO_LARGE'
-      ? error.message
-      : '播放进度保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+    const message = nonLockErrorMessageFor('playback', error);
     try { errorHandler?.({ error: message }); } catch {}
     throw error;
   }
@@ -911,13 +1398,73 @@ function getMergeTasks() {
 }
 
 function saveMergeTasks(list) {
-  loadCache().mergeTasks = list || [];
-  flush();
+  const current = loadCache();
+  const previous = current.mergeTasks;
+  current.mergeTasks = Array.isArray(list) ? structuredClone(list) : [];
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.mergeTasks = previous;
+    throw error;
+  }
+}
+
+function hasPendingSaves() {
+  return Object.values(channels).some(ch => ch.inFlight || ch.exhausted || ch.persistedGeneration < ch.generation);
+}
+
+async function retryPendingSaves({ delays = retryDelaysMs } = {}) {
+  if (readError) return { success: false, error: readError.message, code: readError.code || 'STORE_READ_FAILED' };
+  const instanceId = storeInstanceId;
+  let lastFailure = null;
+  // Loop up to 2 passes so legacy cleanup queued by series/playback recovery also flushes.
+  for (let pass = 0; pass < 2; pass++) {
+    const active = [];
+    for (const name of ['series', 'playback', 'data']) {
+      const ch = channels[name];
+      if (!ch.inFlight && !ch.exhausted && ch.persistedGeneration >= ch.generation) continue;
+      if (ch.inFlight) {
+        ch.retryResetRequested = true;
+        ch.wakeSleep?.('manual');
+        active.push(ch.retryPromise);
+      } else {
+        active.push(startChannelRetry(name, { delays, initialDelay: false }));
+      }
+    }
+    if (!active.length) break;
+    const results = await Promise.all(active);
+    if (instanceId !== storeInstanceId) return { success: false, aborted: true };
+    const failed = results.find(result => result && result.success === false);
+    if (failed) lastFailure = failed;
+    if (!hasPendingSaves() || lastFailure) break;
+  }
+  if (!hasPendingSaves()) {
+    if (writeError) {
+      writeError = false;
+      try { errorHandler?.(null); } catch {}
+    }
+    return { success: true };
+  }
+  const exhausted = firstExhaustedChannel();
+  return {
+    success: false,
+    error: lastFailure?.error || exhausted?.lastErrorMessage || DATA_LOCK_ERROR_MESSAGE,
+    code: lastFailure?.code || exhausted?.lastErrorCode || 'STORE_LOCKED',
+  };
+}
+
+async function flushPendingSaves({ delays = retryDelaysMs } = {}) {
+  if (!hasPendingSaves()) return { success: true };
+  return retryPendingSaves({ delays });
 }
 
 module.exports = {
   setErrorHandler: (handler) => { errorHandler = handler; },
   init,
+  dispose: disposePendingChannels,
+  hasPendingSaves,
+  retryPendingSaves,
+  flushPendingSaves,
   getSettings,
   saveSettings,
   getAnnouncementState,

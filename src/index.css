@@ -98,6 +98,7 @@ input::placeholder { color: var(--text-tertiary); }
 .main-content[data-page="immersive"] { padding: 0; overflow: hidden; }
 .app-storage-error { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 12px 24px; background: var(--danger-bg); color: var(--danger); }
 .app-storage-error span { min-width: 0; overflow-wrap: anywhere; }
+.app-storage-error-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .browse-container, .hongguo-container, .dm-container, .player-container { width: 100%; max-width: 1180px; margin: 0 auto; padding: 0; }
 .browse-container, .hongguo-container { max-width: none; }
 .settings-container { width: 100%; max-width: 840px; margin: 0 auto; }
