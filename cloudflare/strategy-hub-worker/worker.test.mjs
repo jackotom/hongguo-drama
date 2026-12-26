@@ -6,21 +6,26 @@ import { createWorkerHandler, computeStrategyFingerprint } from './worker.mjs';
 const require = createRequire(import.meta.url);
 const desktopShare = require('../../src/native/strategy-share.js');
 
-function createMemoryKv() {
+function createMemoryKv(stats = null) {
   const map = new Map();
   return {
+    _map: map,
     async get(key, type) {
+      if (stats) stats.get += 1;
       if (!map.has(key)) return null;
       const val = map.get(key);
       return type === 'json' ? JSON.parse(val) : val;
     },
     async put(key, value) {
+      if (stats) stats.put += 1;
       map.set(key, String(value));
     },
     async delete(key) {
+      if (stats) stats.delete += 1;
       map.delete(key);
     },
     async list({ prefix = '', limit = 1000 } = {}) {
+      if (stats) stats.list += 1;
       const keys = [];
       for (const name of map.keys()) {
         if (!prefix || name.startsWith(prefix)) keys.push({ name });
@@ -220,4 +225,83 @@ test('GET/POST/dedup/rate-limit/security-reject/DELETE full lifecycle', async ()
   assert.equal(okDel.status, 200);
   const delBody = await okDel.json();
   assert.equal(delBody.deleted, created.id);
+});
+
+test('GET /api/strategies backfills index once from legacy st:* keys and performs zero KV.list() afterwards', async () => {
+  const stats = { get: 0, put: 0, delete: 0, list: 0 };
+  const kv = createMemoryKv(stats);
+  const fp = await computeStrategyFingerprint([{ id: 'video_tab', order: 5, auth: 'player' }]);
+  const existingEntry = {
+    id: 'st_existing_1',
+    fingerprint: fp.fingerprint,
+    shortFingerprint: fp.shortFingerprint,
+    label: '旧数据策略',
+    summary: '升级前已存在的 st:* 策略',
+    routes: fp.routes,
+    verifiedMeta: { matchedRoute: 'video_tab', quality: '1080p', codec: 'h264' },
+    createdAt: '2026-12-25T10:00:00.000Z',
+  };
+  await kv.put(`st:${existingEntry.fingerprint}`, JSON.stringify(existingEntry));
+  stats.put = 0;
+
+  // Cold isolate #1: backfills strategies:index:v1 once
+  const worker1 = makeHandler();
+  const env = { STRATEGIES_KV: kv };
+  const r1 = await worker1.fetch(new Request('https://jaoktom.cv/api/strategies'), env);
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  assert.equal(d1.strategies.length, 1);
+  assert.equal(d1.strategies[0].id, 'st_existing_1');
+  assert.equal(stats.list, 1, 'only one-time bootstrap should call KV.list');
+
+  // Repeated GETs on same isolate hit in-memory cache (0 list, 0 extra get)
+  const getsAfterBootstrap = stats.get;
+  for (let i = 0; i < 5; i += 1) {
+    const r = await worker1.fetch(new Request('https://jaoktom.cv/api/strategies'), env);
+    assert.equal(r.status, 200);
+  }
+  assert.equal(stats.list, 1);
+  assert.equal(stats.get, getsAfterBootstrap);
+
+  // Cold isolate #2 (simulating new Worker instance) + ?refresh=1: ONLY single-key KV.get, ZERO KV.list
+  const worker2 = makeHandler();
+  for (let i = 0; i < 3; i += 1) {
+    const r = await worker2.fetch(new Request('https://jaoktom.cv/api/strategies?refresh=1'), env);
+    assert.equal(r.status, 200);
+    const d = await r.json();
+    assert.equal(d.strategies.length, 1);
+    assert.equal(d.strategies[0].id, 'st_existing_1');
+  }
+  assert.equal(stats.list, 1, 'no KV.list calls after index exists');
+});
+
+test('KV 429 quota exceeded degrades GET gracefully and returns 429 on POST', async () => {
+  const quotaKv = {
+    async get() { throw new Error('KV GET failed: 429 Too Many Requests: daily limit exceeded'); },
+    async put() { throw new Error('KV PUT failed: 429 Too Many Requests: daily limit exceeded'); },
+    async delete() { throw new Error('KV DELETE failed: 429 Too Many Requests'); },
+    async list() { throw new Error('KV LIST failed: 429 Too Many Requests'); },
+  };
+  const worker = makeHandler();
+  const env = { STRATEGIES_KV: quotaKv, ADMIN_TOKEN: 'secret-admin-token' };
+
+  const getRes = await worker.fetch(new Request('https://jaoktom.cv/api/strategies'), env);
+  assert.equal(getRes.status, 200);
+  const getBody = await getRes.json();
+  assert.equal(getBody.quotaExceeded, true);
+  assert.equal(getBody.code, 'KV_QUOTA_EXCEEDED');
+  assert.equal(getBody.official.revision, 2);
+  assert.deepEqual(getBody.strategies, []);
+
+  const postRes = await worker.fetch(new Request('https://jaoktom.cv/api/strategies', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+    body: JSON.stringify({
+      label: '额度测试',
+      routes: [{ id: 'video_tab', order: 5, auth: 'player' }],
+    }),
+  }), env);
+  assert.equal(postRes.status, 429);
+  const postBody = await postRes.json();
+  assert.equal(postBody.quotaExceeded, true);
 });

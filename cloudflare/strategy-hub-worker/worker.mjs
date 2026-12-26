@@ -26,7 +26,9 @@ const MAX_VALUE_LENGTH = 256;
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_STORED_STRATEGIES = 100;
 const RATE_LIMIT_PER_HOUR = 5;
-const OFFICIAL_CACHE_TTL_MS = 10 * 60 * 1000;
+const STRATEGIES_MEMORY_TTL_MS = 30 * 1000;
+const OFFICIAL_MEMORY_TTL_MS = 10 * 60 * 1000;
+const OFFICIAL_KV_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_OFFICIAL_URLS = [
   'https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.payload.json',
   'https://cdn.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.payload.json',
@@ -46,8 +48,11 @@ const FALLBACK_OFFICIAL_PAYLOAD = {
 };
 
 const KV_STRATEGIES_KEY = 'strategies:v1';
+const KV_STRATEGIES_INDEX_KEY = 'strategies:index:v1';
 const KV_STRATEGY_PREFIX = 'st:';
 const KV_OFFICIAL_CACHE_KEY = 'official:cache:v1';
+
+const QUOTA_ERROR_NOTICE = '今日云端额度已满，北京时间 08:00 重置';
 
 const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
@@ -287,24 +292,28 @@ function timingSafeEqualString(a, b) {
   return diff === 0;
 }
 
-async function readStrategies(env) {
-  const byFingerprint = new Map();
-  if (typeof env.STRATEGIES_KV.list === 'function') {
-    const listed = await env.STRATEGIES_KV.list({ prefix: KV_STRATEGY_PREFIX, limit: MAX_STORED_STRATEGIES });
-    const keys = Array.isArray(listed?.keys) ? listed.keys : [];
-    const loaded = await Promise.all(keys.map(k => env.STRATEGIES_KV.get(k.name, 'json')));
-    for (const item of loaded) {
-      if (item && typeof item === 'object' && item.fingerprint) {
-        byFingerprint.set(item.fingerprint, item);
-      }
-    }
+function isKvQuotaError(error) {
+  const msg = String(error?.message || error || '');
+  return /\b429\b|quota|limit exceeded|daily limit|too many requests|rate.?limit/i.test(msg);
+}
+
+function getIsolateCache(cacheMap, kv) {
+  if (!kv || (typeof kv !== 'object' && typeof kv !== 'function')) {
+    return { strategies: null, official: null };
   }
-  const legacy = await env.STRATEGIES_KV.get(KV_STRATEGIES_KEY, 'json');
-  if (Array.isArray(legacy)) {
-    for (const item of legacy) {
-      if (item && typeof item === 'object' && item.fingerprint && !byFingerprint.has(item.fingerprint)) {
-        byFingerprint.set(item.fingerprint, item);
-      }
+  let entry = cacheMap.get(kv);
+  if (!entry) {
+    entry = { strategies: null, official: null };
+    cacheMap.set(kv, entry);
+  }
+  return entry;
+}
+
+function sortAndTrimStrategies(items) {
+  const byFingerprint = new Map();
+  for (const item of items) {
+    if (item && typeof item === 'object' && item.fingerprint && !byFingerprint.has(item.fingerprint)) {
+      byFingerprint.set(item.fingerprint, item);
     }
   }
   return [...byFingerprint.values()]
@@ -312,15 +321,116 @@ async function readStrategies(env) {
     .slice(0, MAX_STORED_STRATEGIES);
 }
 
-async function putStrategyEntry(env, entry, existingStrategies) {
-  if (typeof env.STRATEGIES_KV.list === 'function') {
-    await env.STRATEGIES_KV.put(`${KV_STRATEGY_PREFIX}${entry.fingerprint}`, JSON.stringify(entry));
-    return;
+async function rebuildStrategiesIndex(env, {
+  include = [],
+  excludeIds = [],
+  excludeFingerprints = [],
+  mergeExistingIndex = false,
+  persist = true,
+} = {}) {
+  const excludedIdSet = new Set(excludeIds.filter(Boolean));
+  const excludedFpSet = new Set(excludeFingerprints.filter(Boolean));
+  const collected = [];
+
+  for (const item of include) {
+    if (item && typeof item === 'object' && item.fingerprint) {
+      collected.push(item);
+    }
   }
-  await env.STRATEGIES_KV.put(KV_STRATEGIES_KEY, JSON.stringify([entry, ...existingStrategies].slice(0, MAX_STORED_STRATEGIES)));
+
+  if (typeof env.STRATEGIES_KV.list === 'function') {
+    const listed = await env.STRATEGIES_KV.list({ prefix: KV_STRATEGY_PREFIX, limit: MAX_STORED_STRATEGIES });
+    const keys = Array.isArray(listed?.keys) ? listed.keys : [];
+    const loaded = await Promise.all(keys.map(k => env.STRATEGIES_KV.get(k.name, 'json')));
+    for (const item of loaded) {
+      if (item && typeof item === 'object' && item.fingerprint) {
+        collected.push(item);
+      }
+    }
+  }
+
+  if (mergeExistingIndex) {
+    try {
+      const existingIdx = await env.STRATEGIES_KV.get(KV_STRATEGIES_INDEX_KEY, 'json');
+      if (Array.isArray(existingIdx?.items)) {
+        collected.push(...existingIdx.items);
+      }
+    } catch {}
+  }
+
+  try {
+    const legacy = await env.STRATEGIES_KV.get(KV_STRATEGIES_KEY, 'json');
+    if (Array.isArray(legacy)) {
+      collected.push(...legacy);
+    }
+  } catch {}
+
+  const filtered = collected.filter(item => (
+    item
+    && typeof item === 'object'
+    && item.fingerprint
+    && !excludedIdSet.has(item.id)
+    && !excludedFpSet.has(item.fingerprint)
+  ));
+  const items = sortAndTrimStrategies(filtered);
+
+  if (persist) {
+    await env.STRATEGIES_KV.put(
+      KV_STRATEGIES_INDEX_KEY,
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), items }),
+    );
+  }
+  return items;
 }
 
-async function deleteStrategyEntry(env, target) {
+async function readStrategies(env, cache, { bypassMemory = false } = {}) {
+  const now = Date.now();
+  if (!bypassMemory && cache.strategies && cache.strategies.expiresAt > now) {
+    return cache.strategies.items;
+  }
+
+  const indexDoc = await env.STRATEGIES_KV.get(KV_STRATEGIES_INDEX_KEY, 'json');
+  if (indexDoc && Array.isArray(indexDoc.items)) {
+    const items = sortAndTrimStrategies(indexDoc.items);
+    cache.strategies = { items, expiresAt: now + STRATEGIES_MEMORY_TTL_MS };
+    return items;
+  }
+
+  // One-time bootstrap when upgrading from per-key st:* / legacy strategies:v1 without an index.
+  const items = await rebuildStrategiesIndex(env, { persist: false });
+  cache.strategies = { items, expiresAt: now + STRATEGIES_MEMORY_TTL_MS };
+  try {
+    await env.STRATEGIES_KV.put(
+      KV_STRATEGIES_INDEX_KEY,
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), items }),
+    );
+  } catch {}
+  return items;
+}
+
+async function putStrategyEntry(env, entry, cache) {
+  if (typeof env.STRATEGIES_KV.list === 'function') {
+    await env.STRATEGIES_KV.put(`${KV_STRATEGY_PREFIX}${entry.fingerprint}`, JSON.stringify(entry));
+    const items = await rebuildStrategiesIndex(env, {
+      include: [entry],
+      mergeExistingIndex: true,
+      persist: true,
+    });
+    cache.strategies = { items, expiresAt: Date.now() + STRATEGIES_MEMORY_TTL_MS };
+    return items;
+  }
+  const existing = await readStrategies(env, cache, { bypassMemory: true });
+  const items = sortAndTrimStrategies([entry, ...existing]);
+  await env.STRATEGIES_KV.put(KV_STRATEGIES_KEY, JSON.stringify(items));
+  await env.STRATEGIES_KV.put(
+    KV_STRATEGIES_INDEX_KEY,
+    JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), items }),
+  );
+  cache.strategies = { items, expiresAt: Date.now() + STRATEGIES_MEMORY_TTL_MS };
+  return items;
+}
+
+async function deleteStrategyEntry(env, target, cache) {
   if (typeof env.STRATEGIES_KV.delete === 'function' && target?.fingerprint) {
     await env.STRATEGIES_KV.delete(`${KV_STRATEGY_PREFIX}${target.fingerprint}`);
   }
@@ -331,14 +441,28 @@ async function deleteStrategyEntry(env, target) {
       await env.STRATEGIES_KV.put(KV_STRATEGIES_KEY, JSON.stringify(filtered));
     }
   }
+  const items = await rebuildStrategiesIndex(env, {
+    excludeIds: [target?.id],
+    excludeFingerprints: [target?.fingerprint],
+    mergeExistingIndex: true,
+    persist: true,
+  });
+  cache.strategies = { items, expiresAt: Date.now() + STRATEGIES_MEMORY_TTL_MS };
+  return items;
 }
 
-async function getOfficialPack(env, fetchImpl = fetch) {
+async function getOfficialPack(env, fetchImpl = fetch, cache = { official: null }) {
   const now = Date.now();
+  if (cache.official && cache.official.expiresAt > now) {
+    return cache.official.data;
+  }
+
+  let kvCached = null;
   try {
-    const cached = await env.STRATEGIES_KV.get(KV_OFFICIAL_CACHE_KEY, 'json');
-    if (cached?.official && Number(cached.fetchedAt) > now - OFFICIAL_CACHE_TTL_MS) {
-      return cached.official;
+    kvCached = await env.STRATEGIES_KV.get(KV_OFFICIAL_CACHE_KEY, 'json');
+    if (kvCached?.official && Number(kvCached.fetchedAt) > now - OFFICIAL_KV_TTL_MS) {
+      cache.official = { data: kvCached.official, expiresAt: now + OFFICIAL_MEMORY_TTL_MS };
+      return kvCached.official;
     }
   } catch {}
 
@@ -365,27 +489,36 @@ async function getOfficialPack(env, fetchImpl = fetch) {
           shortFingerprint: fp.shortFingerprint,
           routes: fp.routes,
         };
-        try {
-          await env.STRATEGIES_KV.put(KV_OFFICIAL_CACHE_KEY, JSON.stringify({ fetchedAt: now, official }));
-        } catch {}
+        cache.official = { data: official, expiresAt: now + OFFICIAL_MEMORY_TTL_MS };
+        const kvStale = !kvCached?.official
+          || kvCached.official.fingerprint !== official.fingerprint
+          || kvCached.official.revision !== official.revision
+          || Number(kvCached.fetchedAt || 0) <= now - OFFICIAL_KV_TTL_MS;
+        if (kvStale) {
+          try {
+            await env.STRATEGIES_KV.put(KV_OFFICIAL_CACHE_KEY, JSON.stringify({ fetchedAt: now, official }));
+          } catch {}
+        }
         return official;
       }
     } catch {}
   }
 
-  try {
-    const stale = await env.STRATEGIES_KV.get(KV_OFFICIAL_CACHE_KEY, 'json');
-    if (stale?.official) return stale.official;
-  } catch {}
+  if (kvCached?.official) {
+    cache.official = { data: kvCached.official, expiresAt: now + OFFICIAL_MEMORY_TTL_MS };
+    return kvCached.official;
+  }
 
   const fallbackFp = await computeStrategyFingerprint(FALLBACK_OFFICIAL_PAYLOAD.routes);
-  return {
+  const fallback = {
     revision: FALLBACK_OFFICIAL_PAYLOAD.revision,
     issuedAt: FALLBACK_OFFICIAL_PAYLOAD.issuedAt,
     fingerprint: fallbackFp.fingerprint,
     shortFingerprint: fallbackFp.shortFingerprint,
     routes: fallbackFp.routes,
   };
+  cache.official = { data: fallback, expiresAt: now + OFFICIAL_MEMORY_TTL_MS };
+  return fallback;
 }
 
 // shortcut: KV rate limit is eventually consistent and client verifiedMeta is self-reported; upgrade to Durable Object/D1 + Turnstile before high-traffic public launch.
@@ -399,20 +532,33 @@ async function checkAndIncrementRateLimit(env, request) {
   return true;
 }
 
-async function handleGet(env, fetchImpl) {
-  const [official, strategies] = await Promise.all([
-    getOfficialPack(env, fetchImpl),
-    readStrategies(env),
-  ]);
+async function handleGet(request, env, fetchImpl, cache) {
+  const url = new URL(request.url);
+  const bypassMemory = url.searchParams.get('refresh') === '1';
+  const official = await getOfficialPack(env, fetchImpl, cache);
+  let strategies = [];
+  let quotaExceeded = false;
+  try {
+    strategies = await readStrategies(env, cache, { bypassMemory });
+  } catch (error) {
+    if (isKvQuotaError(error)) {
+      quotaExceeded = true;
+      strategies = Array.isArray(cache.strategies?.items) ? cache.strategies.items : [];
+    } else {
+      throw error;
+    }
+  }
+  const cacheHeader = bypassMemory || quotaExceeded ? 'no-store' : 'public, max-age=30';
   return jsonResponse({
     official,
     strategies,
     items: strategies,
+    ...(quotaExceeded ? { quotaExceeded: true, code: 'KV_QUOTA_EXCEEDED', notice: QUOTA_ERROR_NOTICE } : {}),
     updatedAt: strategies[0]?.createdAt || official?.issuedAt || new Date().toISOString(),
-  });
+  }, 200, { 'Cache-Control': cacheHeader });
 }
 
-async function handlePost(request, env, fetchImpl) {
+async function handlePost(request, env, fetchImpl, cache) {
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {
     return jsonResponse({ ok: false, error: '请求体积超过 32 KB 上限' }, 413);
@@ -439,11 +585,21 @@ async function handlePost(request, env, fetchImpl) {
     return jsonResponse({ ok: false, error: error?.message || '策略未通过服务端白名单校验' }, 400);
   }
 
-  const [official, strategies, directHit] = await Promise.all([
-    getOfficialPack(env, fetchImpl),
-    readStrategies(env),
-    env.STRATEGIES_KV.get(`${KV_STRATEGY_PREFIX}${computed.fingerprint}`, 'json'),
-  ]);
+  let official;
+  let strategies;
+  let directHit;
+  try {
+    [official, strategies, directHit] = await Promise.all([
+      getOfficialPack(env, fetchImpl, cache),
+      readStrategies(env, cache),
+      env.STRATEGIES_KV.get(`${KV_STRATEGY_PREFIX}${computed.fingerprint}`, 'json'),
+    ]);
+  } catch (error) {
+    if (isKvQuotaError(error)) {
+      return jsonResponse({ ok: false, quotaExceeded: true, code: 'KV_QUOTA_EXCEEDED', error: QUOTA_ERROR_NOTICE }, 429);
+    }
+    throw error;
+  }
 
   if (official?.fingerprint && official.fingerprint === computed.fingerprint) {
     const label = official.revision ? `线上官方策略包 v${official.revision}` : '线上官方策略包';
@@ -470,9 +626,16 @@ async function handlePost(request, env, fetchImpl) {
     return jsonResponse({ ok: false, error: '策略中心容量已满，请联系维护者清理后再试' }, 503);
   }
 
-  const allowed = await checkAndIncrementRateLimit(env, request);
-  if (!allowed) {
-    return jsonResponse({ ok: false, error: '当前上传过于频繁，请 1 小时后再试' }, 429);
+  try {
+    const allowed = await checkAndIncrementRateLimit(env, request);
+    if (!allowed) {
+      return jsonResponse({ ok: false, error: '当前上传过于频繁，请 1 小时后再试' }, 429);
+    }
+  } catch (error) {
+    if (isKvQuotaError(error)) {
+      return jsonResponse({ ok: false, quotaExceeded: true, code: 'KV_QUOTA_EXCEEDED', error: QUOTA_ERROR_NOTICE }, 429);
+    }
+    throw error;
   }
 
   const routeIdSet = new Set(computed.routes.map(r => r.id));
@@ -496,7 +659,14 @@ async function handlePost(request, env, fetchImpl) {
     createdAt: new Date().toISOString(),
   };
 
-  await putStrategyEntry(env, entry, strategies);
+  try {
+    await putStrategyEntry(env, entry, cache);
+  } catch (error) {
+    if (isKvQuotaError(error)) {
+      return jsonResponse({ ok: false, quotaExceeded: true, code: 'KV_QUOTA_EXCEEDED', error: QUOTA_ERROR_NOTICE }, 429);
+    }
+    throw error;
+  }
   return jsonResponse({
     ok: true,
     id: entry.id,
@@ -507,23 +677,31 @@ async function handlePost(request, env, fetchImpl) {
   }, 201);
 }
 
-async function handleDelete(request, env, targetId) {
+async function handleDelete(request, env, targetId, cache) {
   const token = String(env.ADMIN_TOKEN || '').trim();
   const auth = String(request.headers.get('Authorization') || '');
   const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!token || !timingSafeEqualString(provided, token)) {
     return jsonResponse({ ok: false, error: '未授权操作' }, 401);
   }
-  const strategies = await readStrategies(env);
-  const target = strategies.find(item => item.id === targetId);
-  if (!target) {
-    return jsonResponse({ ok: false, error: '未找到指定策略' }, 404);
+  try {
+    const strategies = await readStrategies(env, cache, { bypassMemory: true });
+    const target = strategies.find(item => item.id === targetId);
+    if (!target) {
+      return jsonResponse({ ok: false, error: '未找到指定策略' }, 404);
+    }
+    const remaining = await deleteStrategyEntry(env, target, cache);
+    return jsonResponse({ ok: true, deleted: targetId, remaining: remaining.length });
+  } catch (error) {
+    if (isKvQuotaError(error)) {
+      return jsonResponse({ ok: false, quotaExceeded: true, code: 'KV_QUOTA_EXCEEDED', error: QUOTA_ERROR_NOTICE }, 429);
+    }
+    throw error;
   }
-  await deleteStrategyEntry(env, target);
-  return jsonResponse({ ok: true, deleted: targetId, remaining: strategies.length - 1 });
 }
 
 export function createWorkerHandler({ fetchImpl = fetch } = {}) {
+  const cacheMap = new WeakMap();
   return {
     async fetch(request, env) {
       if (request.method === 'OPTIONS') {
@@ -532,18 +710,19 @@ export function createWorkerHandler({ fetchImpl = fetch } = {}) {
       if (!env?.STRATEGIES_KV) {
         return jsonResponse({ ok: false, error: '未绑定 STRATEGIES_KV 存储' }, 500);
       }
+      const cache = getIsolateCache(cacheMap, env.STRATEGIES_KV);
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
       if (pathname === '/api/strategies') {
-        if (request.method === 'GET') return handleGet(env, fetchImpl);
-        if (request.method === 'POST') return handlePost(request, env, fetchImpl);
+        if (request.method === 'GET') return handleGet(request, env, fetchImpl, cache);
+        if (request.method === 'POST') return handlePost(request, env, fetchImpl, cache);
         return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
       }
 
       const deleteMatch = pathname.match(/^\/api\/strategies\/([A-Za-z0-9_-]{1,64})$/);
       if (deleteMatch && request.method === 'DELETE') {
-        return handleDelete(request, env, deleteMatch[1]);
+        return handleDelete(request, env, deleteMatch[1], cache);
       }
 
       return jsonResponse({ ok: false, error: 'Not Found' }, 404);
