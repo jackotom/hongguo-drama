@@ -22,6 +22,8 @@ let playbackReadError = null;
 let seriesReadError = null;
 let playbackCleanupPending = false;
 let seriesCleanupPending = false;
+let playbackPersisted = false;
+let seriesPersisted = false;
 let writeError = false;
 let safeStorage = null;
 let runtimeProxyPassword = '';
@@ -176,8 +178,8 @@ function hydrateProxyPassword(settings) {
 
 function serializableCache() {
   const copy = structuredClone(cache || {});
-  if (playbackCache !== null) delete copy.playback;
-  if (seriesCache !== null) delete copy.series;
+  if (playbackPersisted) delete copy.playback;
+  if (seriesPersisted) delete copy.series;
   if (copy.settings) {
     stripPublicSecretFields(copy.settings);
     if (!copy.settings[PROXY_PASSWORD_CIPHER]) delete copy.settings[PROXY_PASSWORD_CIPHER];
@@ -397,8 +399,14 @@ function flush() {
       writeError = false;
       try { errorHandler?.(null); } catch {}
     }
-    if (playbackCache !== null) playbackCleanupPending = false;
-    if (seriesCache !== null) seriesCleanupPending = false;
+    if (playbackPersisted) {
+      if (cache) delete cache.playback;
+      playbackCleanupPending = false;
+    }
+    if (seriesPersisted) {
+      if (cache) delete cache.series;
+      seriesCleanupPending = false;
+    }
   } catch (e) {
     cache = JSON.parse(durable);
     writeError = true;
@@ -459,10 +467,37 @@ function mergeSeriesLists(primary, legacy) {
   return { list: merged, changed };
 }
 
+function cleanupLegacySeries() {
+  if (!seriesPersisted || readError) return;
+  const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'series'));
+  if (!hasLegacy && !seriesCleanupPending) return;
+  if (hasLegacy) delete cache.series;
+  try {
+    flush();
+    seriesCleanupPending = false;
+  } catch {
+    seriesCleanupPending = true;
+  }
+}
+
+function cleanupLegacyPlayback() {
+  if (!playbackPersisted || readError) return;
+  const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'playback'));
+  if (!hasLegacy && !playbackCleanupPending) return;
+  if (hasLegacy) delete cache.playback;
+  try {
+    flush();
+    playbackCleanupPending = false;
+  } catch {
+    playbackCleanupPending = true;
+  }
+}
+
 function loadSeriesCache() {
   if (seriesCache) return seriesCache;
   if (seriesReadError) throw seriesReadError;
   const legacy = Array.isArray(cache?.series) ? cache.series : null;
+  let fallback = legacy ? structuredClone(legacy) : [];
   try {
     if (fs.existsSync(seriesFile)) {
       const fileSize = fs.statSync(seriesFile).size;
@@ -476,6 +511,7 @@ function loadSeriesCache() {
         : (parsed && typeof parsed === 'object' && Array.isArray(parsed.series) ? parsed.series : null);
       if (!list) throw new TypeError('Invalid series document');
       const { list: merged, changed } = mergeSeriesLists(list, legacy);
+      fallback = merged;
       if (changed || oversizedRecovery) {
         const result = writeSeriesWithCompaction(merged, seriesMaxBytes);
         seriesCache = result.list;
@@ -484,6 +520,7 @@ function loadSeriesCache() {
         seriesCache = merged;
         durableSeriesCompact = JSON.stringify(merged);
       }
+      seriesPersisted = true;
     } else {
       if (legacy && legacy.length > 0) {
         const result = writeSeriesWithCompaction(legacy, seriesMaxBytes);
@@ -493,23 +530,15 @@ function loadSeriesCache() {
         seriesCache = [];
         durableSeriesCompact = null;
       }
+      seriesPersisted = true;
     }
-    if (cache && Object.prototype.hasOwnProperty.call(cache, 'series')) {
-      delete cache.series;
-      if (!readError) {
-        try {
-          flush();
-          seriesCleanupPending = false;
-        } catch {
-          seriesCleanupPending = true;
-        }
-      }
-    }
+    cleanupLegacySeries();
     return seriesCache;
   } catch (error) {
     if (error.code === 'ENOENT') {
-      seriesCache = legacy ? structuredClone(legacy) : [];
+      seriesCache = fallback;
       durableSeriesCompact = null;
+      seriesPersisted = false;
       return seriesCache;
     }
     seriesReadError = seriesReadFailure(error);
@@ -523,6 +552,7 @@ function loadPlaybackCache() {
   if (playbackReadError) throw playbackReadError;
   const legacy = cache?.playback && typeof cache.playback === 'object' && !Array.isArray(cache.playback)
     ? cache.playback : null;
+  let fallback = legacy ? structuredClone(legacy) : {};
   try {
     if (fs.existsSync(playbackFile)) {
       if (fs.statSync(playbackFile).size > playbackMaxBytes) {
@@ -530,39 +560,35 @@ function loadPlaybackCache() {
       }
       const parsed = JSON.parse(fs.readFileSync(playbackFile, 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('Invalid playback document');
-      playbackCache = { ...parsed };
+      const next = { ...parsed };
+      let changed = false;
       if (legacy) {
-        let changed = false;
         for (const [seriesId, record] of Object.entries(legacy)) {
-          const current = playbackCache[seriesId];
+          const current = next[seriesId];
           if (!current || Number(record?.updatedAt) > Number(current?.updatedAt)) {
-            playbackCache[seriesId] = record;
+            next[seriesId] = record;
             changed = true;
           }
         }
-        if (changed) writeJsonAtomic(playbackFile, playbackCache, { maxBytes: playbackMaxBytes });
       }
+      fallback = structuredClone(next);
+      if (changed) writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
+      playbackCache = next;
+      playbackPersisted = true;
     } else {
-      playbackCache = legacy || {};
+      const next = legacy ? structuredClone(legacy) : {};
       if (legacy && Object.keys(legacy).length) {
-        writeJsonAtomic(playbackFile, legacy, { maxBytes: playbackMaxBytes });
+        writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
       }
+      playbackCache = next;
+      playbackPersisted = true;
     }
-    if (cache && Object.prototype.hasOwnProperty.call(cache, 'playback')) {
-      delete cache.playback;
-      if (!readError) {
-        try {
-          flush();
-          playbackCleanupPending = false;
-        } catch {
-          playbackCleanupPending = true;
-        }
-      }
-    }
+    cleanupLegacyPlayback();
     return playbackCache;
   } catch (error) {
     if (error.code === 'ENOENT') {
-      playbackCache = legacy || {};
+      playbackCache = fallback;
+      playbackPersisted = false;
       return playbackCache;
     }
     playbackReadError = playbackReadFailure(error);
@@ -594,6 +620,8 @@ function init(filePath, {
   seriesReadError = null;
   playbackCleanupPending = false;
   seriesCleanupPending = false;
+  playbackPersisted = false;
+  seriesPersisted = false;
   writeError = false;
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
@@ -807,26 +835,19 @@ function saveSeries(list) {
   loadCache();
   if (readError) throw readError;
   loadSeriesCache();
-  if (seriesCleanupPending) {
-    delete cache.series;
-    try {
-      flush();
-      seriesCleanupPending = false;
-    } catch {
-      /* Series is saved independently; a later main save will retry the cleanup. */
-    }
-  }
   const next = Array.isArray(list) ? structuredClone(list) : [];
   const compact = JSON.stringify(next);
-  if (durableSeriesCompact !== null && compact === durableSeriesCompact
+  if (seriesPersisted && durableSeriesCompact !== null && compact === durableSeriesCompact
       && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
     seriesCache = next;
+    cleanupLegacySeries();
     return;
   }
   try {
     const result = writeSeriesWithCompaction(next, seriesMaxBytes);
     seriesCache = result.list;
     durableSeriesCompact = JSON.stringify(result.list);
+    seriesPersisted = true;
     if (writeError) {
       writeError = false;
       try { errorHandler?.(null); } catch {}
@@ -839,6 +860,7 @@ function saveSeries(list) {
     try { errorHandler?.({ error: message }); } catch {}
     throw error;
   }
+  cleanupLegacySeries();
 }
 
 // ===== 播放进度（断点续播）=====
@@ -851,19 +873,11 @@ function savePlayback(map) {
   loadCache();
   if (readError) throw readError;
   loadPlaybackCache();
-  if (playbackCleanupPending) {
-    delete cache.playback;
-    try {
-      flush();
-      playbackCleanupPending = false;
-    } catch {
-      /* Playback is saved independently; a later main save will retry the cleanup. */
-    }
-  }
   const next = structuredClone(map || {});
   try {
     writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
     playbackCache = next;
+    playbackPersisted = true;
     if (writeError) {
       writeError = false;
       try { errorHandler?.(null); } catch {}
@@ -876,6 +890,7 @@ function savePlayback(map) {
     try { errorHandler?.({ error: message }); } catch {}
     throw error;
   }
+  cleanupLegacyPlayback();
 }
 
 function updatePlayback(updater) {
