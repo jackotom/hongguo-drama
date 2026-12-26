@@ -210,6 +210,19 @@ test('nested translation covers messages inside messages and leaves unknown text
   assert.equal(createTranslator(messages, patterns)('搜索失败：请求超时'), 'Tìm thất bại: 请求超时');
 });
 
+test('Vietnamese covers messages the interface joins at run time', () => {
+  const load = name => JSON.parse(readFileSync(new URL(`../../i18n/${name}`, import.meta.url)));
+  const translateVi = createTranslator(load('vi.json'), load('templates.vi.json'), { nested: true });
+  for (const message of [
+    '加载失败，仍显示切换前片单：分页记录已失效，请点击“刷新片单”返回第一页。',
+    '刷新失败，仍显示上次片单：请重试',
+    '西饭：来源暂时不可用；河马：加载更多超时，请重试',
+    '文字导出结果：弹幕 7 份，120 条（空数据1份）（跳过2），来源未开放3集（未生成文件），失败1，部分2（仅保存已获取数据）、评论 7 份（跳过1）（评论/剧评受官网限制，仅公开可读部分）',
+    '红果首发',
+  ]) assert.doesNotMatch(translateVi(message), /[\u4e00-\u9fff]/, message);
+  assert.equal(translateVi('，未知甲，未知乙'), '，未知甲，未知乙');
+});
+
 test('dictionary keys written with surrounding spaces still match', () => {
   const spaced = createTranslator({ ' · 可用': ' · Available' }, {});
   assert.equal(spaced(' · 可用'), ' · Available');
