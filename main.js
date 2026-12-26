@@ -4618,15 +4618,10 @@ function registerLocalProtocol() {
         return new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
       }
 
-      const rawRange = request.headers.get('range');
-      const range = mediaRange(rawRange, size);
+      const range = mediaRange(request.headers.get('range'), size);
       if (range === false) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
       if (range) {
-        // Cap open-ended local range responses so paused <video> elements release
-        // localFileReaders and OS file handles promptly instead of blocking file deletion.
-        const openEnded = /^bytes=\d+-$/.test(String(rawRange || '').trim());
-        const start = range.start;
-        const end = openEnded ? Math.min(range.end, start + 2 * 1024 * 1024 - 1) : range.end;
+        const { start, end } = range;
         return new Response(request.method === 'HEAD' ? null : localMediaBody(filePath, { start, end }, request.signal), {
           status: 206,
           headers: {
