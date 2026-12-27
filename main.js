@@ -108,7 +108,7 @@ const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./s
 const { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
-const { DEFAULT_UPDATE_CONCURRENCY, normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
+const { normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
 const { createAnnouncementService } = require('./src/native/app-announcements');
 const { createSourcePackService } = require('./src/native/source-pack');
 const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
@@ -357,7 +357,7 @@ function getDefaultSettings() {
     picture_in_picture_mode: 'custom',
     stealth_wake_region: { ...DEFAULT_STEALTH_WAKE_REGION },
     app_updates_enabled: !IS_PREVIEW,
-    app_update_concurrency: DEFAULT_UPDATE_CONCURRENCY,
+    app_update_concurrency: 4,
     watch_updates_enabled: true,
     watch_sequels_enabled: true,
     watch_notifications_enabled: false,
@@ -466,11 +466,15 @@ function getCurrentSettings() {
     ? downloadCodec.normalizeMaxConcurrentTranscodes(merged.max_concurrent_transcode)
     : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
   if (typeof downloadCodec !== 'undefined') downloadCodec.setMaxConcurrentTranscodes?.(MAX_CONCURRENT_TRANSCODES);
+  const auc = parseInt(merged.app_update_concurrency, 10);
+  const appUpdateConcurrency = typeof normalizeUpdateConcurrency === 'function'
+    ? normalizeUpdateConcurrency(merged.app_update_concurrency)
+    : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   return normalizeProxySettings({
     ...merged,
     max_concurrent: MAX_CONCURRENT_DOWNLOADS,
     max_concurrent_transcode: MAX_CONCURRENT_TRANSCODES,
-    app_update_concurrency: normalizeUpdateConcurrency(merged.app_update_concurrency),
+    app_update_concurrency: appUpdateConcurrency,
   });
 }
 
@@ -6485,7 +6489,10 @@ function applyEditableSettings(current, incoming) {
       : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'app_update_concurrency')) {
-    merged.app_update_concurrency = normalizeUpdateConcurrency(source.app_update_concurrency);
+    const auc = parseInt(source.app_update_concurrency, 10);
+    merged.app_update_concurrency = typeof normalizeUpdateConcurrency === 'function'
+      ? normalizeUpdateConcurrency(source.app_update_concurrency)
+      : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'download_encoder')) {
     const rawEncoder = source.download_encoder == null || source.download_encoder === ''
