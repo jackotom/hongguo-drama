@@ -858,7 +858,7 @@ function buildWindowsReplaceScript() {
     '  try {',
     '    Start-Process -FilePath $exePath -WorkingDirectory $workDir',
     '  } catch {',
-    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/c", "start", "", "/D", $workDir, $exePath) -WindowStyle Hidden } catch {}',
+    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList (\'/d /c start "" /D "\' + $workDir + \'" "\' + $exePath + \'"\') -WindowStyle Hidden } catch {}',
     '  }',
     '}',
     'if ($readyFile) { try { Set-Content -LiteralPath $readyFile -Value "ready" -Encoding ASCII -Force } catch {} }',
@@ -964,7 +964,7 @@ function buildWindowsReplaceCmdScript() {
   return [
     '@echo off',
     'chcp 65001 >nul 2>nul',
-    'setlocal EnableExtensions',
+    'setlocal EnableExtensions DisableDelayedExpansion',
     'if defined HG_READY_FILE > "%HG_READY_FILE%" echo ready',
     'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-exe] started pid=%HG_OLD_PID%',
     'set /a WAIT_COUNT=0',
@@ -1040,7 +1040,6 @@ function buildWindowsReplaceCmdScript() {
     'start "" /D "%HG_TARGET_DIR%" "%HG_TARGET_EXE%"',
     ':cleanup',
     'if defined HG_READY_FILE if exist "%HG_READY_FILE%" del /f /q "%HG_READY_FILE%" >nul 2>nul',
-    'if defined PLACED_LIST if exist "%PLACED_LIST%" del /f /q "%PLACED_LIST%" >nul 2>nul',
     'del /f /q "%~f0" >nul 2>nul',
     '',
   ].join('\r\n');
@@ -1120,7 +1119,7 @@ function buildWindowsDirReplaceScript() {
     '  try {',
     '    Start-Process -FilePath $exePath -WorkingDirectory $workDir',
     '  } catch {',
-    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/c", "start", "", "/D", $workDir, $exePath) -WindowStyle Hidden } catch {}',
+    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList (\'/d /c start "" /D "\' + $workDir + \'" "\' + $exePath + \'"\') -WindowStyle Hidden } catch {}',
     '  }',
     '}',
     'if ($readyFile) { try { Set-Content -LiteralPath $readyFile -Value "ready" -Encoding ASCII -Force } catch {} }',
@@ -1148,9 +1147,16 @@ function buildWindowsDirReplaceScript() {
     '  if (-not (Test-Path -LiteralPath $asarInPayload -PathType Leaf)) { throw "Payload missing resources/app.asar" }',
     '  $payloadDataDir = Join-Path $payloadDir "data"',
     '  if (Test-Path -LiteralPath $payloadDataDir) { Remove-PathRetry $payloadDataDir 5 | Out-Null }',
-    '  Remove-PathRetry $backupDir 5 | Out-Null',
     '  Remove-PathRetry $backupCommitted 5 | Out-Null',
-    '  New-Item -ItemType Directory -LiteralPath $backupDir -Force | Out-Null',
+    '  if (Test-Path -LiteralPath $backupDir) {',
+    '    if (-not (Test-Path -LiteralPath $backupDir -PathType Container) -or @(Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue).Count -gt 0) {',
+    '      Remove-PathRetry $backupDir 5 | Out-Null',
+    '    }',
+    '  }',
+    '  if (-not (Test-Path -LiteralPath $backupDir -PathType Container)) {',
+    '    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null',
+    '  }',
+    '  if (-not (Test-Path -LiteralPath $backupDir -PathType Container)) { throw "Failed to create backup directory" }',
     '  $backedUp = @()',
     '  $placed = @()',
     '  try {',
@@ -1242,10 +1248,11 @@ function buildWindowsDirReplaceCmdScript() {
     'if exist "%BACKUP_OK%" del /f /q "%BACKUP_OK%" >nul 2>nul',
     'if exist "%HG_PAYLOAD_DIR%\\data" rd /s /q "%HG_PAYLOAD_DIR%\\data" >nul 2>nul',
     'mkdir "%HG_BACKUP_DIR%" >nul 2>nul',
+    'if not exist "%HG_BACKUP_DIR%" goto fail_clean',
     'set "PLACED_LIST=%HG_EXTRACT_DIR%.placed.list"',
     'type nul > "%PLACED_LIST%"',
     'set "FAILED=0"',
-    'for /f "delims=" %%I in (\'dir /b "%HG_PAYLOAD_DIR%"\') do call :dispatch_item "%%I"',
+    'for /f "delims=" %%I in (\'dir /a /b "%HG_PAYLOAD_DIR%"\') do call :dispatch_item "%%I"',
     'if not "%FAILED%"=="0" goto rollback',
     '> "%BACKUP_OK%" echo ok',
     'rd /s /q "%HG_BACKUP_DIR%" >nul 2>nul',
@@ -1287,7 +1294,7 @@ function buildWindowsDirReplaceCmdScript() {
     'if exist "%PLACED_LIST%" (',
     '  for /f "usebackq delims=" %%I in ("%PLACED_LIST%") do call :remove_placed "%%I"',
     ')',
-    'for /f "delims=" %%I in (\'dir /b "%HG_BACKUP_DIR%" 2^>nul\') do call :restore_backup "%%I"',
+    'for /f "delims=" %%I in (\'dir /a /b "%HG_BACKUP_DIR%" 2^>nul\') do call :restore_backup "%%I"',
     'rd "%HG_BACKUP_DIR%" >nul 2>nul',
     ':fail_clean',
     'if exist "%HG_EXTRACT_DIR%" rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
@@ -1306,20 +1313,19 @@ function buildWindowsDirReplaceCmdScript() {
     ':cleanup',
     'if defined HG_READY_FILE if exist "%HG_READY_FILE%" del /f /q "%HG_READY_FILE%" >nul 2>nul',
     'if defined PLACED_LIST if exist "%PLACED_LIST%" del /f /q "%PLACED_LIST%" >nul 2>nul',
-    'del /f /q "%~f0" >nul 2>nul',
-    'goto :eof',
+    '(goto) 2>nul & del /f /q "%~f0" >nul 2>nul',
     ':remove_placed',
     'if /I "%~1"=="data" exit /b 0',
     'if exist "%HG_TARGET_DIR%\\%~1" (',
     '  rd /s /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
-    '  del /f /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
+    '  del /a /f /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
     ')',
     'exit /b 0',
     ':restore_backup',
     'if /I "%~1"=="data" exit /b 0',
     'if exist "%HG_TARGET_DIR%\\%~1" (',
     '  rd /s /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
-    '  del /f /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
+    '  del /a /f /q "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
     ')',
     'move /y "%HG_BACKUP_DIR%\\%~1" "%HG_TARGET_DIR%\\%~1" >nul 2>nul',
     'exit /b 0',
@@ -1789,6 +1795,10 @@ function createWinPortableUpdater({
       ? validatePortableDirZip(stagedFile).ok
       : hasPeHeader(stagedFile);
     if (!target || stagedMode !== target.mode || !stagedFile || !fs.existsSync(stagedFile) || !packageOk) {
+      stagedFile = '';
+      stagedSha256 = '';
+      stagedMode = '';
+      update({ status: 'error', downloaded: false, error: '更新文件已失效，请重新下载。' });
       return fail('更新文件已失效，请重新下载。');
     }
 
@@ -1801,6 +1811,7 @@ function createWinPortableUpdater({
     const readyFilePath = path.join(tempDir, `hongguo-portable-ready-${pid}-${stamp}.ok`);
     const extractFsDir = path.join(target.fsDir, `.hongguo-update-stage-${pid}-${stamp}`);
     const extractForHelper = joinLikePath(target.targetDir, `.hongguo-update-stage-${pid}-${stamp}`);
+    const backupFsDir = path.join(target.fsDir, `.hongguo-update-backup-${pid}-${stamp}`);
     const backupForHelper = joinLikePath(target.targetDir, `.hongguo-update-backup-${pid}-${stamp}`);
     const stagedForHelper = joinLikePath(target.targetDir, path.basename(stagedFile));
 
@@ -1833,6 +1844,8 @@ function createWinPortableUpdater({
             return;
           }
           appendUpdateLog(logFsPath, '[node] pre-extract verified OK');
+          fs.rmSync(backupFsDir, { recursive: true, force: true });
+          fs.mkdirSync(backupFsDir, { recursive: true });
         }
 
         psScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.ps1`);
@@ -1890,7 +1903,10 @@ function createWinPortableUpdater({
           readyFilePath,
         );
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
-          if (isDirMode) cleanupFile(extractFsDir);
+          if (isDirMode) {
+            cleanupFile(extractFsDir);
+            cleanupFile(backupFsDir);
+          }
           cleanupFile(readyFilePath);
           return;
         }
@@ -1912,7 +1928,10 @@ function createWinPortableUpdater({
           readyFilePath,
         );
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
-          if (isDirMode) cleanupFile(extractFsDir);
+          if (isDirMode) {
+            cleanupFile(extractFsDir);
+            cleanupFile(backupFsDir);
+          }
           cleanupFile(readyFilePath);
           return;
         }
@@ -1925,7 +1944,10 @@ function createWinPortableUpdater({
         appendUpdateLog(logFsPath, `[node] cmd.exe fallback also failed (${cmdResult.reason})`);
         cleanupFile(cmdScriptPath);
         cleanupFile(readyFilePath);
-        if (isDirMode) cleanupFile(extractFsDir);
+        if (isDirMode) {
+          cleanupFile(extractFsDir);
+          cleanupFile(backupFsDir);
+        }
         update({
           status: 'error',
           error: '无法启动便携版替换脚本（可能被系统或安全软件拦截），当前版本仍可使用，请临时放行后重试或前往官网手动覆盖。',
@@ -1935,7 +1957,10 @@ function createWinPortableUpdater({
         cleanupFile(psScriptPath);
         cleanupFile(cmdScriptPath);
         cleanupFile(readyFilePath);
-        if (isDirMode) cleanupFile(extractFsDir);
+        if (isDirMode) {
+          cleanupFile(extractFsDir);
+          cleanupFile(backupFsDir);
+        }
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') return;
         const message = typeof err?.userMessage === 'string' && err.userMessage
           ? err.userMessage

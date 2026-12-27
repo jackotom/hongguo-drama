@@ -189,6 +189,11 @@ jobs:
           $help = (& $exe --help 2>&1 | Out-String)
           if ($LASTEXITCODE -or $help -notmatch '--video') { throw 'Packaged SDK playback helper failed to start' }
           Write-Output 'PASS packaged Windows SDK playback helper present, clean and runnable'
+      - name: Verify Windows portable updater PowerShell 5.1 and CMD scripts
+        shell: pwsh
+        run: |
+          node --test src/native/win-portable-updater.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/cache/save@v4
         if: ${{ !inputs.build_only && steps.app-cache.outputs.cache-hit != 'true' }}
         with:
