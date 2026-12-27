@@ -2,19 +2,50 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { once } = require('node:events');
 const { spawn } = require('node:child_process');
-const { availableRelease } = require('./app-update');
+const {
+  availableRelease,
+  normalizeReleaseVersion,
+  r2ReleaseBaseUrl,
+  R2_MIRROR_HOST,
+} = require('./app-update');
 const { PORTABLE_MARKER } = require('./portable-data');
 
 const RELEASE_API_BASE = 'https://api.github.com/repos/jackotom/hongguo-drama/releases/tags';
 const RELEASE_LATEST_API = 'https://api.github.com/repos/jackotom/hongguo-drama/releases/latest';
 const ALLOWED_DOWNLOAD_HOSTS = new Set([
+  R2_MIRROR_HOST,
   'api.github.com',
   'github.com',
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
 ]);
+const UPDATE_LOG_FILENAME = '.hongguo-update-last.log';
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function updateCrc32(crc, buf) {
+  if (typeof zlib.crc32 === 'function') {
+    return zlib.crc32(buf, crc) >>> 0;
+  }
+  let c = (crc ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
 
 function assertAllowedRedirect(options) {
   const protocol = String(options?.protocol || '').toLowerCase();
@@ -41,6 +72,9 @@ function classifyPortableError(error) {
   const msg = String(error?.message || '');
   if (['EACCES', 'EPERM', 'EROFS'].includes(code)) {
     return '便携版所在目录没有写入权限，请移动到可写目录后重试，或前往发布页手动更新。';
+  }
+  if (['ENOSPC'].includes(code)) {
+    return '便携版所在磁盘空间不足，请清理空间后重试。';
   }
   if (['ECONNABORTED', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(code)
     || /timeout|timed out|ERR_TIMED_OUT/i.test(msg)) {
@@ -211,6 +245,22 @@ function isAllowedDownloadUrl(rawUrl) {
   }
 }
 
+function buildR2PortablePlan(expectedVersion, mode = 'exe') {
+  const normalized = normalizeReleaseVersion(expectedVersion);
+  const baseUrl = r2ReleaseBaseUrl(normalized);
+  if (!normalized || !baseUrl) return null;
+  const assetName = mode === 'dir'
+    ? `hongguo-downloader-${normalized}-win-x64.zip`
+    : `hongguo-downloader-${normalized}-win-x64.exe`;
+  return {
+    source: 'r2',
+    assetName,
+    assetUrl: `${baseUrl}${assetName}`,
+    checksumUrl: `${baseUrl}SHA256SUMS.txt`,
+    expectedSize: 0,
+  };
+}
+
 function selectPortableAsset(assets = [], mode = 'exe') {
   if (!Array.isArray(assets)) {
     return { asset: null, exeAsset: null, zipAsset: null, checksumAsset: null };
@@ -260,6 +310,12 @@ function parseSha256ForAsset(text, assetName) {
   return '';
 }
 
+function canonicalStagedFilename(version, mode) {
+  const normalized = normalizeReleaseVersion(version);
+  const ext = mode === 'dir' ? 'new.zip' : 'new.exe';
+  return normalized ? `.hongguo-update-v${normalized}.${ext}` : '';
+}
+
 function hasPeHeader(filePath) {
   let fd;
   try {
@@ -292,15 +348,45 @@ function hasZipHeader(filePath) {
   }
 }
 
-function readZipEntryNames(filePath) {
+function parseZip64Extra(extraBuf, { needUncomp, needComp, needOffset }) {
+  let pos = 0;
+  while (pos + 4 <= extraBuf.length) {
+    const headerId = extraBuf.readUInt16LE(pos);
+    const dataSize = extraBuf.readUInt16LE(pos + 2);
+    pos += 4;
+    if (pos + dataSize > extraBuf.length) break;
+    if (headerId === 0x0001) {
+      let cur = pos;
+      const out = {};
+      if (needUncomp && cur + 8 <= pos + dataSize) {
+        out.uncompSize = Number(extraBuf.readBigUInt64LE(cur));
+        cur += 8;
+      }
+      if (needComp && cur + 8 <= pos + dataSize) {
+        out.compSize = Number(extraBuf.readBigUInt64LE(cur));
+        cur += 8;
+      }
+      if (needOffset && cur + 8 <= pos + dataSize) {
+        out.localHeaderOffset = Number(extraBuf.readBigUInt64LE(cur));
+        cur += 8;
+      }
+      return out;
+    }
+    pos += dataSize;
+  }
+  return null;
+}
+
+function readZipEntries(filePath) {
   let fd;
   try {
     fd = fs.openSync(filePath, 'r');
     const stat = fs.fstatSync(fd);
     if (stat.size < 22) return null;
     const tailLen = Math.min(stat.size, 65557);
+    const tailOffset = stat.size - tailLen;
     const tail = Buffer.alloc(tailLen);
-    fs.readSync(fd, tail, 0, tailLen, stat.size - tailLen);
+    fs.readSync(fd, tail, 0, tailLen, tailOffset);
     let eocdPos = -1;
     for (let i = tailLen - 22; i >= 0; i -= 1) {
       if (tail.readUInt32LE(i) === 0x06054b50) {
@@ -312,29 +398,83 @@ function readZipEntryNames(filePath) {
       }
     }
     if (eocdPos < 0) return null;
-    const totalEntries = tail.readUInt16LE(eocdPos + 10);
-    const cdSize = tail.readUInt32LE(eocdPos + 12);
-    const cdOffset = tail.readUInt32LE(eocdPos + 16);
+    let totalEntries = tail.readUInt16LE(eocdPos + 10);
+    let cdSize = tail.readUInt32LE(eocdPos + 12);
+    let cdOffset = tail.readUInt32LE(eocdPos + 16);
+    let zip64 = false;
+
     if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-      return { zip64: true, entries: [] };
+      zip64 = true;
+      const locatorPos = eocdPos - 20;
+      if (locatorPos < 0 || tail.readUInt32LE(locatorPos) !== 0x07064b50) {
+        return null;
+      }
+      const z64Offset = Number(tail.readBigUInt64LE(locatorPos + 8));
+      if (!Number.isSafeInteger(z64Offset) || z64Offset < 0 || z64Offset + 56 > stat.size) {
+        return null;
+      }
+      const z64 = Buffer.alloc(56);
+      fs.readSync(fd, z64, 0, 56, z64Offset);
+      if (z64.readUInt32LE(0) !== 0x06064b50) return null;
+      totalEntries = Number(z64.readBigUInt64LE(32));
+      cdSize = Number(z64.readBigUInt64LE(40));
+      cdOffset = Number(z64.readBigUInt64LE(48));
     }
-    if (cdSize === 0 || cdSize > 32 * 1024 * 1024 || cdOffset + cdSize > stat.size) return null;
+
+    if (!Number.isSafeInteger(cdSize) || !Number.isSafeInteger(cdOffset)
+      || cdSize <= 0 || cdSize > 64 * 1024 * 1024 || cdOffset < 0 || cdOffset + cdSize > stat.size) {
+      return null;
+    }
     const cd = Buffer.alloc(cdSize);
     fs.readSync(fd, cd, 0, cdSize, cdOffset);
     const entries = [];
     let pos = 0;
     while (pos + 46 <= cd.length) {
       if (cd.readUInt32LE(pos) !== 0x02014b50) return null;
+      const flags = cd.readUInt16LE(pos + 8);
+      const method = cd.readUInt16LE(pos + 10);
+      const crc32 = cd.readUInt32LE(pos + 16);
+      let compSize = cd.readUInt32LE(pos + 20);
+      let uncompSize = cd.readUInt32LE(pos + 24);
       const nameLen = cd.readUInt16LE(pos + 28);
       const extraLen = cd.readUInt16LE(pos + 30);
       const commentLen = cd.readUInt16LE(pos + 32);
+      const externalAttrs = cd.readUInt32LE(pos + 38);
+      let localHeaderOffset = cd.readUInt32LE(pos + 42);
       const end = pos + 46 + nameLen + extraLen + commentLen;
       if (end > cd.length) return null;
-      entries.push(cd.subarray(pos + 46, pos + 46 + nameLen).toString('utf8'));
+      const name = cd.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+      if (uncompSize === 0xffffffff || compSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
+        const extraBuf = cd.subarray(pos + 46 + nameLen, pos + 46 + nameLen + extraLen);
+        const z64Fields = parseZip64Extra(extraBuf, {
+          needUncomp: uncompSize === 0xffffffff,
+          needComp: compSize === 0xffffffff,
+          needOffset: localHeaderOffset === 0xffffffff,
+        });
+        if (!z64Fields) return null;
+        if (z64Fields.uncompSize !== undefined) uncompSize = z64Fields.uncompSize;
+        if (z64Fields.compSize !== undefined) compSize = z64Fields.compSize;
+        if (z64Fields.localHeaderOffset !== undefined) localHeaderOffset = z64Fields.localHeaderOffset;
+      }
+      const unixMode = (externalAttrs >>> 16) & 0o170000;
+      const isSymlink = unixMode === 0o120000;
+      entries.push({
+        name,
+        flags,
+        method,
+        crc32,
+        compSize,
+        uncompSize,
+        localHeaderOffset,
+        isSymlink,
+      });
       pos = end;
     }
     if (pos !== cd.length) return null;
-    return { zip64: false, entries };
+    if (Number.isSafeInteger(totalEntries) && totalEntries > 0 && entries.length !== totalEntries) {
+      return null;
+    }
+    return { zip64, fileSize: stat.size, entries };
   } catch {
     return null;
   } finally {
@@ -344,23 +484,36 @@ function readZipEntryNames(filePath) {
   }
 }
 
-function validatePortableDirZip(filePath) {
+function readZipEntryNames(filePath) {
+  const parsed = readZipEntries(filePath);
+  if (!parsed) return null;
+  return { zip64: parsed.zip64, entries: parsed.entries.map((entry) => entry.name) };
+}
+
+function inspectPortableDirZip(filePath) {
   if (!hasZipHeader(filePath)) return { ok: false, reason: 'invalid_zip' };
-  const parsed = readZipEntryNames(filePath);
+  const parsed = readZipEntries(filePath);
   if (!parsed) return { ok: false, reason: 'invalid_zip' };
-  if (parsed.zip64) return { ok: true, zip64: true };
   const normalized = [];
-  for (const raw of parsed.entries) {
-    const clean = String(raw || '').replace(/\\/g, '/');
+  for (const entry of parsed.entries) {
+    if (entry.isSymlink) return { ok: false, reason: 'unsafe_entry' };
+    const clean = String(entry.name || '').replace(/\\/g, '/');
     if (!clean) continue;
     if (clean.startsWith('/') || clean.includes(':') || clean.includes('\0')) {
       return { ok: false, reason: 'unsafe_entry' };
     }
     const parts = clean.split('/').filter(Boolean);
-    if (parts.some((part) => part === '..')) {
+    if (parts.some((part) => part === '..' || part === '.')) {
       return { ok: false, reason: 'unsafe_entry' };
     }
-    if (parts.length > 0) normalized.push({ path: parts.join('/'), isDir: clean.endsWith('/'), parts });
+    const isDir = clean.endsWith('/');
+    if (!isDir) {
+      if ((entry.flags & 1) !== 0) return { ok: false, reason: 'unsupported_entry' };
+      if (entry.method !== 0 && entry.method !== 8) return { ok: false, reason: 'unsupported_entry' };
+    }
+    if (parts.length > 0) {
+      normalized.push({ entry, isDir, parts });
+    }
   }
   if (normalized.length === 0) return { ok: false, reason: 'empty_zip' };
 
@@ -369,9 +522,16 @@ function validatePortableDirZip(filePath) {
     && normalized.some((item) => item.parts.length > 1);
   const relFiles = new Set();
   const rootExes = [];
+  const plan = [];
   for (const item of normalized) {
     const relParts = stripTopFolder ? item.parts.slice(1) : item.parts;
-    if (relParts.length === 0 || item.isDir) continue;
+    if (relParts.length === 0) continue;
+    const topName = relParts[0].toLowerCase();
+    if (topName === 'data' || topName.startsWith('.hongguo-update-')) continue;
+    if (item.isDir) {
+      plan.push({ isDir: true, relParts, entry: item.entry });
+      continue;
+    }
     const relPath = relParts.join('/').toLowerCase();
     if (relFiles.has(relPath)) {
       return { ok: false, reason: 'duplicate_entry' };
@@ -381,11 +541,243 @@ function validatePortableDirZip(filePath) {
       && !/(?:uninstall|setup|-win-x64\.exe$)/i.test(relParts[0])) {
       rootExes.push(relParts[0]);
     }
+    plan.push({ isDir: false, relParts, entry: item.entry });
   }
   if (!relFiles.has(PORTABLE_MARKER.toLowerCase()) || !relFiles.has('resources/app.asar') || rootExes.length !== 1) {
     return { ok: false, reason: 'not_directory_portable' };
   }
-  return { ok: true, exeName: rootExes[0] };
+  return {
+    ok: true,
+    exeName: rootExes[0],
+    fileSize: parsed.fileSize,
+    plan,
+  };
+}
+
+function validatePortableDirZip(filePath) {
+  const inspected = inspectPortableDirZip(filePath);
+  if (!inspected.ok) return { ok: false, reason: inspected.reason };
+  return { ok: true, exeName: inspected.exeName };
+}
+
+async function extractZipFileEntry(zipPath, fd, fileSize, entry, destPath) {
+  const lfh = Buffer.alloc(30);
+  const bytesRead = fs.readSync(fd, lfh, 0, 30, entry.localHeaderOffset);
+  if (bytesRead !== 30 || lfh.readUInt32LE(0) !== 0x04034b50) {
+    throw safeError('便携版更新包压缩头损坏，请重新下载。');
+  }
+  const lfhNameLen = lfh.readUInt16LE(26);
+  const lfhExtraLen = lfh.readUInt16LE(28);
+  const dataOffset = entry.localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+  if (dataOffset < 0 || dataOffset + entry.compSize > fileSize) {
+    throw safeError('便携版更新包数据越界，请重新下载。');
+  }
+
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  if (entry.compSize === 0 && entry.uncompSize === 0) {
+    fs.writeFileSync(destPath, Buffer.alloc(0));
+    return;
+  }
+
+  const reader = fs.createReadStream(zipPath, {
+    start: dataOffset,
+    end: dataOffset + entry.compSize - 1,
+    highWaterMark: 256 * 1024,
+  });
+  const source = entry.method === 8 ? reader.pipe(zlib.createInflateRaw()) : reader;
+  const writer = fs.createWriteStream(destPath);
+  let written = 0;
+  let actualCrc = 0;
+
+  await new Promise((resolve, reject) => {
+    let failed = false;
+    const abort = (err) => {
+      if (failed) return;
+      failed = true;
+      reader.destroy();
+      if (source !== reader) source.destroy();
+      writer.destroy();
+      reject(err);
+    };
+    reader.on('error', abort);
+    if (source !== reader) source.on('error', abort);
+    writer.on('error', abort);
+    source.on('data', (chunk) => {
+      if (failed) return;
+      written += chunk.length;
+      if (written > entry.uncompSize) {
+        abort(safeError('便携版更新包解压大小异常，请重新下载。'));
+        return;
+      }
+      actualCrc = updateCrc32(actualCrc, chunk);
+      if (!writer.write(chunk)) {
+        source.pause();
+        writer.once('drain', () => {
+          if (!failed) source.resume();
+        });
+      }
+    });
+    source.on('end', () => {
+      if (failed) return;
+      writer.end();
+    });
+    writer.on('finish', () => {
+      if (failed) return;
+      if (written !== entry.uncompSize) {
+        reject(safeError('便携版更新包解压不完整，请重新下载。'));
+        return;
+      }
+      if (entry.crc32 !== 0 && (actualCrc >>> 0) !== (entry.crc32 >>> 0)) {
+        reject(safeError('便携版更新包校验失败，请重新下载。'));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+async function extractPortableDirZip(zipPath, extractDir, { targetExeName = '' } = {}) {
+  const inspected = inspectPortableDirZip(zipPath);
+  if (!inspected.ok) {
+    if (inspected.reason === 'not_directory_portable') {
+      throw safeError('该版本压缩包不是目录便携版格式，请前往发布页手动下载更新。');
+    }
+    throw safeError('便携版更新包校验失败，请重新下载。');
+  }
+  const resolvedRoot = path.resolve(extractDir);
+  const rootPrefix = `${resolvedRoot}${path.sep}`;
+  fs.rmSync(resolvedRoot, { recursive: true, force: true });
+  fs.mkdirSync(resolvedRoot, { recursive: true });
+
+  let fd;
+  try {
+    fd = fs.openSync(zipPath, 'r');
+    for (const item of inspected.plan) {
+      const destPath = path.resolve(resolvedRoot, ...item.relParts);
+      if (!destPath.startsWith(rootPrefix)) {
+        throw safeError('便携版更新包路径异常，已取消安装。');
+      }
+      if (item.isDir) {
+        fs.mkdirSync(destPath, { recursive: true });
+      } else {
+        await extractZipFileEntry(zipPath, fd, inspected.fileSize, item.entry, destPath);
+      }
+    }
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+
+  const markerPath = path.join(resolvedRoot, PORTABLE_MARKER);
+  const asarPath = path.join(resolvedRoot, 'resources', 'app.asar');
+  const extractedExePath = path.join(resolvedRoot, inspected.exeName);
+  if (!fs.existsSync(markerPath) || !fs.existsSync(asarPath) || !hasPeHeader(extractedExePath)) {
+    throw safeError('便携版更新包解压后缺少必要文件，已取消安装。');
+  }
+
+  let finalExeName = inspected.exeName;
+  const normalizedTargetName = path.basename(String(targetExeName || '').trim());
+  if (normalizedTargetName && /\.exe$/i.test(normalizedTargetName)
+    && normalizedTargetName.toLowerCase() !== inspected.exeName.toLowerCase()) {
+    const renamedExePath = path.join(resolvedRoot, normalizedTargetName);
+    fs.renameSync(extractedExePath, renamedExePath);
+    finalExeName = normalizedTargetName;
+  }
+
+  return {
+    payloadDir: resolvedRoot,
+    exeName: finalExeName,
+  };
+}
+
+async function computeFileSha256(filePath, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' }));
+      return;
+    }
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath, { highWaterMark: 512 * 1024 });
+    const onAbort = () => {
+      stream.destroy();
+      reject(Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    stream.on('end', () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(hash.digest('hex').toLowerCase());
+    });
+  });
+}
+
+async function findVerifiedCachedPackage(writeDir, mode, expectedVersion, expectedHash, signal) {
+  const readyExt = mode === 'dir' ? 'new.zip' : 'new.exe';
+  const canonicalName = canonicalStagedFilename(expectedVersion, mode);
+  let names = [];
+  try {
+    names = fs.readdirSync(writeDir);
+  } catch {
+    return '';
+  }
+  const candidates = [];
+  if (canonicalName && names.includes(canonicalName)) {
+    candidates.push(canonicalName);
+  }
+  const extPattern = mode === 'dir'
+    ? /^\.hongguo-update-(?:v\d+(?:\.\d+)+|\d+-\d+)\.new\.zip$/i
+    : /^\.hongguo-update-(?:v\d+(?:\.\d+)+|\d+-\d+)\.new\.exe$/i;
+  for (const name of names) {
+    if (name === canonicalName) continue;
+    if (extPattern.test(name)) candidates.push(name);
+  }
+
+  for (const name of candidates) {
+    const candidatePath = path.join(writeDir, name);
+    try {
+      const stat = fs.lstatSync(candidatePath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0) continue;
+    } catch {
+      continue;
+    }
+    const structureOk = mode === 'dir'
+      ? validatePortableDirZip(candidatePath).ok
+      : hasPeHeader(candidatePath);
+    if (!structureOk) continue;
+    let actualHash = '';
+    try {
+      actualHash = await computeFileSha256(candidatePath, signal);
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED') throw err;
+      continue;
+    }
+    if (actualHash === expectedHash) {
+      if (canonicalName && name !== canonicalName) {
+        const canonicalPath = path.join(writeDir, canonicalName);
+        try {
+          if (fs.existsSync(canonicalPath)) fs.rmSync(canonicalPath, { force: true });
+          fs.renameSync(candidatePath, canonicalPath);
+          return canonicalPath;
+        } catch {
+          return candidatePath;
+        }
+      }
+      return candidatePath;
+    }
+  }
+  return '';
+}
+
+function appendUpdateLog(logPath, line) {
+  if (!logPath) return;
+  try {
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${line}\r\n`, 'utf8');
+  } catch {}
 }
 
 function resolveWindowsPowerShell(env = process.env) {
@@ -426,15 +818,46 @@ function buildWindowsReplaceScript() {
     '$staged = $env:HG_STAGED_EXE',
     '$backup = $env:HG_BACKUP_EXE',
     '$relaunch = $env:HG_RELAUNCH',
+    '$readyFile = $env:HG_READY_FILE',
+    '$logFile = $env:HG_LOG_FILE',
     '$scriptSelf = $MyInvocation.MyCommand.Path',
     '$targetDir = Split-Path -Parent $target',
     '$targetNorm = if ($target) { $target.ToLowerInvariant() } else { "" }',
+    'function Write-UpdateLog([string]$msg) {',
+    '  if (-not $logFile) { return }',
+    '  try { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "o") + "] [ps-exe] " + $msg) -Encoding UTF8 -ErrorAction SilentlyContinue } catch {}',
+    '}',
+    'function Start-TargetApp([string]$exePath, [string]$workDir) {',
+    '  if ($relaunch -ne "1" -or -not $exePath -or -not (Test-Path -LiteralPath $exePath -PathType Leaf)) { return }',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_FILE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_APP_FILENAME -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_OLD_PID -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_PARENT_PID -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_TARGET_EXE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_TARGET_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_STAGED_EXE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_BACKUP_EXE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_RELAUNCH -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_READY_FILE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_LOG_FILE -ErrorAction SilentlyContinue',
+    '  Start-Sleep -Milliseconds 500',
+    '  try {',
+    '    Start-Process -FilePath $exePath -WorkingDirectory $workDir',
+    '  } catch {',
+    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/c", "start", "", "/D", $workDir, $exePath) -WindowStyle Hidden } catch {}',
+    '  }',
+    '}',
+    'if ($readyFile) { try { Set-Content -LiteralPath $readyFile -Value "ready" -Encoding ASCII -Force } catch {} }',
+    'Write-UpdateLog "started oldPid=$oldPid target=$target"',
     'try {',
     '  for ($i = 0; $i -lt 300; $i++) {',
     '    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }',
     '    Start-Sleep -Milliseconds 200',
     '  }',
-    '  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { exit 1 }',
+    '  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { throw "Old process $oldPid did not exit in time" }',
     '  if ($parentPid -gt 0 -and $parentPid -ne $oldPid) {',
     '    for ($i = 0; $i -lt 300; $i++) {',
     '      $p = Get-Process -Id $parentPid -ErrorAction SilentlyContinue',
@@ -454,7 +877,7 @@ function buildWindowsReplaceScript() {
     '      Start-Sleep -Milliseconds 200',
     '    }',
     '  }',
-    '  if (-not (Test-Path -LiteralPath $staged)) { exit 1 }',
+    '  if (-not (Test-Path -LiteralPath $staged)) { throw "Staged portable exe missing" }',
     '  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }',
     '  $movedOriginal = $false',
     '  try {',
@@ -491,9 +914,11 @@ function buildWindowsReplaceScript() {
     '    }',
     '    if (-not $replaceOk) { throw "Failed to place new portable exe" }',
     '  } catch {',
+    '    Write-UpdateLog ("replace failed: " + $_.Exception.Message)',
     '    if ($movedOriginal -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $target)) {',
     '      try { Move-Item -LiteralPath $backup -Destination $target -Force } catch {}',
     '    }',
+    '    Start-TargetApp $target $targetDir',
     '    exit 1',
     '  }',
     '  if (Test-Path -LiteralPath $backup) {',
@@ -506,31 +931,16 @@ function buildWindowsReplaceScript() {
     '      }',
     '    }',
     '  }',
-    "  if ($relaunch -eq '1') {",
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_FILE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_APP_FILENAME -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_OLD_PID -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_PARENT_PID -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_TARGET_EXE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_TARGET_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_STAGED_EXE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_BACKUP_EXE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_RELAUNCH -ErrorAction SilentlyContinue',
-    '    Start-Sleep -Milliseconds 500',
-    '    try {',
-    '      Start-Process -FilePath $target -WorkingDirectory $targetDir',
-    '    } catch {',
-    '      try {',
-    '        Start-Process -FilePath "explorer.exe" -ArgumentList @($target)',
-    '      } catch {',
-    '        try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "/D", $targetDir, $target) -WindowStyle Hidden } catch {}',
-    '      }',
-    '    }',
-    '  }',
+    '  Write-UpdateLog "replace succeeded, relaunching"',
+    '  Start-TargetApp $target $targetDir',
+    '} catch {',
+    '  Write-UpdateLog ("fatal: " + $_.Exception.Message)',
+    '  Start-TargetApp $target $targetDir',
+    '  exit 1',
     '} finally {',
+    '  if ($readyFile -and (Test-Path -LiteralPath $readyFile)) {',
+    '    Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue',
+    '  }',
     '  if ($scriptSelf -and (Test-Path -LiteralPath $scriptSelf)) {',
     '    Remove-Item -LiteralPath $scriptSelf -Force -ErrorAction SilentlyContinue',
     '  }',
@@ -542,13 +952,16 @@ function buildWindowsReplaceScript() {
 function buildWindowsReplaceCmdScript() {
   return [
     '@echo off',
+    'chcp 65001 >nul 2>nul',
     'setlocal EnableExtensions',
+    'if defined HG_READY_FILE > "%HG_READY_FILE%" echo ready',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-exe] started pid=%HG_OLD_PID%',
     'set /a WAIT_COUNT=0',
     ':wait_old',
     'tasklist /FI "PID eq %HG_OLD_PID%" 2>nul | find "%HG_OLD_PID%" >nul',
     'if not errorlevel 1 (',
     '  set /a WAIT_COUNT+=1',
-    '  if %WAIT_COUNT% GEQ 60 goto cleanup',
+    '  if %WAIT_COUNT% GEQ 60 goto fail_relaunch',
     '  ping -n 2 127.0.0.1 >nul',
     '  goto wait_old',
     ')',
@@ -565,7 +978,7 @@ function buildWindowsReplaceCmdScript() {
     '  goto wait_parent',
     ')',
     ':wait_done',
-    'if not exist "%HG_STAGED_EXE%" goto cleanup',
+    'if not exist "%HG_STAGED_EXE%" goto fail_relaunch',
     'if exist "%HG_BACKUP_EXE%" del /f /q "%HG_BACKUP_EXE%" >nul 2>nul',
     'set MOVED_OLD=0',
     'if not exist "%HG_TARGET_EXE%" goto move_new',
@@ -577,7 +990,7 @@ function buildWindowsReplaceCmdScript() {
     '  goto move_new',
     ')',
     'set /a TRY_OLD+=1',
-    'if %TRY_OLD% GEQ 45 goto cleanup',
+    'if %TRY_OLD% GEQ 45 goto fail_relaunch',
     'ping -n 2 127.0.0.1 >nul',
     'goto move_old',
     ':move_new',
@@ -595,11 +1008,18 @@ function buildWindowsReplaceCmdScript() {
     'ping -n 2 127.0.0.1 >nul',
     'goto move_new_loop',
     ':rollback',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-exe] rollback triggered',
     'if "%MOVED_OLD%"=="1" if exist "%HG_BACKUP_EXE%" if not exist "%HG_TARGET_EXE%" move /y "%HG_BACKUP_EXE%" "%HG_TARGET_EXE%" >nul 2>nul',
-    'goto cleanup',
+    'goto fail_relaunch',
     ':replaced',
     'if exist "%HG_BACKUP_EXE%" del /f /q "%HG_BACKUP_EXE%" >nul 2>nul',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-exe] replace succeeded',
+    'goto do_relaunch',
+    ':fail_relaunch',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-exe] replace failed, relaunching existing binary',
+    ':do_relaunch',
     'if not "%HG_RELAUNCH%"=="1" goto cleanup',
+    'if not exist "%HG_TARGET_EXE%" goto cleanup',
     'set "PORTABLE_EXECUTABLE_FILE="',
     'set "PORTABLE_EXECUTABLE_DIR="',
     'set "PORTABLE_EXECUTABLE_APP_FILENAME="',
@@ -608,32 +1028,43 @@ function buildWindowsReplaceCmdScript() {
     'ping -n 2 127.0.0.1 >nul',
     'start "" /D "%HG_TARGET_DIR%" "%HG_TARGET_EXE%"',
     ':cleanup',
+    'if defined HG_READY_FILE if exist "%HG_READY_FILE%" del /f /q "%HG_READY_FILE%" >nul 2>nul',
+    'if defined PLACED_LIST if exist "%PLACED_LIST%" del /f /q "%PLACED_LIST%" >nul 2>nul',
     'del /f /q "%~f0" >nul 2>nul',
     '',
   ].join('\r\n');
 }
 
 function buildWindowsDirReplaceScript() {
+  // Uses only built-in PowerShell cmdlets (no Add-Type / .NET static method calls) so it works
+  // even under Windows ConstrainedLanguage mode; ZIP extraction is completed in Node before quit.
   return [
     "$ErrorActionPreference = 'Stop'",
     '$oldPid = [int]$env:HG_OLD_PID',
     '$targetDir = $env:HG_TARGET_DIR',
     '$targetExe = $env:HG_TARGET_EXE',
     '$stagedZip = $env:HG_STAGED_ZIP',
+    '$payloadDir = $env:HG_PAYLOAD_DIR',
     '$extractDir = $env:HG_EXTRACT_DIR',
     '$backupDir = $env:HG_BACKUP_DIR',
     '$backupCommitted = if ($backupDir) { "$backupDir.ok" } else { "" }',
     '$relaunch = $env:HG_RELAUNCH',
+    '$readyFile = $env:HG_READY_FILE',
+    '$logFile = $env:HG_LOG_FILE',
     '$scriptSelf = $MyInvocation.MyCommand.Path',
-    '$targetExeName = if ($targetExe) { Split-Path -Leaf $targetExe } else { "" }',
-    '$targetDirFull = if ($targetDir) { [System.IO.Path]::GetFullPath($targetDir).TrimEnd("\\") } else { "" }',
-    '$targetDirPrefix = if ($targetDirFull) { ($targetDirFull + "\\").ToLowerInvariant() } else { "" }',
+    '$targetDirFull = if ($targetDir) { $targetDir.TrimEnd("\\") } else { "" }',
+    '$targetDirPrefix = if ($targetDirFull) { $targetDirFull + "\\" } else { "" }',
+    'function Write-UpdateLog([string]$msg) {',
+    '  if (-not $logFile) { return }',
+    '  try { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "o") + "] [ps-dir] " + $msg) -Encoding UTF8 -ErrorAction SilentlyContinue } catch {}',
+    '}',
     'function Remove-PathRetry([string]$p, [int]$retries = 10) {',
-    '  if (-not $p -or -not (Test-Path -LiteralPath $p)) { return }',
+    '  if (-not $p -or -not (Test-Path -LiteralPath $p)) { return $true }',
     '  for ($r = 0; $r -lt $retries; $r++) {',
-    '    try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; return }',
+    '    try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; return $true }',
     '    catch { Start-Sleep -Milliseconds 250 }',
     '  }',
+    '  return (-not (Test-Path -LiteralPath $p))',
     '}',
     'function Move-PathRetry([string]$src, [string]$dst, [int]$retries = 180, [bool]$allowCopy = $false) {',
     '  for ($r = 0; $r -lt $retries; $r++) {',
@@ -643,9 +1074,11 @@ function buildWindowsDirReplaceScript() {
     '    } catch {',
     '      if ($allowCopy) {',
     '        try {',
-    '          if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue }',
+    '          if (Test-Path -LiteralPath $dst) {',
+    '            if (-not (Remove-PathRetry $dst 4)) { Start-Sleep -Milliseconds 250; continue }',
+    '          }',
     '          Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force -ErrorAction Stop',
-    '          Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue',
+    '          Remove-PathRetry $src 4 | Out-Null',
     '          return',
     '        } catch {}',
     '      }',
@@ -654,160 +1087,117 @@ function buildWindowsDirReplaceScript() {
     '  }',
     '  throw "Failed to move $src -> $dst"',
     '}',
+    'function Start-TargetApp([string]$exePath, [string]$workDir) {',
+    '  if ($relaunch -ne "1" -or -not $exePath -or -not (Test-Path -LiteralPath $exePath -PathType Leaf)) { return }',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_FILE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:PORTABLE_EXECUTABLE_APP_FILENAME -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_OLD_PID -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_PARENT_PID -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_TARGET_EXE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_TARGET_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_STAGED_ZIP -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_PAYLOAD_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_EXTRACT_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_BACKUP_DIR -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_RELAUNCH -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_READY_FILE -ErrorAction SilentlyContinue',
+    '  Remove-Item Env:HG_LOG_FILE -ErrorAction SilentlyContinue',
+    '  Start-Sleep -Milliseconds 500',
+    '  try {',
+    '    Start-Process -FilePath $exePath -WorkingDirectory $workDir',
+    '  } catch {',
+    '    try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/c", "start", "", "/D", $workDir, $exePath) -WindowStyle Hidden } catch {}',
+    '  }',
+    '}',
+    'if ($readyFile) { try { Set-Content -LiteralPath $readyFile -Value "ready" -Encoding ASCII -Force } catch {} }',
+    'Write-UpdateLog "started oldPid=$oldPid targetDir=$targetDirFull payloadDir=$payloadDir"',
     'try {',
     '  for ($i = 0; $i -lt 300; $i++) {',
     '    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }',
     '    Start-Sleep -Milliseconds 200',
     '  }',
-    '  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { exit 1 }',
+    '  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { throw "Old process $oldPid did not exit in time" }',
     '  if ($targetDirPrefix) {',
     '    for ($i = 0; $i -lt 150; $i++) {',
     '      $holding = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {',
-    '        try { $_.Path -and $_.Path.ToLowerInvariant().StartsWith($targetDirPrefix) } catch { $false }',
+    '        try { $_.Path -and $_.Path.Length -ge $targetDirPrefix.Length -and $_.Path.Substring(0, $targetDirPrefix.Length) -ieq $targetDirPrefix } catch { $false }',
     '      })',
     '      if ($holding.Count -eq 0) { break }',
     '      Start-Sleep -Milliseconds 200',
     '    }',
     '  }',
-    '  if (-not $targetDirFull -or -not (Test-Path -LiteralPath $targetDirFull -PathType Container)) { exit 1 }',
-    '  if (-not $stagedZip -or -not (Test-Path -LiteralPath $stagedZip -PathType Leaf)) { exit 1 }',
-    '  Remove-PathRetry $extractDir 5',
-    '  Remove-PathRetry $backupDir 5',
-    '  Remove-PathRetry $backupCommitted 5',
-    '  [System.IO.Directory]::CreateDirectory($extractDir) | Out-Null',
-    '  Add-Type -AssemblyName System.IO.Compression.FileSystem',
-    '  $extractFull = [System.IO.Path]::GetFullPath($extractDir).TrimEnd("\\")',
-    '  $extractPrefix = $extractFull + "\\"',
-    '  $archive = [System.IO.Compression.ZipFile]::OpenRead($stagedZip)',
-    '  try {',
-    '    foreach ($entry in $archive.Entries) {',
-    '      $rawName = ($entry.FullName -replace "/", "\\").TrimStart("\\")',
-    '      if (-not $rawName) { continue }',
-    '      if ($rawName.Contains(":")) { throw "Invalid zip entry path" }',
-    '      $destPath = [System.IO.Path]::GetFullPath((Join-Path $extractFull $rawName))',
-    '      $isDirEntry = [string]::IsNullOrEmpty($entry.Name) -or $rawName.EndsWith("\\")',
-    '      if ($isDirEntry -and $destPath.TrimEnd("\\").Equals($extractFull, [System.StringComparison]::OrdinalIgnoreCase)) { continue }',
-    '      if (-not $destPath.StartsWith($extractPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {',
-    '        throw "Zip entry escapes extract directory"',
-    '      }',
-    '      if ($isDirEntry) {',
-    '        [System.IO.Directory]::CreateDirectory($destPath) | Out-Null',
-    '      } else {',
-    '        $destParent = [System.IO.Path]::GetDirectoryName($destPath)',
-    '        if ($destParent) { [System.IO.Directory]::CreateDirectory($destParent) | Out-Null }',
-    '        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)',
-    '      }',
-    '    }',
-    '  } finally {',
-    '    $archive.Dispose()',
-    '  }',
-    '  $topEntries = @(Get-ChildItem -LiteralPath $extractDir -Force)',
-    '  if ($topEntries.Count -eq 1 -and $topEntries[0].PSIsContainer) {',
-    '    $payloadDir = $topEntries[0].FullName',
-    '  } else {',
-    '    $payloadDir = $extractDir',
-    '  }',
+    '  if (-not $targetDirFull -or -not (Test-Path -LiteralPath $targetDirFull -PathType Container)) { throw "Target directory missing" }',
+    '  if (-not $payloadDir -or -not (Test-Path -LiteralPath $payloadDir -PathType Container)) { throw "Pre-extracted payload directory missing" }',
     '  $markerInPayload = Join-Path $payloadDir "portable.marker"',
     '  $asarInPayload = Join-Path $payloadDir "resources\\app.asar"',
-    '  if (-not (Test-Path -LiteralPath $markerInPayload -PathType Leaf)) { throw "Update package is not a directory portable build (missing portable.marker)" }',
-    '  if (-not (Test-Path -LiteralPath $asarInPayload -PathType Leaf)) { throw "Update package missing resources/app.asar" }',
+    '  if (-not (Test-Path -LiteralPath $markerInPayload -PathType Leaf)) { throw "Payload missing portable.marker" }',
+    '  if (-not (Test-Path -LiteralPath $asarInPayload -PathType Leaf)) { throw "Payload missing resources/app.asar" }',
     '  $payloadDataDir = Join-Path $payloadDir "data"',
-    '  if (Test-Path -LiteralPath $payloadDataDir) { Remove-PathRetry $payloadDataDir 5 }',
-    '  $newExePath = ""',
-    '  if ($targetExeName -and (Test-Path -LiteralPath (Join-Path $payloadDir $targetExeName) -PathType Leaf)) {',
-    '    $newExePath = Join-Path $payloadDir $targetExeName',
-    '  } else {',
-    '    $exes = @(Get-ChildItem -LiteralPath $payloadDir -File -Filter "*.exe" | Where-Object { $_.Name -notmatch "(?i)(uninstall|setup|-win-x64\\.exe$)" })',
-    '    if ($exes.Count -ne 1) { throw "Update package does not contain a unique main executable" }',
-    '    $newExePath = $exes[0].FullName',
-    '  }',
-    '  $fs = [System.IO.File]::OpenRead($newExePath)',
-    '  try {',
-    '    $b0 = $fs.ReadByte()',
-    '    $b1 = $fs.ReadByte()',
-    '    if ($b0 -ne 0x4D -or $b1 -ne 0x5A) { throw "Invalid PE executable in update package" }',
-    '  } finally {',
-    '    $fs.Dispose()',
-    '  }',
-    '  $launchExe = if ($targetExe) { $targetExe } else { Join-Path $targetDirFull (Split-Path -Leaf $newExePath) }',
-    '  if ($targetExeName -and ((Split-Path -Leaf $newExePath).ToLowerInvariant() -ne $targetExeName.ToLowerInvariant())) {',
-    '    Rename-Item -LiteralPath $newExePath -NewName $targetExeName -Force',
-    '  }',
-    '  [System.IO.Directory]::CreateDirectory($backupDir) | Out-Null',
-    '  $backedUp = New-Object System.Collections.Generic.List[string]',
-    '  $placed = New-Object System.Collections.Generic.List[string]',
+    '  if (Test-Path -LiteralPath $payloadDataDir) { Remove-PathRetry $payloadDataDir 5 | Out-Null }',
+    '  Remove-PathRetry $backupDir 5 | Out-Null',
+    '  Remove-PathRetry $backupCommitted 5 | Out-Null',
+    '  New-Item -ItemType Directory -LiteralPath $backupDir -Force | Out-Null',
+    '  $backedUp = @()',
+    '  $placed = @()',
     '  try {',
     '    $payloadItems = @(Get-ChildItem -LiteralPath $payloadDir -Force)',
     '    foreach ($item in $payloadItems) {',
     '      $name = $item.Name',
-    '      if ($name.Equals("data", [System.StringComparison]::OrdinalIgnoreCase)) { continue }',
+    '      if ($name -ieq "data") { continue }',
     '      if ($name -match "(?i)^\\.hongguo-update-") { continue }',
     '      $dest = Join-Path $targetDirFull $name',
     '      $bak = Join-Path $backupDir $name',
     '      if (Test-Path -LiteralPath $dest) {',
     '        Move-PathRetry $dest $bak 180 $false',
-    '        $backedUp.Add($name)',
+    '        $backedUp += $name',
     '      }',
-    '      $placed.Add($name)',
+    '      $placed += $name',
     '      Move-PathRetry $item.FullName $dest 180 $true',
     '    }',
     '  } catch {',
+    '    Write-UpdateLog ("replace failed, rolling back: " + $_.Exception.Message)',
     '    for ($i = $placed.Count - 1; $i -ge 0; $i--) {',
     '      $name = $placed[$i]',
-    '      if ($name.Equals("data", [System.StringComparison]::OrdinalIgnoreCase)) { continue }',
-    '      Remove-PathRetry (Join-Path $targetDirFull $name) 10',
+    '      if ($name -ieq "data") { continue }',
+    '      Remove-PathRetry (Join-Path $targetDirFull $name) 10 | Out-Null',
     '    }',
     '    for ($i = $backedUp.Count - 1; $i -ge 0; $i--) {',
     '      $name = $backedUp[$i]',
     '      $bak = Join-Path $backupDir $name',
     '      $dest = Join-Path $targetDirFull $name',
     '      if (Test-Path -LiteralPath $bak) {',
-    '        if (Test-Path -LiteralPath $dest) { Remove-PathRetry $dest 10 }',
+    '        if (Test-Path -LiteralPath $dest) { Remove-PathRetry $dest 10 | Out-Null }',
     '        if (-not (Test-Path -LiteralPath $dest)) {',
     '          try { Move-PathRetry $bak $dest 30 $true } catch {}',
     '        }',
     '      }',
     '    }',
     '    if ((Test-Path -LiteralPath $backupDir) -and @(Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {',
-    '      Remove-PathRetry $backupDir 5',
+    '      Remove-PathRetry $backupDir 5 | Out-Null',
     '    }',
-    '    Remove-PathRetry $extractDir 5',
+    '    Remove-PathRetry $extractDir 5 | Out-Null',
+    '    Start-TargetApp $targetExe $targetDirFull',
     '    exit 1',
     '  }',
-    '  if ($backupCommitted) { try { [System.IO.File]::WriteAllText($backupCommitted, "ok") } catch {} }',
-    '  Remove-PathRetry $backupDir 10',
-    '  if ($backupCommitted -and -not (Test-Path -LiteralPath $backupDir)) { Remove-PathRetry $backupCommitted 5 }',
-    '  Remove-PathRetry $extractDir 10',
-    '  Remove-PathRetry $stagedZip 10',
-    "  if ($relaunch -eq '1') {",
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_FILE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:PORTABLE_EXECUTABLE_APP_FILENAME -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_OLD_PID -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_PARENT_PID -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_TARGET_EXE -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_TARGET_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_STAGED_ZIP -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_EXTRACT_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_BACKUP_DIR -ErrorAction SilentlyContinue',
-    '    Remove-Item Env:HG_RELAUNCH -ErrorAction SilentlyContinue',
-    '    Start-Sleep -Milliseconds 500',
-    '    try {',
-    '      Start-Process -FilePath $launchExe -WorkingDirectory $targetDirFull',
-    '    } catch {',
-    '      try {',
-    '        Start-Process -FilePath "explorer.exe" -ArgumentList @($launchExe)',
-    '      } catch {',
-    '        try { Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "start", "", "/D", $targetDirFull, $launchExe) -WindowStyle Hidden } catch {}',
-    '      }',
-    '    }',
-    '  }',
+    '  if ($backupCommitted) { try { Set-Content -LiteralPath $backupCommitted -Value "ok" -Encoding ASCII -Force } catch {} }',
+    '  Remove-PathRetry $backupDir 10 | Out-Null',
+    '  if ($backupCommitted -and -not (Test-Path -LiteralPath $backupDir)) { Remove-PathRetry $backupCommitted 5 | Out-Null }',
+    '  Remove-PathRetry $extractDir 10 | Out-Null',
+    '  Remove-PathRetry $stagedZip 10 | Out-Null',
+    '  Write-UpdateLog "replace succeeded, relaunching $targetExe"',
+    '  Start-TargetApp $targetExe $targetDirFull',
     '} catch {',
-    '  Remove-PathRetry $extractDir 5',
+    '  Write-UpdateLog ("fatal: " + $_.Exception.Message)',
+    '  Remove-PathRetry $extractDir 5 | Out-Null',
+    '  Start-TargetApp $targetExe $targetDirFull',
     '  exit 1',
     '} finally {',
+    '  if ($readyFile -and (Test-Path -LiteralPath $readyFile)) {',
+    '    Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue',
+    '  }',
     '  if ($scriptSelf -and (Test-Path -LiteralPath $scriptSelf)) {',
     '    Remove-Item -LiteralPath $scriptSelf -Force -ErrorAction SilentlyContinue',
     '  }',
@@ -819,73 +1209,40 @@ function buildWindowsDirReplaceScript() {
 function buildWindowsDirReplaceCmdScript() {
   return [
     '@echo off',
+    'chcp 65001 >nul 2>nul',
     'setlocal EnableExtensions DisableDelayedExpansion',
+    'if defined HG_READY_FILE > "%HG_READY_FILE%" echo ready',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-dir] started pid=%HG_OLD_PID%',
     'set /a WAIT_COUNT=0',
     ':wait_old',
     'tasklist /FI "PID eq %HG_OLD_PID%" 2>nul | find "%HG_OLD_PID%" >nul',
     'if not errorlevel 1 (',
     '  set /a WAIT_COUNT+=1',
-    '  if %WAIT_COUNT% GEQ 60 goto cleanup',
+    '  if %WAIT_COUNT% GEQ 60 goto fail_relaunch',
     '  ping -n 2 127.0.0.1 >nul',
     '  goto wait_old',
     ')',
-    'if not exist "%HG_STAGED_ZIP%" goto cleanup',
-    'if not exist "%HG_TARGET_DIR%" goto cleanup',
-    'set "TAR_EXE=%SystemRoot%\\System32\\tar.exe"',
-    'if not exist "%TAR_EXE%" goto cleanup',
+    'ping -n 2 127.0.0.1 >nul',
+    'if not exist "%HG_TARGET_DIR%" goto fail_relaunch',
+    'if not exist "%HG_PAYLOAD_DIR%\\portable.marker" goto fail_clean',
+    'if not exist "%HG_PAYLOAD_DIR%\\resources\\app.asar" goto fail_clean',
     'set "BACKUP_OK=%HG_BACKUP_DIR%.ok"',
-    'if exist "%HG_EXTRACT_DIR%" rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
     'if exist "%HG_BACKUP_DIR%" rd /s /q "%HG_BACKUP_DIR%" >nul 2>nul',
     'if exist "%BACKUP_OK%" del /f /q "%BACKUP_OK%" >nul 2>nul',
-    'mkdir "%HG_EXTRACT_DIR%" >nul 2>nul',
-    '"%TAR_EXE%" -xf "%HG_STAGED_ZIP%" -C "%HG_EXTRACT_DIR%" >nul 2>nul',
-    'if errorlevel 1 goto fail_clean',
-    'set "PAYLOAD_DIR=%HG_EXTRACT_DIR%"',
-    'set /a TOP_COUNT=0',
-    'set "ONLY_DIR="',
-    'for /f "delims=" %%I in (\'dir /b "%HG_EXTRACT_DIR%"\') do call :scan_top "%%I"',
-    'if "%TOP_COUNT%"=="1" if defined ONLY_DIR set "PAYLOAD_DIR=%ONLY_DIR%"',
-    'if not exist "%PAYLOAD_DIR%\\portable.marker" goto fail_clean',
-    'if not exist "%PAYLOAD_DIR%\\resources\\app.asar" goto fail_clean',
-    'if exist "%PAYLOAD_DIR%\\data" rd /s /q "%PAYLOAD_DIR%\\data" >nul 2>nul',
-    'for %%E in ("%HG_TARGET_EXE%") do set "TARGET_EXE_NAME=%%~nxE"',
-    'if defined TARGET_EXE_NAME if not exist "%PAYLOAD_DIR%\\%TARGET_EXE_NAME%" (',
-    '  set /a EXE_COUNT=0',
-    '  set "NEW_EXE_NAME="',
-    '  for /f "delims=" %%E in (\'dir /b /a-d "%PAYLOAD_DIR%\\*.exe" 2^>nul\') do call :scan_exe "%%E"',
-    '  call :maybe_rename_exe',
-    ')',
+    'if exist "%HG_PAYLOAD_DIR%\\data" rd /s /q "%HG_PAYLOAD_DIR%\\data" >nul 2>nul',
     'mkdir "%HG_BACKUP_DIR%" >nul 2>nul',
-    'set "PLACED_LIST=%HG_EXTRACT_DIR%\\.placed.list"',
+    'set "PLACED_LIST=%HG_EXTRACT_DIR%.placed.list"',
     'type nul > "%PLACED_LIST%"',
     'set "FAILED=0"',
-    'for /f "delims=" %%I in (\'dir /b "%PAYLOAD_DIR%"\') do call :dispatch_item "%%I"',
+    'for /f "delims=" %%I in (\'dir /b "%HG_PAYLOAD_DIR%"\') do call :dispatch_item "%%I"',
     'if not "%FAILED%"=="0" goto rollback',
     '> "%BACKUP_OK%" echo ok',
     'rd /s /q "%HG_BACKUP_DIR%" >nul 2>nul',
     'if not exist "%HG_BACKUP_DIR%" del /f /q "%BACKUP_OK%" >nul 2>nul',
     'rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
-    'del /f /q "%HG_STAGED_ZIP%" >nul 2>nul',
-    'if not "%HG_RELAUNCH%"=="1" goto cleanup',
-    'set "PORTABLE_EXECUTABLE_FILE="',
-    'set "PORTABLE_EXECUTABLE_DIR="',
-    'set "PORTABLE_EXECUTABLE_APP_FILENAME="',
-    'set "ELECTRON_RUN_AS_NODE="',
-    'set "NODE_OPTIONS="',
-    'ping -n 2 127.0.0.1 >nul',
-    'start "" /D "%HG_TARGET_DIR%" "%HG_TARGET_EXE%"',
-    'goto cleanup',
-    ':scan_top',
-    'set /a TOP_COUNT+=1',
-    'if exist "%HG_EXTRACT_DIR%\\%~1\\*" set "ONLY_DIR=%HG_EXTRACT_DIR%\\%~1"',
-    'exit /b 0',
-    ':scan_exe',
-    'set /a EXE_COUNT+=1',
-    'set "NEW_EXE_NAME=%~1"',
-    'exit /b 0',
-    ':maybe_rename_exe',
-    'if "%EXE_COUNT%"=="1" if defined NEW_EXE_NAME ren "%PAYLOAD_DIR%\\%NEW_EXE_NAME%" "%TARGET_EXE_NAME%" >nul 2>nul',
-    'exit /b 0',
+    'if defined HG_STAGED_ZIP if exist "%HG_STAGED_ZIP%" del /f /q "%HG_STAGED_ZIP%" >nul 2>nul',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-dir] replace succeeded',
+    'goto do_relaunch',
     ':dispatch_item',
     'if not "%FAILED%"=="0" exit /b 0',
     'call :replace_item "%~1"',
@@ -908,13 +1265,14 @@ function buildWindowsDirReplaceCmdScript() {
     '>>"%PLACED_LIST%" echo %ITEM%',
     'set /a TRY_N=0',
     ':try_new_loop',
-    'move /y "%PAYLOAD_DIR%\\%ITEM%" "%HG_TARGET_DIR%\\%ITEM%" >nul 2>nul',
+    'move /y "%HG_PAYLOAD_DIR%\\%ITEM%" "%HG_TARGET_DIR%\\%ITEM%" >nul 2>nul',
     'if not errorlevel 1 exit /b 0',
     'set /a TRY_N+=1',
     'if %TRY_N% GEQ 45 exit /b 1',
     'ping -n 2 127.0.0.1 >nul',
     'goto try_new_loop',
     ':rollback',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-dir] rollback triggered',
     'if exist "%PLACED_LIST%" (',
     '  for /f "usebackq delims=" %%I in ("%PLACED_LIST%") do call :remove_placed "%%I"',
     ')',
@@ -922,7 +1280,21 @@ function buildWindowsDirReplaceCmdScript() {
     'rd "%HG_BACKUP_DIR%" >nul 2>nul',
     ':fail_clean',
     'if exist "%HG_EXTRACT_DIR%" rd /s /q "%HG_EXTRACT_DIR%" >nul 2>nul',
+    ':fail_relaunch',
+    'if defined HG_LOG_FILE >> "%HG_LOG_FILE%" echo [cmd-dir] replace failed, relaunching existing binary',
+    ':do_relaunch',
+    'if not "%HG_RELAUNCH%"=="1" goto cleanup',
+    'if not exist "%HG_TARGET_EXE%" goto cleanup',
+    'set "PORTABLE_EXECUTABLE_FILE="',
+    'set "PORTABLE_EXECUTABLE_DIR="',
+    'set "PORTABLE_EXECUTABLE_APP_FILENAME="',
+    'set "ELECTRON_RUN_AS_NODE="',
+    'set "NODE_OPTIONS="',
+    'ping -n 2 127.0.0.1 >nul',
+    'start "" /D "%HG_TARGET_DIR%" "%HG_TARGET_EXE%"',
     ':cleanup',
+    'if defined HG_READY_FILE if exist "%HG_READY_FILE%" del /f /q "%HG_READY_FILE%" >nul 2>nul',
+    'if defined PLACED_LIST if exist "%PLACED_LIST%" del /f /q "%PLACED_LIST%" >nul 2>nul',
     'del /f /q "%~f0" >nul 2>nul',
     'goto :eof',
     ':remove_placed',
@@ -944,6 +1316,45 @@ function buildWindowsDirReplaceCmdScript() {
   ].join('\r\n');
 }
 
+function cleanupStaleUpdateFiles(writeDir, { keepPaths = [] } = {}) {
+  const keepSet = new Set(keepPaths.filter(Boolean).map((p) => path.resolve(p).toLowerCase()));
+  const cleanupFile = (filePath) => {
+    if (!filePath) return;
+    try { fs.rmSync(filePath, { recursive: true, force: true }); } catch {}
+  };
+  try {
+    for (const name of fs.readdirSync(writeDir)) {
+      const fullPath = path.join(writeDir, name);
+      if (keepSet.has(path.resolve(fullPath).toLowerCase())) continue;
+      if (/^\.hongguo-update-(?:\d+-\d+|v\d+(?:\.\d+)+)\.(?:part|new\.exe|new\.zip)$/i.test(name)
+        || /^\.hongguo-update-stage-\d+-\d+(?:\.placed\.list)?$/i.test(name)) {
+        cleanupFile(fullPath);
+        continue;
+      }
+      if (/^\.hongguo-update-backup-\d+-\d+$/i.test(name)) {
+        const backupPath = fullPath;
+        const markerPath = `${backupPath}.ok`;
+        let removable = fs.existsSync(markerPath);
+        if (!removable) {
+          try {
+            removable = fs.statSync(backupPath).isDirectory() && fs.readdirSync(backupPath).length === 0;
+          } catch {}
+        }
+        if (removable) {
+          cleanupFile(backupPath);
+          if (!fs.existsSync(backupPath)) cleanupFile(markerPath);
+        }
+      }
+    }
+    for (const name of fs.readdirSync(writeDir)) {
+      if (/^\.hongguo-update-backup-\d+-\d+\.ok$/i.test(name)) {
+        const backupPath = path.join(writeDir, name.slice(0, -3));
+        if (!fs.existsSync(backupPath)) cleanupFile(path.join(writeDir, name));
+      }
+    }
+  } catch {}
+}
+
 function createWinPortableUpdater({
   axios,
   sessionFetch = null,
@@ -960,6 +1371,8 @@ function createWinPortableUpdater({
   spawnProcess = spawn,
   relaunch = true,
   tempDir = os.tmpdir(),
+  readyTimeoutMs = 3500,
+  readyPollMs = 40,
 } = {}) {
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null;
@@ -979,11 +1392,169 @@ function createWinPortableUpdater({
     try { fs.rmSync(filePath, { recursive: true, force: true }); } catch {}
   };
 
+  async function fetchTextUrl(url, headers, signal, timeoutMs = 15000) {
+    const activeFetch = typeof sessionFetch === 'function' ? sessionFetch : null;
+    if (activeFetch) {
+      const res = await fetchWithRedirects(activeFetch, url, { headers, signal, timeoutMs });
+      return res.text();
+    }
+    const res = await axios.get(url, {
+      timeout: timeoutMs,
+      maxRedirects: 5,
+      beforeRedirect: assertAllowedRedirect,
+      responseType: 'text',
+      signal,
+      headers,
+    });
+    return typeof res?.data === 'string' ? res.data : JSON.stringify(res?.data ?? '');
+  }
+
+  async function fetchJsonUrl(url, headers, signal, timeoutMs = 15000) {
+    const activeFetch = typeof sessionFetch === 'function' ? sessionFetch : null;
+    if (activeFetch) {
+      const res = await fetchWithRedirects(activeFetch, url, { headers, signal, timeoutMs });
+      return JSON.parse(await res.text());
+    }
+    const res = await axios.get(url, {
+      timeout: timeoutMs,
+      maxRedirects: 5,
+      beforeRedirect: assertAllowedRedirect,
+      signal,
+      headers,
+    });
+    return res?.data;
+  }
+
+  async function downloadStreamToFile(url, expectedSize, partPath, signal, request) {
+    const activeFetch = typeof sessionFetch === 'function' ? sessionFetch : null;
+    const hash = crypto.createHash('sha256');
+    let received = 0;
+
+    if (activeFetch) {
+      const downloadRes = await fetchWithRedirects(activeFetch, url, {
+        headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+        signal,
+        timeoutMs: 30000,
+      });
+      const total = Number(downloadRes.headers?.get?.('content-length')) || Number(expectedSize) || 0;
+      const writer = fs.createWriteStream(partPath);
+      const writerDone = new Promise((resolve, reject) => {
+        writer.on('error', reject);
+        writer.on('finish', resolve);
+      });
+      const reader = downloadRes.body?.getReader?.();
+      if (!reader) {
+        writer.destroy();
+        throw new Error('Empty response body');
+      }
+      let idleTimer = null;
+      let timedOut = false;
+      const resetIdle = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          timedOut = true;
+          reader.cancel().catch(() => {});
+        }, 60000);
+        idleTimer.unref?.();
+      };
+      try {
+        resetIdle();
+        while (true) {
+          if (signal.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
+          const { done, value } = await reader.read();
+          if (timedOut) throw Object.assign(new Error('Download timed out'), { code: 'ETIMEDOUT' });
+          if (done) break;
+          resetIdle();
+          const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+          hash.update(buf);
+          received += buf.length;
+          if (!writer.write(buf)) await once(writer, 'drain');
+          if (total > 0 && request === generation && isEnabled()) {
+            const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
+            if (percent !== state.percent) update({ percent });
+          }
+        }
+        writer.end();
+        await writerDone;
+      } catch (err) {
+        writer.destroy();
+        try { await reader.cancel(); } catch {}
+        writerDone.catch(() => {});
+        throw err;
+      } finally {
+        clearTimeout(idleTimer);
+      }
+    } else {
+      const streamRes = await axios.get(url, {
+        timeout: 60000,
+        maxRedirects: 5,
+        beforeRedirect: assertAllowedRedirect,
+        responseType: 'stream',
+        signal,
+        headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+      });
+      const total = Number(streamRes?.headers?.['content-length']) || Number(expectedSize) || 0;
+
+      await new Promise((resolve, reject) => {
+        const writer = fs.createWriteStream(partPath);
+        const onError = (err) => {
+          writer.destroy();
+          reject(err);
+        };
+        streamRes.data.on('data', (chunk) => {
+          hash.update(chunk);
+          received += chunk.length;
+          if (total > 0 && request === generation && isEnabled()) {
+            const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
+            if (percent !== state.percent) update({ percent });
+          }
+        });
+        streamRes.data.on('error', onError);
+        writer.on('error', onError);
+        writer.on('finish', resolve);
+        streamRes.data.pipe(writer);
+      });
+    }
+
+    return hash.digest('hex').toLowerCase();
+  }
+
+  async function resolveGitHubPlan(expectedVersion, mode, signal) {
+    const tag = `v${String(expectedVersion || '').replace(/^v/i, '')}`;
+    const releaseHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Portable-Updater' };
+    let releaseData;
+    try {
+      releaseData = await fetchJsonUrl(`${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, releaseHeaders, signal, 15000);
+    } catch (err) {
+      if (err?.response?.status === 404 || err?.status === 404) {
+        releaseData = await fetchJsonUrl(RELEASE_LATEST_API, releaseHeaders, signal, 15000);
+      } else {
+        throw err;
+      }
+    }
+    const release = availableRelease(releaseData, currentVersion);
+    if (!release || release.version !== expectedVersion) {
+      throw safeError('新版信息已变化，请重新检查更新。');
+    }
+    const { asset: selectedAsset, checksumAsset } = selectPortableAsset(releaseData?.assets, mode);
+    if (!selectedAsset || !checksumAsset) {
+      throw safeError(mode === 'dir'
+        ? '发布页未找到对应的 Windows 便携版 ZIP 或校验文件，请前往发布页手动下载。'
+        : '发布页未找到对应的 Windows 便携版或校验文件，请前往发布页手动下载。');
+    }
+    return {
+      source: 'github',
+      assetName: selectedAsset.name,
+      assetUrl: selectedAsset.browser_download_url,
+      checksumUrl: checksumAsset.browser_download_url,
+      expectedSize: Number(selectedAsset.size) || 0,
+    };
+  }
+
   function cancel() {
     generation++;
     abortController?.abort();
     abortController = null;
-    cleanupFile(stagedFile);
     stagedFile = '';
     stagedSha256 = '';
     stagedMode = '';
@@ -1007,7 +1578,6 @@ function createWinPortableUpdater({
 
     const request = ++generation;
     operationGeneration = request;
-    cleanupFile(stagedFile);
     stagedFile = '';
     stagedSha256 = '';
     stagedMode = '';
@@ -1018,248 +1588,130 @@ function createWinPortableUpdater({
     operation = (async () => {
       let partPath = '';
       try {
-        const resolveSessionFetch = () => (typeof sessionFetch === 'function' ? sessionFetch : null);
-        const activeFetch = resolveSessionFetch();
-        const tag = `v${String(expectedVersion || '').replace(/^v/i, '')}`;
-        const releaseHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Portable-Updater' };
-        let releaseData;
-        if (activeFetch) {
-          let releaseRes;
-          try {
-            releaseRes = await fetchWithRedirects(activeFetch, `${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, {
-              headers: releaseHeaders,
-              signal: controller.signal,
-              timeoutMs: 15000,
-            });
-          } catch (err) {
-            if (err?.status === 404) {
-              releaseRes = await fetchWithRedirects(activeFetch, RELEASE_LATEST_API, {
-                headers: releaseHeaders,
-                signal: controller.signal,
-                timeoutMs: 15000,
-              });
-            } else {
-              throw err;
-            }
-          }
-          releaseData = JSON.parse(await releaseRes.text());
-        } else {
-          const releaseReqOpts = {
-            timeout: 15000,
-            maxRedirects: 5,
-            beforeRedirect: assertAllowedRedirect,
-            signal: controller.signal,
-            headers: releaseHeaders,
-          };
-          let releaseRes;
-          try {
-            releaseRes = await axios.get(`${RELEASE_API_BASE}/${encodeURIComponent(tag)}`, releaseReqOpts);
-          } catch (err) {
-            if (err?.response?.status === 404 || err?.status === 404) {
-              releaseRes = await axios.get(RELEASE_LATEST_API, releaseReqOpts);
-            } else {
-              throw err;
-            }
-          }
-          releaseData = releaseRes?.data;
-        }
-        if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        const release = availableRelease(releaseData, currentVersion);
-        if (!release || release.version !== expectedVersion) {
-          throw safeError('新版信息已变化，请重新检查更新。');
-        }
-        const { asset: selectedAsset, checksumAsset } = selectPortableAsset(releaseData?.assets, target.mode);
-        if (!selectedAsset || !checksumAsset) {
-          throw safeError(target.mode === 'dir'
-            ? '发布页未找到对应的 Windows 便携版 ZIP 或校验文件，请前往发布页手动下载。'
-            : '发布页未找到对应的 Windows 便携版或校验文件，请前往发布页手动下载。');
-        }
-        let checksumText = '';
-        if (activeFetch) {
-          const checksumRes = await fetchWithRedirects(activeFetch, checksumAsset.browser_download_url, {
-            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-            signal: controller.signal,
-            timeoutMs: 15000,
-          });
-          checksumText = await checksumRes.text();
-        } else {
-          const checksumRes = await axios.get(checksumAsset.browser_download_url, {
-            timeout: 15000,
-            maxRedirects: 5,
-            beforeRedirect: assertAllowedRedirect,
-            responseType: 'text',
-            signal: controller.signal,
-            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-          });
-          checksumText = checksumRes?.data;
-        }
-        if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        const expectedHash = parseSha256ForAsset(checksumText, selectedAsset.name);
-        if (!expectedHash) {
-          throw safeError('未在校验清单中找到便携版摘要，已取消下载。');
-        }
-
         const writeDir = target.fsDir;
         try {
           fs.accessSync(writeDir, fs.constants.W_OK);
         } catch {
           throw safeError('便携版所在目录没有写入权限，请移动到可写目录后重试，或前往发布页手动更新。');
         }
-        try {
-          for (const name of fs.readdirSync(writeDir)) {
-            if (/^\.hongguo-update-\d+-\d+\.(?:part|new\.exe|new\.zip)$/i.test(name)
-              || /^\.hongguo-update-stage-\d+-\d+$/i.test(name)) {
-              cleanupFile(path.join(writeDir, name));
-              continue;
-            }
-            if (/^\.hongguo-update-backup-\d+-\d+$/i.test(name)) {
-              const backupPath = path.join(writeDir, name);
-              const markerPath = `${backupPath}.ok`;
-              let removable = fs.existsSync(markerPath);
-              if (!removable) {
-                try {
-                  removable = fs.statSync(backupPath).isDirectory() && fs.readdirSync(backupPath).length === 0;
-                } catch {}
-              }
-              if (removable) {
-                cleanupFile(backupPath);
-                if (!fs.existsSync(backupPath)) cleanupFile(markerPath);
-              }
-            }
-          }
-          for (const name of fs.readdirSync(writeDir)) {
-            if (/^\.hongguo-update-backup-\d+-\d+\.ok$/i.test(name)) {
-              const backupPath = path.join(writeDir, name.slice(0, -3));
-              if (!fs.existsSync(backupPath)) cleanupFile(path.join(writeDir, name));
-            }
-          }
-        } catch {}
-        partPath = path.join(writeDir, `.hongguo-update-${pid}-${request}.part`);
-        const readyExt = target.mode === 'dir' ? 'new.zip' : 'new.exe';
-        const readyPath = path.join(writeDir, `.hongguo-update-${pid}-${request}.${readyExt}`);
-        cleanupFile(partPath);
-        cleanupFile(readyPath);
 
-        update({ status: 'downloading', percent: 0 });
-        const hash = crypto.createHash('sha256');
-        let received = 0;
+        const expectedRelease = availableRelease(
+          { tag_name: `v${String(expectedVersion || '').replace(/^v/i, '')}` },
+          currentVersion,
+        );
+        if (!expectedRelease || expectedRelease.version !== expectedVersion) {
+          throw safeError('新版信息已变化，请重新检查更新。');
+        }
 
-        if (activeFetch) {
-          const downloadRes = await fetchWithRedirects(activeFetch, selectedAsset.browser_download_url, {
-            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-            signal: controller.signal,
-            timeoutMs: 30000,
-          });
-          const total = Number(downloadRes.headers?.get?.('content-length')) || Number(selectedAsset.size) || 0;
-          const writer = fs.createWriteStream(partPath);
-          const writerDone = new Promise((resolve, reject) => {
-            writer.on('error', reject);
-            writer.on('finish', resolve);
-          });
-          const reader = downloadRes.body?.getReader?.();
-          if (!reader) {
-            writer.destroy();
-            throw new Error('Empty response body');
-          }
-          let idleTimer = null;
-          let timedOut = false;
-          const resetIdle = () => {
-            clearTimeout(idleTimer);
-            idleTimer = setTimeout(() => {
-              timedOut = true;
-              reader.cancel().catch(() => {});
-            }, 60000);
-            idleTimer.unref?.();
-          };
+        const r2Plan = buildR2PortablePlan(expectedVersion, target.mode);
+        const sourceSteps = r2Plan ? ['r2', 'github'] : ['github'];
+        let lastError = null;
+
+        for (let stepIdx = 0; stepIdx < sourceSteps.length; stepIdx += 1) {
+          const sourceKind = sourceSteps[stepIdx];
+          const isLastSource = stepIdx === sourceSteps.length - 1;
+          partPath = '';
+
           try {
-            resetIdle();
-            while (true) {
-              if (controller.signal.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
-              const { done, value } = await reader.read();
-              if (timedOut) throw Object.assign(new Error('Download timed out'), { code: 'ETIMEDOUT' });
-              if (done) break;
-              resetIdle();
-              const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
-              hash.update(buf);
-              received += buf.length;
-              if (!writer.write(buf)) await once(writer, 'drain');
-              if (total > 0 && request === generation && isEnabled()) {
-                const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
-                if (percent !== state.percent) update({ percent });
-              }
+            if (stepIdx > 0) {
+              update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
             }
-            writer.end();
-            await writerDone;
-          } catch (err) {
-            writer.destroy();
-            try { await reader.cancel(); } catch {}
-            writerDone.catch(() => {});
-            throw err;
-          } finally {
-            clearTimeout(idleTimer);
-          }
-        } else {
-          const streamRes = await axios.get(selectedAsset.browser_download_url, {
-            timeout: 60000,
-            maxRedirects: 5,
-            beforeRedirect: assertAllowedRedirect,
-            responseType: 'stream',
-            signal: controller.signal,
-            headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-          });
-          const total = Number(streamRes?.headers?.['content-length']) || Number(selectedAsset.size) || 0;
+            const plan = sourceKind === 'r2'
+              ? r2Plan
+              : await resolveGitHubPlan(expectedVersion, target.mode, controller.signal);
+            if (request !== generation || !isEnabled()) return fail('更新已取消。');
 
-          await new Promise((resolve, reject) => {
-            const writer = fs.createWriteStream(partPath);
-            const onError = (err) => {
-              writer.destroy();
-              reject(err);
-            };
-            streamRes.data.on('data', (chunk) => {
-              hash.update(chunk);
-              received += chunk.length;
-              if (total > 0 && request === generation && isEnabled()) {
-                const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
-                if (percent !== state.percent) update({ percent });
-              }
-            });
-            streamRes.data.on('error', onError);
-            writer.on('error', onError);
-            writer.on('finish', resolve);
-            streamRes.data.pipe(writer);
-          });
-        }
+            const checksumText = await fetchTextUrl(
+              plan.checksumUrl,
+              { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
+              controller.signal,
+              15000,
+            );
+            if (request !== generation || !isEnabled()) return fail('更新已取消。');
 
-        if (request !== generation || !isEnabled()) {
-          cleanupFile(partPath);
-          return fail('更新已取消。');
-        }
-        const actualHash = hash.digest('hex').toLowerCase();
-        if (actualHash !== expectedHash) {
-          cleanupFile(partPath);
-          throw safeError('便携版更新包校验失败，已自动清理，请重试。');
-        }
-        if (target.mode === 'dir') {
-          const zipCheck = validatePortableDirZip(partPath);
-          if (!zipCheck.ok) {
+            const expectedHash = parseSha256ForAsset(checksumText, plan.assetName);
+            if (!expectedHash) {
+              throw safeError('未在校验清单中找到便携版摘要，已取消下载。');
+            }
+
+            // Reuse any already downloaded & SHA-256 verified package on disk before downloading again.
+            const reusedPath = await findVerifiedCachedPackage(
+              writeDir,
+              target.mode,
+              expectedVersion,
+              expectedHash,
+              controller.signal,
+            );
+            if (request !== generation || !isEnabled()) return fail('更新已取消。');
+            if (reusedPath) {
+              cleanupStaleUpdateFiles(writeDir, { keepPaths: [reusedPath] });
+              stagedFile = reusedPath;
+              stagedSha256 = expectedHash;
+              stagedMode = target.mode;
+              update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+              return { success: true, state: getState() };
+            }
+
+            cleanupStaleUpdateFiles(writeDir);
+            partPath = path.join(writeDir, `.hongguo-update-${pid}-${request}.part`);
+            const readyName = canonicalStagedFilename(expectedVersion, target.mode)
+              || `.hongguo-update-${pid}-${request}.${target.mode === 'dir' ? 'new.zip' : 'new.exe'}`;
+            const readyPath = path.join(writeDir, readyName);
             cleanupFile(partPath);
-            if (zipCheck.reason === 'not_directory_portable') {
-              throw safeError('该版本压缩包不是目录便携版格式，请前往发布页手动下载更新。');
-            }
-            throw safeError('便携版更新包校验失败，已自动清理，请重试。');
-          }
-        } else if (!hasPeHeader(partPath)) {
-          cleanupFile(partPath);
-          throw safeError('便携版更新包校验失败，已自动清理，请重试。');
-        }
+            cleanupFile(readyPath);
 
-        fs.renameSync(partPath, readyPath);
-        partPath = '';
-        stagedFile = readyPath;
-        stagedSha256 = actualHash;
-        stagedMode = target.mode;
-        update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
-        return { success: true, state: getState() };
+            update({ status: 'downloading', percent: 0 });
+            const actualHash = await downloadStreamToFile(
+              plan.assetUrl,
+              plan.expectedSize,
+              partPath,
+              controller.signal,
+              request,
+            );
+            if (request !== generation || !isEnabled()) {
+              cleanupFile(partPath);
+              return fail('更新已取消。');
+            }
+            if (actualHash !== expectedHash) {
+              cleanupFile(partPath);
+              throw safeError('便携版更新包校验失败，已自动清理，请重试。');
+            }
+            if (target.mode === 'dir') {
+              const zipCheck = validatePortableDirZip(partPath);
+              if (!zipCheck.ok) {
+                cleanupFile(partPath);
+                if (zipCheck.reason === 'not_directory_portable') {
+                  const fatal = safeError('该版本压缩包不是目录便携版格式，请前往发布页手动下载更新。');
+                  fatal.noFallback = true;
+                  throw fatal;
+                }
+                throw safeError('便携版更新包校验失败，已自动清理，请重试。');
+              }
+            } else if (!hasPeHeader(partPath)) {
+              cleanupFile(partPath);
+              throw safeError('便携版更新包校验失败，已自动清理，请重试。');
+            }
+
+            fs.renameSync(partPath, readyPath);
+            partPath = '';
+            stagedFile = readyPath;
+            stagedSha256 = actualHash;
+            stagedMode = target.mode;
+            update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+            return { success: true, state: getState() };
+          } catch (err) {
+            cleanupFile(partPath);
+            partPath = '';
+            if (request !== generation || !isEnabled() || err?.code === 'ERR_CANCELED') {
+              return fail('更新已取消。');
+            }
+            if (err?.noFallback || isLastSource) {
+              throw err;
+            }
+            lastError = err;
+          }
+        }
+        throw lastError || safeError('便携版更新下载或校验失败，请检查网络或目录写入权限后重试。');
       } catch (error) {
         cleanupFile(partPath);
         if (request !== generation || !isEnabled() || error?.code === 'ERR_CANCELED') {
@@ -1277,6 +1729,67 @@ function createWinPortableUpdater({
     return operation;
   }
 
+  function spawnHelperWithHandshake(command, args, spawnOpts, readyFilePath) {
+    return new Promise((resolve) => {
+      let child;
+      try {
+        child = spawnProcess(command, args, spawnOpts);
+      } catch (err) {
+        resolve({ ok: false, reason: err?.message || 'spawn_threw' });
+        return;
+      }
+
+      if (!child || typeof child.once !== 'function') {
+        child?.unref?.();
+        resolve({ ok: true, reason: 'sync_stub' });
+        return;
+      }
+
+      let settled = false;
+      let pollTimer = null;
+      let timeoutTimer = null;
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (pollTimer) clearInterval(pollTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        child.unref?.();
+        resolve(outcome);
+      };
+
+      const checkReady = () => {
+        if (settled) return;
+        try {
+          if (readyFilePath && fs.existsSync(readyFilePath)) {
+            finish({ ok: true, reason: 'handshake' });
+          }
+        } catch {}
+      };
+
+      child.once('error', (err) => {
+        finish({ ok: false, reason: err?.code || err?.message || 'spawn_error' });
+      });
+      child.once('exit', (code, signal) => {
+        checkReady();
+        if (!settled) {
+          finish({ ok: false, reason: `exited_${code ?? signal ?? 'unknown'}` });
+        }
+      });
+
+      pollTimer = setInterval(checkReady, Math.max(10, Number(readyPollMs) || 40));
+      pollTimer.unref?.();
+      timeoutTimer = setTimeout(() => {
+        checkReady();
+        if (!settled) {
+          try { child.kill?.(); } catch {}
+          finish({ ok: false, reason: 'handshake_timeout' });
+        }
+      }, Math.max(50, Number(readyTimeoutMs) || 3500));
+      timeoutTimer.unref?.();
+      checkReady();
+    });
+  }
+
   function install() {
     if (!isEnabled() || !state.downloaded || !['downloaded', 'error'].includes(state.status)) {
       return fail('请先完成更新下载。');
@@ -1290,137 +1803,161 @@ function createWinPortableUpdater({
     if (!target || stagedMode !== target.mode || !stagedFile || !fs.existsSync(stagedFile) || !packageOk) {
       return fail('更新文件已失效，请重新下载。');
     }
+
+    const installGeneration = generation;
+    const isDirMode = target.mode === 'dir';
+    const stamp = Date.now();
+    const scriptPrefix = isDirMode ? 'hongguo-portable-dir-replace' : 'hongguo-portable-replace';
+    const logFsPath = path.join(target.fsDir, UPDATE_LOG_FILENAME);
+    const logForHelper = joinLikePath(target.targetDir, UPDATE_LOG_FILENAME);
+    const readyFilePath = path.join(tempDir, `hongguo-portable-ready-${pid}-${stamp}.ok`);
+    const extractFsDir = path.join(target.fsDir, `.hongguo-update-stage-${pid}-${stamp}`);
+    const extractForHelper = joinLikePath(target.targetDir, `.hongguo-update-stage-${pid}-${stamp}`);
+    const backupForHelper = joinLikePath(target.targetDir, `.hongguo-update-backup-${pid}-${stamp}`);
+    const stagedForHelper = joinLikePath(target.targetDir, path.basename(stagedFile));
+
     update({ status: 'installing', error: '' });
-    try {
-      const stamp = Date.now();
-      const isDirMode = target.mode === 'dir';
-      const scriptPrefix = isDirMode ? 'hongguo-portable-dir-replace' : 'hongguo-portable-replace';
-      const scriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.ps1`);
-      const psScript = isDirMode ? buildWindowsDirReplaceScript() : buildWindowsReplaceScript();
-      const cmdScript = isDirMode ? buildWindowsDirReplaceCmdScript() : buildWindowsReplaceCmdScript();
-      fs.writeFileSync(scriptPath, `\uFEFF${psScript}`, 'utf8');
 
-      const stagedForHelper = joinLikePath(target.targetDir, path.basename(stagedFile));
-      const helperEnv = isDirMode
-        ? {
-            ...env,
-            HG_OLD_PID: String(pid),
-            HG_TARGET_DIR: target.targetDir,
-            HG_TARGET_EXE: target.targetExe,
-            HG_STAGED_ZIP: stagedForHelper,
-            HG_EXTRACT_DIR: joinLikePath(target.targetDir, `.hongguo-update-stage-${pid}-${stamp}`),
-            HG_BACKUP_DIR: joinLikePath(target.targetDir, `.hongguo-update-backup-${pid}-${stamp}`),
-            HG_RELAUNCH: relaunch ? '1' : '0',
-          }
-        : {
-            ...env,
-            HG_OLD_PID: String(pid),
-            HG_PARENT_PID: Number.isInteger(ppid) && ppid > 0 && ppid !== pid ? String(ppid) : '',
-            HG_TARGET_EXE: target.targetExe,
-            HG_TARGET_DIR: target.targetDir,
-            HG_STAGED_EXE: stagedForHelper,
-            HG_BACKUP_EXE: `${target.targetExe}.old-${pid}.exe`,
-            HG_RELAUNCH: relaunch ? '1' : '0',
-          };
-      const spawnOpts = {
-        cwd: tempDir,
-        detached: true,
-        windowsHide: true,
-        stdio: 'ignore',
-        env: helperEnv,
-      };
-      let quitScheduled = false;
-      const scheduleQuit = () => {
-        if (quitScheduled) return;
-        quitScheduled = true;
-        setImmediate(() => quitApp());
-      };
-      const spawnCmdFallback = () => {
-        cleanupFile(scriptPath);
-        const cmdScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.cmd`);
+    const runLaunch = async () => {
+      let psScriptPath = '';
+      let cmdScriptPath = '';
+      try {
         try {
-          fs.writeFileSync(cmdScriptPath, cmdScript, 'ascii');
-          const fallbackChild = spawnProcess(resolveWindowsCmd(env), ['/d', '/c', cmdScriptPath], spawnOpts);
-          if (typeof fallbackChild?.once === 'function') {
-            let fallbackSettled = false;
-            const fallbackTimer = setTimeout(() => {
-              if (!fallbackSettled) {
-                fallbackSettled = true;
-                scheduleQuit();
-              }
-            }, 1500);
-            fallbackTimer.unref?.();
-            fallbackChild.once('spawn', () => {
-              clearTimeout(fallbackTimer);
-              if (!fallbackSettled) {
-                fallbackSettled = true;
-                scheduleQuit();
-              }
-            });
-            fallbackChild.once('error', () => {
-              clearTimeout(fallbackTimer);
-              if (!fallbackSettled) {
-                fallbackSettled = true;
-                cleanupFile(cmdScriptPath);
-                update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
-              }
-            });
-          } else {
-            scheduleQuit();
-          }
-          fallbackChild?.unref?.();
-        } catch (_) {
-          cleanupFile(cmdScriptPath);
-          update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
-        }
-      };
+          fs.writeFileSync(
+            logFsPath,
+            `[${new Date().toISOString()}] [node] start install mode=${target.mode} version=${state.version} pid=${pid} target=${target.targetExe}\r\n`,
+            'utf8',
+          );
+        } catch {}
 
-      const child = spawnProcess(resolveWindowsPowerShell(env), [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy', 'Bypass',
-        '-WindowStyle', 'Hidden',
-        '-File', scriptPath,
-      ], spawnOpts);
-      if (typeof child?.once === 'function') {
-        let settled = false;
-        const timer = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            scheduleQuit();
+        if (isDirMode) {
+          const targetExeName = path.win32.basename(target.targetExe);
+          appendUpdateLog(logFsPath, `[node] pre-extracting zip ${path.basename(stagedFile)} -> ${path.basename(extractFsDir)}`);
+          await extractPortableDirZip(stagedFile, extractFsDir, { targetExeName });
+          if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
+            cleanupFile(extractFsDir);
+            return;
           }
-        }, 1500);
-        timer.unref?.();
-        child.once('spawn', () => {
-          clearTimeout(timer);
-          if (!settled) {
-            settled = true;
-            scheduleQuit();
+          const lateBlock = installBlocker?.();
+          if (lateBlock) {
+            cleanupFile(extractFsDir);
+            update({ status: 'downloaded', error: lateBlock });
+            return;
           }
+          appendUpdateLog(logFsPath, '[node] pre-extract verified OK');
+        }
+
+        psScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.ps1`);
+        const psScript = isDirMode ? buildWindowsDirReplaceScript() : buildWindowsReplaceScript();
+        const cmdScript = isDirMode ? buildWindowsDirReplaceCmdScript() : buildWindowsReplaceCmdScript();
+        fs.writeFileSync(psScriptPath, `\uFEFF${psScript}`, 'utf8');
+        cleanupFile(readyFilePath);
+
+        const helperEnv = isDirMode
+          ? {
+              ...env,
+              HG_OLD_PID: String(pid),
+              HG_TARGET_DIR: target.targetDir,
+              HG_TARGET_EXE: target.targetExe,
+              HG_STAGED_ZIP: stagedForHelper,
+              HG_PAYLOAD_DIR: extractForHelper,
+              HG_EXTRACT_DIR: extractForHelper,
+              HG_BACKUP_DIR: backupForHelper,
+              HG_RELAUNCH: relaunch ? '1' : '0',
+              HG_READY_FILE: readyFilePath,
+              HG_LOG_FILE: logForHelper,
+            }
+          : {
+              ...env,
+              HG_OLD_PID: String(pid),
+              HG_PARENT_PID: Number.isInteger(ppid) && ppid > 0 && ppid !== pid ? String(ppid) : '',
+              HG_TARGET_EXE: target.targetExe,
+              HG_TARGET_DIR: target.targetDir,
+              HG_STAGED_EXE: stagedForHelper,
+              HG_BACKUP_EXE: `${target.targetExe}.old-${pid}.exe`,
+              HG_RELAUNCH: relaunch ? '1' : '0',
+              HG_READY_FILE: readyFilePath,
+              HG_LOG_FILE: logForHelper,
+            };
+
+        const spawnOpts = {
+          cwd: tempDir,
+          detached: true,
+          windowsHide: true,
+          stdio: 'ignore',
+          env: helperEnv,
+        };
+
+        appendUpdateLog(logFsPath, '[node] spawning PowerShell replace helper');
+        const psResult = await spawnHelperWithHandshake(
+          resolveWindowsPowerShell(env),
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy', 'Bypass',
+            '-WindowStyle', 'Hidden',
+            '-File', psScriptPath,
+          ],
+          spawnOpts,
+          readyFilePath,
+        );
+        if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
+          if (isDirMode) cleanupFile(extractFsDir);
+          cleanupFile(readyFilePath);
+          return;
+        }
+        if (psResult.ok) {
+          appendUpdateLog(logFsPath, `[node] PowerShell ready (${psResult.reason}), quitting app`);
+          quitApp();
+          return;
+        }
+
+        appendUpdateLog(logFsPath, `[node] PowerShell failed (${psResult.reason}), falling back to cmd.exe`);
+        cleanupFile(psScriptPath);
+        cleanupFile(readyFilePath);
+        cmdScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.cmd`);
+        fs.writeFileSync(cmdScriptPath, cmdScript, 'ascii');
+        const cmdResult = await spawnHelperWithHandshake(
+          resolveWindowsCmd(env),
+          ['/d', '/c', cmdScriptPath],
+          spawnOpts,
+          readyFilePath,
+        );
+        if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
+          if (isDirMode) cleanupFile(extractFsDir);
+          cleanupFile(readyFilePath);
+          return;
+        }
+        if (cmdResult.ok) {
+          appendUpdateLog(logFsPath, `[node] cmd.exe ready (${cmdResult.reason}), quitting app`);
+          quitApp();
+          return;
+        }
+
+        appendUpdateLog(logFsPath, `[node] cmd.exe fallback also failed (${cmdResult.reason})`);
+        cleanupFile(cmdScriptPath);
+        cleanupFile(readyFilePath);
+        if (isDirMode) cleanupFile(extractFsDir);
+        update({
+          status: 'error',
+          error: '无法启动便携版替换脚本（可能被系统或安全软件拦截），当前版本仍可使用，请临时放行后重试或前往官网手动覆盖。',
         });
-        child.once('exit', (code) => {
-          if (!settled && code !== 0) {
-            clearTimeout(timer);
-            settled = true;
-            spawnCmdFallback();
-          }
-        });
-        child.once('error', () => {
-          clearTimeout(timer);
-          if (!settled) {
-            settled = true;
-            spawnCmdFallback();
-          }
-        });
-      } else {
-        scheduleQuit();
+      } catch (err) {
+        appendUpdateLog(logFsPath, `[node] install preparation failed: ${err?.message || err}`);
+        cleanupFile(psScriptPath);
+        cleanupFile(cmdScriptPath);
+        cleanupFile(readyFilePath);
+        if (isDirMode) cleanupFile(extractFsDir);
+        if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') return;
+        const message = typeof err?.userMessage === 'string' && err.userMessage
+          ? err.userMessage
+          : '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。';
+        update({ status: 'error', error: message });
       }
-      child?.unref?.();
-      return { success: true, state: getState() };
-    } catch (_) {
-      update({ status: 'error', error: '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。' });
-      return fail(state.error);
-    }
+    };
+
+    setImmediate(() => { void runLaunch(); });
+    return { success: true, state: getState() };
   }
 
   return {
@@ -1436,16 +1973,22 @@ module.exports = {
   resolvePortableExePath,
   resolvePortableDirTarget,
   resolvePortableUpdateTarget,
+  buildR2PortablePlan,
   selectPortableAsset,
   parseSha256ForAsset,
+  canonicalStagedFilename,
   hasPeHeader,
   hasZipHeader,
+  readZipEntries,
   readZipEntryNames,
   validatePortableDirZip,
+  extractPortableDirZip,
+  findVerifiedCachedPackage,
   assertAllowedRedirect,
   buildWindowsReplaceScript,
   buildWindowsReplaceCmdScript,
   buildWindowsDirReplaceScript,
   buildWindowsDirReplaceCmdScript,
   createWinPortableUpdater,
+  UPDATE_LOG_FILENAME,
 };
