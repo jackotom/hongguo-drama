@@ -115,8 +115,14 @@ test('shortcut labels translate each key and action, including Shift combination
   assert.equal(shortcuts.formatShortcut('space'), '空格');
   assert.equal(shortcuts.formatShortcut('space', translate), 'Space');
   assert.equal(shortcuts.formatShortcut('shift+arrowright', translate), 'Shift + →');
+  assert.equal(shortcuts.formatShortcut('equal', translate), '=');
+  assert.equal(shortcuts.formatShortcut('minus', translate), '-');
+  assert.equal(shortcuts.formatShortcut('numpadadd', translate), 'Num +');
+  assert.equal(shortcuts.formatShortcut('numpadsubtract', translate), 'Num -');
   const hint = shortcuts.SHORTCUT_ACTIONS.map(action => `${shortcuts.formatShortcut(action.key, translate)} ${translate(action.label)}`).join(' · ');
   assert.doesNotMatch(hint, /[\u4e00-\u9fff]/);
+  assert.equal(translate('音量 {0}%', [75]), 'Volume 75%');
+  assert.equal(translate('音量（减小 {0} / 增大 {1}）', ['-', '=']), 'Volume (down - / up =)');
   assert.equal(translate('全屏（{0}）', [shortcuts.formatShortcut('space', translate)]), 'Fullscreen (Space)');
   assert.equal(translate(shortcuts.validateShortcuts({ ...shortcuts.DEFAULT_SHORTCUTS, next: 'arrowup' }, translate)), 'Conflicts with Previous episode; choose another key');
 });

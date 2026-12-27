@@ -159,6 +159,8 @@
   "退出全屏（{0}）": "Thoát toàn màn hình ({0})",
   "填满当前窗口（{0}）": "Phủ kín cửa sổ ({0})",
   "全屏（{0}）": "Toàn màn hình ({0})",
+  "音量 {0}%": "Âm lượng {0}%",
+  "音量（减小 {0} / 增大 {1}）": "Âm lượng (giảm {0} / tăng {1})",
   "代理端口拒绝连接，请确认代理软件已启动、端口填写正确（耗时 {0}ms）": "Cổng proxy từ chối kết nối, hãy kiểm tra phần mềm proxy đã chạy và cổng đã đúng ({0} ms)",
   "连接超时，请检查代理地址/端口或代理是否可用（耗时 {0}ms）": "Kết nối quá lâu, hãy kiểm tra địa chỉ/cổng proxy hoặc proxy có hoạt động không ({0} ms)",
   "无法解析代理地址，请检查主机名（耗时 {0}ms）": "Không phân giải được địa chỉ proxy, hãy kiểm tra tên máy chủ ({0} ms)",

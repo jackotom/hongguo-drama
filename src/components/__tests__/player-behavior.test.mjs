@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as shortcuts from '../../shortcuts.js';
+import { formatMessage } from '../../i18n/translator.mjs';
 import * as playerHelpers from '../playerHelpers.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -112,7 +113,7 @@ function mountPlayer(props, { api, softwareDecode = false, savedSoftwareDecode, 
   react.useLayoutEffect = react.useEffect;
 
   const modules = {
-    '../i18n': { t: value => value, useLanguage() {} },
+    '../i18n': { t: formatMessage, useLanguage() {} },
     'react-dom': { createPortal: element => element },
     './useFloatingPlayer': () => ({ floating: false, toggle() {}, attachSlot: {} }),
     './useDialogKeyboard': () => {},
@@ -406,6 +407,44 @@ test('S/D use the real configured speed step for repeated keyboard changes', asy
 test('the speed-step label follows the current slower and faster bindings', () => {
   const page = mountShortcutSettings({ slower: 'j', faster: 'k' });
   assert.ok(page.find(node => node.type === 'span' && node.children?.includes('J / K 倍速调节')));
+});
+
+test('customizable volume shortcuts adjust video volume, handle mute transitions, and show volume notice', async () => {
+  const page = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, autoplay: true } }, {
+    api: playerApi(), shortcuts: realShortcuts({ volumeUp: 'shift+arrowup', volumeDown: 'numpadsubtract' }),
+  });
+  await tick(); await tick();
+  page.render();
+  const media = page.video().props.ref.current;
+  const pressKey = (key, code, shiftKey = false) => {
+    const event = new Event('keydown', { cancelable: true });
+    Object.defineProperties(event, { key: { value: key }, code: { value: code }, shiftKey: { value: shiftKey }, repeat: { value: false } });
+    page.window.dispatchEvent(event);
+    page.render();
+  };
+  media.volume = 0.1;
+  media.muted = false;
+  pressKey('-', 'NumpadSubtract');
+  assert.equal(media.volume, 0.05);
+  assert.equal(media.muted, false);
+  assert.ok(page.find(node => node.props?.className === 'player-rate-notice' && node.children?.includes('音量 5%')));
+  pressKey('-', 'NumpadSubtract');
+  assert.equal(media.volume, 0);
+  assert.equal(media.muted, true);
+  assert.ok(page.find(node => node.props?.className === 'player-rate-notice' && node.children?.includes('音量 0%')));
+  pressKey('ArrowUp', 'ArrowUp', true);
+  assert.equal(media.volume, 0.05);
+  assert.equal(media.muted, false);
+  assert.ok(page.find(node => node.props?.className === 'player-rate-notice' && node.children?.includes('音量 5%')));
+  page.unmount();
+});
+
+test('shortcut settings expose volume up and volume down bindings under unified shortcut controls', () => {
+  const page = mountShortcutSettings({ volumeUp: 'numpadadd', volumeDown: 'numpadsubtract' });
+  assert.ok(page.find(node => node.type === 'span' && node.children?.includes('增大音量')));
+  assert.ok(page.find(node => node.type === 'span' && node.children?.includes('减小音量')));
+  assert.ok(page.find(node => node.type === 'button' && node.children?.includes('小键盘 +')));
+  assert.ok(page.find(node => node.type === 'button' && node.children?.includes('小键盘 -')));
 });
 
 test('saving playback settings dispatches the retained-player sync event', async () => {

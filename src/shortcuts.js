@@ -1,6 +1,7 @@
 export const SHORTCUT_STORAGE_KEY = 'hongguo:preview:playback-shortcuts:v1';
 export const SHORTCUT_EVENT = 'hongguo:playback-shortcuts-changed';
 export const SHORTCUT_SPEED_STEPS = Object.freeze([0.25, 0.5, 0.75, 1]);
+export const SHORTCUT_VOLUME_STEP = 0.05;
 export const SHORTCUT_ACTIONS = [
   { id: 'play', label: '播放 / 暂停', key: 'space' },
   { id: 'holdSpeed', label: '长按临时 2 倍速', key: 'space' },
@@ -11,13 +12,39 @@ export const SHORTCUT_ACTIONS = [
   { id: 'autoNext', label: '切换连播', key: 'a' },
   { id: 'slower', label: '减速播放', key: 's', repeat: true },
   { id: 'faster', label: '加速播放', key: 'd', repeat: true },
+  { id: 'volumeUp', label: '增大音量', key: 'equal', repeat: true },
+  { id: 'volumeDown', label: '减小音量', key: 'minus', repeat: true },
   { id: 'fullscreen', label: '切换全屏', key: 'f' },
 ];
 export const DEFAULT_SHORTCUTS = Object.freeze({
   ...Object.fromEntries(SHORTCUT_ACTIONS.map(action => [action.id, action.key])),
   speedStep: SHORTCUT_SPEED_STEPS[0],
 });
-const KEY_PATTERN = /^(shift\+)?([a-z0-9]|space|arrowleft|arrowright|arrowup|arrowdown)$/;
+const KEY_PATTERN = /^(shift\+)?([a-z0-9]|space|arrowleft|arrowright|arrowup|arrowdown|minus|equal|bracketleft|bracketright|comma|period|numpadadd|numpadsubtract)$/;
+const CODE_KEYS = {
+  Space: 'space',
+  Minus: 'minus',
+  Equal: 'equal',
+  BracketLeft: 'bracketleft',
+  BracketRight: 'bracketright',
+  Comma: 'comma',
+  Period: 'period',
+  NumpadAdd: 'numpadadd',
+  NumpadSubtract: 'numpadsubtract',
+};
+const SYMBOL_KEYS = {
+  ' ': 'space',
+  '-': 'minus',
+  '=': 'equal',
+  '[': 'bracketleft',
+  ']': 'bracketright',
+  ',': 'comma',
+  '.': 'period',
+};
+const VOLUME_FALLBACK_KEYS = {
+  volumeUp: ['equal', 'shift+arrowup', 'bracketright', 'numpadadd', 'shift+equal'],
+  volumeDown: ['minus', 'shift+arrowdown', 'bracketleft', 'numpadsubtract', 'shift+minus'],
+};
 const normalizeSpeedStep = value => SHORTCUT_SPEED_STEPS.includes(Number(value)) ? Number(value) : DEFAULT_SHORTCUTS.speedStep;
 
 export function adjustPlaybackRate(rate, action, speedStep = DEFAULT_SHORTCUTS.speedStep) {
@@ -26,18 +53,47 @@ export function adjustPlaybackRate(rate, action, speedStep = DEFAULT_SHORTCUTS.s
   return Math.max(0.25, Math.min(4, current + delta));
 }
 
+export function adjustVolume(volume, muted, action, step = SHORTCUT_VOLUME_STEP) {
+  const raw = Number(volume);
+  const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+  if (muted && action === 'volumeDown') return { volume: clamped, muted: true };
+  const base = muted ? 0 : clamped;
+  const delta = action === 'volumeDown' ? -step : step;
+  const next = Math.round(Math.max(0, Math.min(1, base + delta)) * 100) / 100;
+  return { volume: next, muted: next === 0 };
+}
+
 export function shortcutKey(event) {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return null;
-  let key = String(event.key || '').toLowerCase();
-  if (event.code === 'Space' || key === ' ') key = 'space';
-  else if (/^Key[A-Z]$/.test(event.code || '')) key = event.code.slice(3).toLowerCase();
-  else if (/^Digit[0-9]$/.test(event.code || '')) key = event.code.slice(5);
+  const rawKey = String(event.key || '').toLowerCase();
+  let key = CODE_KEYS[event.code || ''] || '';
+  if (!key) {
+    if (/^Key[A-Z]$/.test(event.code || '')) key = event.code.slice(3).toLowerCase();
+    else if (/^Digit[0-9]$/.test(event.code || '')) key = event.code.slice(5);
+    else if (rawKey === '+' && !event.shiftKey && !event.code) key = 'numpadadd';
+    else key = SYMBOL_KEYS[rawKey] || rawKey;
+  }
   const value = `${event.shiftKey ? 'shift+' : ''}${key}`;
   return KEY_PATTERN.test(value) && value !== 'shift+space' ? value : null;
 }
 
 export function formatShortcut(value, translate = value => value) {
-  const names = { space: '空格', arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓' };
+  if (typeof value !== 'string' || !value) return '';
+  const names = {
+    space: '空格',
+    arrowleft: '←',
+    arrowright: '→',
+    arrowup: '↑',
+    arrowdown: '↓',
+    minus: '-',
+    equal: '=',
+    bracketleft: '[',
+    bracketright: ']',
+    comma: ',',
+    period: '.',
+    numpadadd: '小键盘 +',
+    numpadsubtract: '小键盘 -',
+  };
   return value.split('+').map(key => translate(names[key] || (key === 'shift' ? 'Shift' : key.toUpperCase()))).join(' + ');
 }
 
@@ -56,11 +112,26 @@ export function validateShortcuts(bindings, translate = value => value) {
 export function readShortcuts() {
   try {
     const stored = JSON.parse(window.localStorage.getItem(SHORTCUT_STORAGE_KEY));
-    if (stored && typeof stored === 'object' && stored.holdSpeed === undefined) stored.holdSpeed = stored.play;
-    if (!validateShortcuts(stored)) return {
-      ...Object.fromEntries(SHORTCUT_ACTIONS.map(({ id }) => [id, stored[id]])),
-      speedStep: normalizeSpeedStep(stored.speedStep),
-    };
+    if (stored && typeof stored === 'object') {
+      const migrated = { ...stored };
+      if (migrated.holdSpeed === undefined) migrated.holdSpeed = migrated.play;
+      const used = new Set(
+        SHORTCUT_ACTIONS
+          .map(({ id }) => migrated[id])
+          .filter(value => typeof value === 'string' && KEY_PATTERN.test(value))
+      );
+      for (const id of ['volumeUp', 'volumeDown']) {
+        if (migrated[id] === undefined) {
+          const candidate = VOLUME_FALLBACK_KEYS[id].find(key => !used.has(key)) || DEFAULT_SHORTCUTS[id];
+          migrated[id] = candidate;
+          used.add(candidate);
+        }
+      }
+      if (!validateShortcuts(migrated)) return {
+        ...Object.fromEntries(SHORTCUT_ACTIONS.map(({ id }) => [id, migrated[id]])),
+        speedStep: normalizeSpeedStep(migrated.speedStep),
+      };
+    }
   } catch { /* Missing or damaged preferences use the complete default map. */ }
   return { ...DEFAULT_SHORTCUTS };
 }

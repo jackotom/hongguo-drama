@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTasteFilter } from '../tasteFilter.mjs';
+import * as shortcuts from '../../shortcuts.js';
 import {
   filterHiddenItems,
   IMMERSIVE_TABS,
@@ -166,6 +167,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
         filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
       };
       if (id === './tasteFilter.mjs') return { applyTasteFilter };
+      if (id === '../shortcuts') return shortcuts;
       if (id === './icons') return iconStub;
       if (id === './ImmersiveFeed.css') return {};
       return {};
@@ -298,6 +300,7 @@ test('locking current series in ImmersiveFeed blocks onImmersiveEpisodeEnded fro
         filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
       };
       if (id === './tasteFilter.mjs') return { applyTasteFilter };
+      if (id === '../shortcuts') return shortcuts;
       if (id === './icons') return iconStub;
       if (id === './ImmersiveFeed.css') return {};
       return {};

@@ -159,6 +159,8 @@
   "退出全屏（{0}）": "Exit fullscreen ({0})",
   "填满当前窗口（{0}）": "Fill current window ({0})",
   "全屏（{0}）": "Fullscreen ({0})",
+  "音量 {0}%": "Volume {0}%",
+  "音量（减小 {0} / 增大 {1}）": "Volume (down {0} / up {1})",
   "代理端口拒绝连接，请确认代理软件已启动、端口填写正确（耗时 {0}ms）": "The proxy port refused the connection. Check that the proxy is running and its port is correct ({0} ms).",
   "连接超时，请检查代理地址/端口或代理是否可用（耗时 {0}ms）": "Connection timed out. Check the proxy address, port and availability ({0} ms).",
   "无法解析代理地址，请检查主机名（耗时 {0}ms）": "Could not resolve the proxy address. Check the hostname ({0} ms).",
