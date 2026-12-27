@@ -60,6 +60,12 @@ function translateNested(text) {
   if (!nested || !text || !/[\u4e00-\u9fff]/.test(text)) return text;
   const direct = translate(text);
   if (direct !== text) return direct;
+  // Optional trailing fragments such as "，7 条（跳过2）" are translated one by one, only when all are known.
+  const fragments = /^[，（]/.test(text) ? text.match(/，[^，（]*(?:（未生成文件）|（仅保存已获取数据）)?|（[^（）]*）/g) : null;
+  if (fragments?.length > 1 && fragments.join('') === text) {
+    const translated = fragments.map(part => translate(part));
+    if (translated.every((part, index) => part !== fragments[index])) return translated.join('');
+  }
   for (const [separator, joiner] of [['；', '; '], ['、', ', '], ['：', ': ']]) {
     const translated = text.includes(separator) ? translateParts(text, separator, joiner) : null;
     if (translated) return translated;
