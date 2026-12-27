@@ -133,22 +133,22 @@ jobs:
 
           if [ "$TAG" = "$LATEST_TAG" ] && [ -s release-assets/SHA256SUMS.txt ]; then
             python3 - <<'PY'
-            import datetime, json, os
-            from pathlib import Path
+          import datetime, json, os
+          from pathlib import Path
 
-            assets = []
-            for item in sorted(Path("release-assets").iterdir(), key=lambda p: p.name):
-                if item.is_file():
-                    assets.append({"name": item.name, "size": item.stat().st_size})
-            manifest = {
-                "tag_name": os.environ["TAG"],
-                "version": os.environ["VERSION"],
-                "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "assets": assets,
-            }
-            Path("latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print("Generated latest.json:", manifest["tag_name"], f"({len(assets)} assets)")
-            PY
+          assets = []
+          for item in sorted(Path("release-assets").iterdir(), key=lambda p: p.name):
+              if item.is_file():
+                  assets.append({"name": item.name, "size": item.stat().st_size})
+          manifest = {
+              "tag_name": os.environ["TAG"],
+              "version": os.environ["VERSION"],
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "assets": assets,
+          }
+          Path("latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print("Generated latest.json:", manifest["tag_name"], f"({len(assets)} assets)")
+          PY
             aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" \
               --content-type "application/json; charset=utf-8" \
               --cache-control "public, max-age=60" \
