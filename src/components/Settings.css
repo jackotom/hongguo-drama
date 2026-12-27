@@ -441,6 +441,37 @@
 
 .settings-path code { word-break: break-all; }
 
+.update-concurrency-field {
+  padding: 6px 0 10px;
+}
+
+.update-concurrency-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.update-concurrency-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 200px;
+}
+
+.update-concurrency-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.update-concurrency-select {
+  width: 170px;
+  flex-shrink: 0;
+}
+
 /* ===== 侧边栏功能模块 DIY 卡片 ===== */
 .sidebar-modules-group {
   padding: 16px 0;

@@ -2484,5 +2484,10 @@
   "保存失败，请检查文件占用后重试。": "Save failed. Check whether another program is using the file and retry.",
   "保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Save failed because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\".",
   "短剧档案保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Could not save the drama library because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\".",
-  "播放进度保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Could not save watch progress because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\"."
+  "播放进度保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。": "Could not save watch progress because the target file may be in use by another program. The previous file was preserved; close the locking program and click \"Retry Save\".",
+  "更新下载并发线程": "Update download threads",
+  "应用内更新分块并发数（切换立即生效，默认 4 线程；不支持分块时自动回退单连接）。": "Concurrent chunk threads for in-app updates (takes effect immediately, default 4; falls back to single connection if Range is unsupported).",
+  "1 线程（单连接）": "1 thread (single)",
+  "线程并发": "threads",
+  "更新并发线程数保存失败": "Failed to save update download concurrency"
 }

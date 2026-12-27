@@ -97,6 +97,7 @@ function registerAppUpdateIpc({
           ppid: proc.ppid,
           platform: proc.platform,
           quitApp: () => app.quit(),
+          getConcurrency: () => getCurrentSettings().app_update_concurrency,
         });
         setAppUpdateInstallerRef(installer);
         return installer;
@@ -123,6 +124,7 @@ function registerAppUpdateIpc({
         installBlocker: getInstallBlocker,
         emit: state => sendToRenderer('app-update-state', state),
         macSelfReplace,
+        getConcurrency: () => getCurrentSettings().app_update_concurrency,
       });
       setAppUpdateInstallerRef(installer);
     }

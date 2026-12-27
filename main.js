@@ -108,6 +108,7 @@ const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./s
 const { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
+const { DEFAULT_UPDATE_CONCURRENCY, normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
 const { createAnnouncementService } = require('./src/native/app-announcements');
 const { createSourcePackService } = require('./src/native/source-pack');
 const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
@@ -356,6 +357,7 @@ function getDefaultSettings() {
     picture_in_picture_mode: 'custom',
     stealth_wake_region: { ...DEFAULT_STEALTH_WAKE_REGION },
     app_updates_enabled: !IS_PREVIEW,
+    app_update_concurrency: DEFAULT_UPDATE_CONCURRENCY,
     watch_updates_enabled: true,
     watch_sequels_enabled: true,
     watch_notifications_enabled: false,
@@ -468,6 +470,7 @@ function getCurrentSettings() {
     ...merged,
     max_concurrent: MAX_CONCURRENT_DOWNLOADS,
     max_concurrent_transcode: MAX_CONCURRENT_TRANSCODES,
+    app_update_concurrency: normalizeUpdateConcurrency(merged.app_update_concurrency),
   });
 }
 
@@ -6446,7 +6449,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'app_update_concurrency', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -6480,6 +6483,9 @@ function applyEditableSettings(current, incoming) {
     merged.max_concurrent_transcode = typeof downloadCodec !== 'undefined' && typeof downloadCodec.normalizeMaxConcurrentTranscodes === 'function'
       ? downloadCodec.normalizeMaxConcurrentTranscodes(source.max_concurrent_transcode)
       : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'app_update_concurrency')) {
+    merged.app_update_concurrency = normalizeUpdateConcurrency(source.app_update_concurrency);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'download_encoder')) {
     const rawEncoder = source.download_encoder == null || source.download_encoder === ''

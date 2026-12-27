@@ -3750,5 +3750,10 @@
   "宫廷故事": "Chuyện cung đình",
   "错位人生": "Cuộc đời tráo đổi",
   "双向救赎": "Cứu rỗi lẫn nhau",
-  "知青": "Thanh niên trí thức"
+  "知青": "Thanh niên trí thức",
+  "更新下载并发线程": "Số luồng tải cập nhật",
+  "应用内更新分块并发数（切换立即生效，默认 4 线程；不支持分块时自动回退单连接）。": "Số luồng tải phân đoạn cho cập nhật trong ứng dụng (áp dụng ngay, mặc định 4 luồng; tự động dùng 1 kết nối nếu máy chủ không hỗ trợ Range).",
+  "1 线程（单连接）": "1 luồng (đơn)",
+  "线程并发": "luồng song song",
+  "更新并发线程数保存失败": "Không thể lưu số luồng tải cập nhật"
 }

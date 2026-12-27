@@ -11,6 +11,11 @@ const {
   r2ReleaseBaseUrl,
   R2_MIRROR_HOST,
 } = require('./app-update');
+const {
+  DEFAULT_UPDATE_CONCURRENCY,
+  downloadUpdateParallel,
+  normalizeUpdateConcurrency,
+} = require('./update-parallel-download');
 const { PORTABLE_MARKER } = require('./portable-data');
 
 const RELEASE_API_BASE = 'https://api.github.com/repos/jackotom/hongguo-drama/releases/tags';
@@ -87,11 +92,12 @@ function classifyPortableError(error) {
   return '便携版更新下载或校验失败，请检查网络或目录写入权限后重试。';
 }
 
-async function fetchWithRedirects(sessionFetch, initialUrl, {
+async function fetchWithRedirectsDetailed(sessionFetch, initialUrl, {
   headers = {},
   signal,
   timeoutMs = 15000,
   maxRedirects = 5,
+  allowStatuses = null,
 } = {}) {
   let currentUrl = assertAllowedRedirectUrl(initialUrl);
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
@@ -133,7 +139,7 @@ async function fetchWithRedirects(sessionFetch, initialUrl, {
       currentUrl = assertAllowedRedirectUrl(nextUrl);
       continue;
     }
-    if (!res.ok) {
+    if (!res.ok && !(allowStatuses && allowStatuses.has(res.status))) {
       try { await res.body?.cancel?.(); } catch {}
       const err = new Error(`HTTP ${res.status}`);
       err.status = res.status;
@@ -147,9 +153,14 @@ async function fetchWithRedirects(sessionFetch, initialUrl, {
         throw err;
       }
     }
-    return res;
+    return { res, finalUrl: res.url || currentUrl };
   }
   throw safeError('更新下载地址跳转次数过多，已取消下载。');
+}
+
+async function fetchWithRedirects(sessionFetch, initialUrl, options = {}) {
+  const { res } = await fetchWithRedirectsDetailed(sessionFetch, initialUrl, options);
+  return res;
 }
 
 function safeError(userMessage) {
@@ -1373,6 +1384,8 @@ function createWinPortableUpdater({
   tempDir = os.tmpdir(),
   readyTimeoutMs = 3500,
   readyPollMs = 40,
+  getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
+  parallelDownloadOptions = {},
 } = {}) {
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null;
@@ -1427,96 +1440,71 @@ function createWinPortableUpdater({
 
   async function downloadStreamToFile(url, expectedSize, partPath, signal, request) {
     const activeFetch = typeof sessionFetch === 'function' ? sessionFetch : null;
-    const hash = crypto.createHash('sha256');
-    let received = 0;
+    const concurrency = normalizeUpdateConcurrency(
+      typeof getConcurrency === 'function' ? getConcurrency() : DEFAULT_UPDATE_CONCURRENCY,
+    );
+    const allowRangeStatuses = new Set([200, 206, 416]);
 
-    if (activeFetch) {
-      const downloadRes = await fetchWithRedirects(activeFetch, url, {
-        headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-        signal,
-        timeoutMs: 30000,
-      });
-      const total = Number(downloadRes.headers?.get?.('content-length')) || Number(expectedSize) || 0;
-      const writer = fs.createWriteStream(partPath);
-      const writerDone = new Promise((resolve, reject) => {
-        writer.on('error', reject);
-        writer.on('finish', resolve);
-      });
-      const reader = downloadRes.body?.getReader?.();
-      if (!reader) {
-        writer.destroy();
-        throw new Error('Empty response body');
-      }
-      let idleTimer = null;
-      let timedOut = false;
-      const resetIdle = () => {
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          timedOut = true;
-          reader.cancel().catch(() => {});
-        }, 60000);
-        idleTimer.unref?.();
-      };
-      try {
-        resetIdle();
-        while (true) {
-          if (signal.aborted) throw Object.assign(new Error('更新已取消'), { code: 'ERR_CANCELED' });
-          const { done, value } = await reader.read();
-          if (timedOut) throw Object.assign(new Error('Download timed out'), { code: 'ETIMEDOUT' });
-          if (done) break;
-          resetIdle();
-          const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
-          hash.update(buf);
-          received += buf.length;
-          if (!writer.write(buf)) await once(writer, 'drain');
-          if (total > 0 && request === generation && isEnabled()) {
-            const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
-            if (percent !== state.percent) update({ percent });
-          }
-        }
-        writer.end();
-        await writerDone;
-      } catch (err) {
-        writer.destroy();
-        try { await reader.cancel(); } catch {}
-        writerDone.catch(() => {});
-        throw err;
-      } finally {
-        clearTimeout(idleTimer);
-      }
-    } else {
-      const streamRes = await axios.get(url, {
-        timeout: 60000,
-        maxRedirects: 5,
-        beforeRedirect: assertAllowedRedirect,
-        responseType: 'stream',
-        signal,
-        headers: { 'User-Agent': 'Hongguo-Drama-Portable-Updater' },
-      });
-      const total = Number(streamRes?.headers?.['content-length']) || Number(expectedSize) || 0;
-
-      await new Promise((resolve, reject) => {
-        const writer = fs.createWriteStream(partPath);
-        const onError = (err) => {
-          writer.destroy();
-          reject(err);
-        };
-        streamRes.data.on('data', (chunk) => {
-          hash.update(chunk);
-          received += chunk.length;
-          if (total > 0 && request === generation && isEnabled()) {
-            const percent = Math.max(0, Math.min(99, Math.floor((received / total) * 100)));
-            if (percent !== state.percent) update({ percent });
-          }
+    const requestRange = activeFetch
+      ? async (targetUrl, { rangeHeader, signal: rangeSignal, timeoutMs }) => {
+        const headers = { 'User-Agent': 'Hongguo-Drama-Portable-Updater' };
+        if (rangeHeader) headers.Range = rangeHeader;
+        const { res, finalUrl } = await fetchWithRedirectsDetailed(activeFetch, targetUrl, {
+          headers,
+          signal: rangeSignal,
+          timeoutMs: timeoutMs || 30000,
+          allowStatuses: allowRangeStatuses,
         });
-        streamRes.data.on('error', onError);
-        writer.on('error', onError);
-        writer.on('finish', resolve);
-        streamRes.data.pipe(writer);
-      });
-    }
+        return {
+          status: Number(res.status) || 200,
+          headers: res.headers || {},
+          finalUrl,
+          body: res.body,
+          cancel: () => { try { res.body?.cancel?.().catch?.(() => {}); } catch {} },
+        };
+      }
+      : async (targetUrl, { rangeHeader, signal: rangeSignal, timeoutMs }) => {
+        const headers = { 'User-Agent': 'Hongguo-Drama-Portable-Updater' };
+        if (rangeHeader) headers.Range = rangeHeader;
+        const streamRes = await axios.get(targetUrl, {
+          timeout: timeoutMs || 60000,
+          maxRedirects: 5,
+          beforeRedirect: assertAllowedRedirect,
+          responseType: 'stream',
+          signal: rangeSignal,
+          headers,
+          validateStatus: (status) => status === 200 || status === 206 || status === 416,
+        });
+        const finalUrl = streamRes?.request?.res?.responseUrl || targetUrl;
+        return {
+          status: Number(streamRes?.status) || 200,
+          headers: streamRes?.headers || {},
+          finalUrl,
+          body: streamRes?.data,
+          cancel: () => { try { streamRes?.data?.destroy?.(); } catch {} },
+        };
+      };
 
-    return hash.digest('hex').toLowerCase();
+    const result = await downloadUpdateParallel({
+      ...parallelDownloadOptions,
+      url,
+      destination: partPath,
+      requestRange,
+      concurrency,
+      expectedSize,
+      signal,
+      hashAlgorithm: 'sha256',
+      hashEncoding: 'hex',
+      assertFinalUrl: assertAllowedRedirectUrl,
+      onProgress: (progress) => {
+        if (progress.total > 0 && request === generation && isEnabled()) {
+          const percent = Math.max(0, Math.min(99, Math.floor(progress.percent || 0)));
+          if (percent !== state.percent) update({ percent });
+        }
+      },
+    });
+
+    return String(result.hash || '').toLowerCase();
   }
 
   async function resolveGitHubPlan(expectedVersion, mode, signal) {

@@ -1,4 +1,8 @@
 const { availableRelease, r2ReleaseBaseUrl } = require('./app-update');
+const {
+  DEFAULT_UPDATE_CONCURRENCY,
+  attachParallelUpdateDownload,
+} = require('./update-parallel-download');
 
 const GITHUB_FEED = Object.freeze({ provider: 'github', owner: 'jackotom', repo: 'hongguo-drama' });
 
@@ -11,7 +15,16 @@ function buildCandidateFeeds(expectedVersion) {
   ];
 }
 
-function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, macSelfReplace = null }) {
+function createUpdateInstaller({
+  updater,
+  currentVersion,
+  isEnabled,
+  installBlocker,
+  emit,
+  macSelfReplace = null,
+  getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
+  parallelDownloadOptions = {},
+}) {
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -21,6 +34,10 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   updater.disableDifferentialDownload = true;
   updater.logger = null;
   updater.setFeedURL({ ...GITHUB_FEED });
+  attachParallelUpdateDownload(updater, {
+    ...parallelDownloadOptions,
+    getConcurrency,
+  });
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
   let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '', suppressFallbackError = false;

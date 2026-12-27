@@ -395,6 +395,63 @@ test('createWinPortableUpdater uses sessionFetch, follows trusted redirects, and
     assert.equal(result.state.status, 'downloaded');
     assert.equal(seenUrls.some((u) => u.startsWith('https://objects.githubusercontent.com/')), true);
 
+    // Parallel 206 Range download via sessionFetch respects getConcurrency() and verifies SHA-256 + PE
+    const parallelPayload = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(320 * 1024, 0x5a)]);
+    for (let i = 2; i < parallelPayload.length; i += 1) parallelPayload[i] = (i * 13) & 0xff;
+    const parallelHash = crypto.createHash('sha256').update(parallelPayload).digest('hex');
+    const seenRanges = [];
+    const parallelUpdater = createWinPortableUpdater({
+      axios: { get: async () => { throw new Error('unused'); } },
+      sessionFetch: async (url, opts = {}) => {
+        if (url.endsWith('SHA256SUMS.txt')) {
+          return { ok: true, status: 200, headers: new Headers(), text: async () => `${parallelHash}  hongguo-downloader-10.0.7-win-x64.exe\n` };
+        }
+        if (url.endsWith('hongguo-downloader-10.0.7-win-x64.exe')) {
+          const range = opts.headers?.Range || '';
+          seenRanges.push(range);
+          const [, s, e] = /^bytes=(\d+)-(\d+)$/.exec(range);
+          const start = Number(s);
+          const end = Math.min(parallelPayload.length - 1, Number(e));
+          const slice = parallelPayload.subarray(start, end + 1);
+          let sent = false;
+          return {
+            ok: true,
+            status: 206,
+            url,
+            headers: new Headers({
+              'content-range': `bytes ${start}-${end}/${parallelPayload.length}`,
+              'content-length': String(slice.length),
+              etag: '"portable-r2-etag"',
+            }),
+            body: {
+              getReader: () => ({
+                read: async () => {
+                  if (sent) return { done: true, value: undefined };
+                  sent = true;
+                  return { done: false, value: new Uint8Array(slice) };
+                },
+                cancel: async () => {},
+              }),
+            },
+          };
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+      currentVersion: '10.0.6',
+      isEnabled: () => true,
+      installBlocker: () => '',
+      emit: () => {},
+      env: { PORTABLE_EXECUTABLE_FILE: exePath },
+      pid: 2229,
+      platform: 'win32',
+      getConcurrency: () => 4,
+      parallelDownloadOptions: { chunkSize: 64 * 1024, minParallelBytes: 128 * 1024, probeSize: 64 * 1024 },
+    });
+    const parallelRes = await parallelUpdater.download('10.0.7');
+    assert.equal(parallelRes.success, true);
+    assert.ok(seenRanges.length >= 5, `expected multi-chunk Range download, got ${seenRanges.length}`);
+    assert.deepEqual(fs.readFileSync(parallelUpdater._getStagedInfo().stagedFile), parallelPayload);
+
     // Untrusted redirect must be blocked
     const evilUpdater = createWinPortableUpdater({
       axios: { get: async () => { throw new Error('unused'); } },
