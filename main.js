@@ -607,12 +607,16 @@ function rebuildSeriesRegistryFromTasks() {
   }
 }
 
-function saveDownloadTasks() {
+function saveDownloadTasks(options = {}) {
+  const { notify = true, queueOnly = false } = options;
   invalidateSeriesProgress();
   const serializable = downloadTasks.map((task) => {
     const rest = {};
-    for (const [key, value] of Object.entries(task)) {
-      if (key === 'cancelSource' || key === 'writer' || key === '_releaseNetworkSlot' || typeof value === 'function') continue;
+    for (const key in task) {
+      if (!Object.hasOwn(task, key)) continue;
+      if (key === 'cancelSource' || key === 'writer' || key === '_releaseNetworkSlot') continue;
+      const value = task[key];
+      if (typeof value === 'function') continue;
       rest[key] = value;
     }
     if (rest.error) rest.error = safeErrorText(rest.error);
@@ -620,7 +624,7 @@ function saveDownloadTasks() {
   });
   store.saveTasks(serializable);
   try { sqliteStore?.syncDownloadsSnapshot(serializable); } catch (_) {}
-  sendToRenderer('download-queue-changed', {});
+  if (notify) sendToRenderer('download-queue-changed', queueOnly ? { queueOnly: true } : {});
 }
 
 /** 重试/继续类操作在持久化失败时恢复任务字段与队列，避免未保存的任务随后被启动。 */
@@ -772,10 +776,10 @@ function pumpQueue() {
     downloadQueueTimer = setTimeout(() => {
       downloadQueueTimer = null;
       pumpQueue();
-      sendToRenderer('download-queue-changed', {});
+      sendToRenderer('download-queue-changed', { queueOnly: true });
     }, cooldown);
     downloadQueueTimer.unref?.();
-    sendToRenderer('download-queue-changed', {});
+    sendToRenderer('download-queue-changed', { queueOnly: true });
   }
 }
 
@@ -795,7 +799,7 @@ async function runTask(task) {
       hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + gap);
     }
     activeDownloads = Math.max(0, activeDownloads - 1);
-    sendToRenderer('download-queue-changed', {});
+    sendToRenderer('download-queue-changed', { queueOnly: true });
     pumpQueue();
   };
   try {
@@ -1164,7 +1168,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       task.temporaryDownloads = task.temporaryDownloads.filter(record => record !== current.record);
     }
     if (persist) {
-      try { saveDownloadTasks(); } catch (_) { /* The stored receipt remains recoverable on restart. */ }
+      try { saveDownloadTasks({ queueOnly: true }); } catch (_) { /* The stored receipt remains recoverable on restart. */ }
     }
   };
   const numeric = /^\d{1,30}$/.test(String(vid));
@@ -1279,7 +1283,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       fs.mkdirSync(downloadDir, { recursive: true });
       if (!task.directoryIdentity) {
         task.directoryIdentity = readDirectoryIdentity(downloadDir);
-        if (downloadTasks.includes(task)) saveDownloadTasks();
+        if (downloadTasks.includes(task)) saveDownloadTasks({ queueOnly: true });
       }
     }
     // Recheck source access before reusing an existing third-party file or URL.
@@ -1297,14 +1301,14 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       task.fileIdentity = readFileIdentity(finalPath);
       task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
       delete task.sourceRetries; delete task.sourceRetryLimit;
-      saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
+      saveDownloadTasks({ queueOnly: true }); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
       return;
     }
     temporary = await createDownloadTemporary(downloadDir, { owner:downloadTemporaryOwner(task), onChange:record => {
       if (!downloadTasks.includes(task) || task.temporaryDownloads != null && !Array.isArray(task.temporaryDownloads)) throw new Error('任务记录已变化，已保留文件和记录，请重试');
       task.temporaryDownloads ||= [];
       if (!task.temporaryDownloads.includes(record)) task.temporaryDownloads.push(record);
-      saveDownloadTasks();
+      saveDownloadTasks({ queueOnly: true });
     } });
     tmpPath = temporary.input;
     const sourceId = /^custom:[^:]+/.exec(String(vid))?.[0] || /^(xifan|hema|reelshort|dramabox):/.exec(String(vid))?.[1] || 'hongguo';
@@ -1495,7 +1499,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     task.hasDanmaku = extras.hasDanmaku;
     task.hasComments = extras.hasComments;
     await cleanupTemporary({ persist: false });
-    saveDownloadTasks(); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
+    saveDownloadTasks({ queueOnly: true }); sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
   } catch (error) {
     if (writer && !writer.destroyed) writer.destroy();
     task.qualityNotice = '';
@@ -1506,7 +1510,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         task.status = 'completed'; task.progress = 100; task.endTime = Date.now();
         delete task.error; delete task.sourceRetries; delete task.sourceRetryLimit;
         await cleanupTemporary({ persist: false });
-        saveDownloadTasks();
+        saveDownloadTasks({ queueOnly: true });
         sendToRenderer('download-completed', { id, path: finalPath, actualQuality: task.actualQuality, qualityNotice: task.qualityNotice || '' });
         return;
       } catch (_) { /* Fall through to the normal cancellation/error state. */ }
@@ -1551,7 +1555,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         sourceRetries: task.sourceRetries || 0, sourceRetryLimit: task.sourceRetryLimit || 3, qualityNotice: '' });
     }
     await cleanupTemporary({ persist: false });
-    saveDownloadTasks();
+    saveDownloadTasks({ queueOnly: true });
   } finally {
     await cleanupTemporary({ persist: true });
     if (task.cancelSource === source) delete task.cancelSource;
@@ -6984,10 +6988,14 @@ async function currentDownloadTaskView(verifyFiles = false) {
   const conflicts = pathConflicts(downloadTasks);
   const checks = new Map();
   const completed = downloadTasks.filter(task => task.status === 'completed');
-  for (let offset = 0; offset < completed.length; offset += 6) {
-    const batch = completed.slice(offset, offset + 6);
+  const yieldLoop = completed.length > 100;
+  for (let offset = 0; offset < completed.length; offset += 16) {
+    const batch = completed.slice(offset, offset + 16);
     const checked = await Promise.all(batch.map(task => completeTaskFileForList(task, conflicts)));
     batch.forEach((task, index) => checks.set(task, checked[index]));
+    if (yieldLoop && offset + 16 < completed.length) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
   }
   return downloadTaskView(downloadTasks, { ...options, hasCompleteFile: task => !checks.get(task)?.error });
 }

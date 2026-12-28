@@ -1185,3 +1185,108 @@ test('Windows PowerShell 5.1 & CMD dir replace scripts run end-to-end in special
   runScenario('ps', false);
   runScenario('cmd', false);
 });
+
+test('install reports specific prep phase/code error and falls back to target dir when tempDir rejects script write', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-portable-prep-'));
+  try {
+    const appDir = path.join(tmpDir, 'app');
+    const blockedTemp = path.join(tmpDir, 'blocked-temp');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.mkdirSync(blockedTemp, { recursive: true });
+    const exePath = path.join(appDir, '红果短剧.exe');
+    fs.writeFileSync(exePath, Buffer.from('MZold'));
+    fs.writeFileSync(path.join(appDir, PORTABLE_MARKER), 'portable');
+
+    const zipBytes = buildTestZip([
+      { name: 'portable.marker', data: 'portable\n' },
+      { name: 'resources/app.asar', data: 'new-asar' },
+      { name: '红果短剧.exe', data: 'MZnew' },
+    ]);
+    const zipHash = crypto.createHash('sha256').update(zipBytes).digest('hex');
+    const checksumText = `${zipHash}  hongguo-downloader-10.5.5-win-x64.zip\n`;
+
+    const makeUpdater = (spawns, onQuit) => createWinPortableUpdater({
+      currentVersion: '10.5.4',
+      isEnabled: () => true,
+      emit: () => {},
+      execPath: exePath,
+      platform: 'win32',
+      pid: 77701,
+      tempDir: blockedTemp,
+      readyTimeoutMs: 500,
+      readyPollMs: 10,
+      quitApp: onQuit,
+      sessionFetch: async (url) => {
+        if (url.endsWith('SHA256SUMS.txt')) {
+          return new Response(checksumText, { status: 200, headers: { 'content-type': 'text/plain' } });
+        }
+        return new Response(zipBytes, {
+          status: 200,
+          headers: { 'content-length': String(zipBytes.length), 'content-type': 'application/zip' },
+        });
+      },
+      spawnProcess: (cmd, args, opts) => {
+        spawns.push({ cmd, args, opts });
+        const emitter = new EventEmitter();
+        emitter.unref = () => {};
+        emitter.kill = () => {};
+        if (opts.env?.HG_READY_FILE) {
+          setImmediate(() => {
+            fs.writeFileSync(opts.env.HG_READY_FILE, 'ready');
+          });
+        }
+        return emitter;
+      },
+    });
+
+    // 1) Simulate backup mkdir failure (ENOSPC) -> error must describe phase & code, not generic spawn error
+    const origMkdirSync = fs.mkdirSync;
+    const origWriteFileSync = fs.writeFileSync;
+    const spawns1 = [];
+    const u1 = makeUpdater(spawns1, () => {});
+    assert.equal((await u1.download('10.5.5')).success, true);
+    fs.mkdirSync = (targetPath, opts) => {
+      if (String(targetPath).includes('.hongguo-update-backup-')) {
+        const err = new Error('No space left on device');
+        err.code = 'ENOSPC';
+        throw err;
+      }
+      return origMkdirSync(targetPath, opts);
+    };
+    try {
+      u1.install();
+      await waitFor(() => u1.getState().status === 'error');
+      assert.match(u1.getState().error, /准备备份目录/);
+      assert.match(u1.getState().error, /ENOSPC/);
+      assert.match(u1.getState().error, /\.hongguo-update-last\.log/);
+    } finally {
+      fs.mkdirSync = origMkdirSync;
+    }
+
+    // 2) Simulate tempDir script write EACCES -> falls back to appDir/.hongguo-update-helper-*.ps1 and succeeds
+    const spawns2 = [];
+    let quit2 = false;
+    const u2 = makeUpdater(spawns2, () => { quit2 = true; });
+    assert.equal((await u2.download('10.5.5')).success, true);
+    fs.writeFileSync = (filePath, data, opts) => {
+      if (String(filePath).startsWith(blockedTemp) && String(filePath).endsWith('.ps1')) {
+        const err = new Error('Permission denied');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return origWriteFileSync(filePath, data, opts);
+    };
+    try {
+      u2.install();
+      await waitFor(() => quit2);
+      assert.equal(spawns2.length, 1);
+      const scriptArg = spawns2[0].args[spawns2[0].args.length - 1];
+      assert.equal(path.dirname(scriptArg), appDir);
+      assert.match(path.basename(scriptArg), /^\.hongguo-update-helper-77701-\d+\.ps1$/);
+    } finally {
+      fs.writeFileSync = origWriteFileSync;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

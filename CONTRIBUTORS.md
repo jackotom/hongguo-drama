@@ -1,6 +1,10 @@
 <!-- 9.8 released; historical credits retained. -->
 # 贡献者与问题反馈致谢
 
+## 10.5.5 社区多语系翻译完善致谢（2026-12-28）
+
+- **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #316](https://github.com/jackotom/hongguo-drama/pull/316)，补齐 10.5.x 越南语词条与模板（新增 66 条、统一 22 条用词），并让预告片 `schedule_text`/`note` 与 `人预约`/`人在看` 计数接入多语系本地化（英/繁同步补齐）。
+
 ## 10.4.9 社区多语系翻译完善致谢（2026-12-27）
 
 - **[@aslanphan](https://github.com/aslanphan)**：提交 [PR #310](https://github.com/jackotom/hongguo-drama/pull/310)，补齐越南语界面运行时拼接报错与文字导出多片段翻译模板，并补充服务端剧集标签与新版报错词条及回归测试。

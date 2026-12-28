@@ -1247,7 +1247,9 @@ function stripFunctionsValue(value) {
     return structuredClone(value);
   }
   const clean = {};
-  for (const [key, entry] of Object.entries(value)) {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const entry = value[key];
     if (typeof entry === 'function') continue;
     const next = stripFunctionsValue(entry);
     if (next !== undefined) clean[key] = next;

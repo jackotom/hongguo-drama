@@ -647,6 +647,49 @@ async function extractZipFileEntry(zipPath, fd, fileSize, entry, destPath) {
   });
 }
 
+const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function retryFsSync(fn, { attempts = 4, delayMs = 120 } = {}) {
+  let lastError;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return fn();
+    } catch (err) {
+      lastError = err;
+      const code = String(err?.code || '').toUpperCase();
+      if (!RETRYABLE_FS_CODES.has(code) || i === attempts - 1) throw err;
+      const waitUntil = Date.now() + delayMs * (i + 1);
+      while (Date.now() < waitUntil) {
+        // Short synchronous backoff only for rare AV transient locks during portable install prep.
+      }
+    }
+  }
+  throw lastError;
+}
+
+function classifyInstallPrepError(err, phase) {
+  if (typeof err?.userMessage === 'string' && err.userMessage) return err.userMessage;
+  const code = String(err?.code || err?.cause?.code || '').toUpperCase();
+  const phaseLabel = phase === 'extract'
+    ? '解压更新包'
+    : phase === 'backup'
+      ? '准备备份目录'
+      : phase === 'script'
+        ? '写入替换脚本'
+        : '准备安装';
+  const detail = code ? `（${phaseLabel}，错误码：${code}）` : `（${phaseLabel}）`;
+  if (code === 'ENOSPC') {
+    return `便携版所在磁盘空间不足${detail}，请清理空间后重试，或查看程序目录 ${UPDATE_LOG_FILENAME}。`;
+  }
+  if (code === 'ENAMETOOLONG') {
+    return `便携版目录路径过长${detail}，请移到较短路径（如 D:\\Hongguo）后重试，或查看程序目录 ${UPDATE_LOG_FILENAME}。`;
+  }
+  if (['EACCES', 'EPERM', 'EBUSY', 'EROFS'].includes(code)) {
+    return `便携版安装准备受阻，目录权限不足或文件被安全软件临时占用${detail}，当前版本仍可使用，请放行后重试或查看程序目录 ${UPDATE_LOG_FILENAME}。`;
+  }
+  return `无法启动便携版替换脚本${detail}，当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 ${UPDATE_LOG_FILENAME}）。`;
+}
+
 async function extractPortableDirZip(zipPath, extractDir, { targetExeName = '' } = {}) {
   const inspected = inspectPortableDirZip(zipPath);
   if (!inspected.ok) {
@@ -657,8 +700,8 @@ async function extractPortableDirZip(zipPath, extractDir, { targetExeName = '' }
   }
   const resolvedRoot = path.resolve(extractDir);
   const rootPrefix = `${resolvedRoot}${path.sep}`;
-  fs.rmSync(resolvedRoot, { recursive: true, force: true });
-  fs.mkdirSync(resolvedRoot, { recursive: true });
+  retryFsSync(() => fs.rmSync(resolvedRoot, { recursive: true, force: true }));
+  retryFsSync(() => fs.mkdirSync(resolvedRoot, { recursive: true }));
 
   let fd;
   try {
@@ -669,7 +712,7 @@ async function extractPortableDirZip(zipPath, extractDir, { targetExeName = '' }
         throw safeError('便携版更新包路径异常，已取消安装。');
       }
       if (item.isDir) {
-        fs.mkdirSync(destPath, { recursive: true });
+        retryFsSync(() => fs.mkdirSync(destPath, { recursive: true }));
       } else {
         await extractZipFileEntry(zipPath, fd, inspected.fileSize, item.entry, destPath);
       }
@@ -692,7 +735,7 @@ async function extractPortableDirZip(zipPath, extractDir, { targetExeName = '' }
   if (normalizedTargetName && /\.exe$/i.test(normalizedTargetName)
     && normalizedTargetName.toLowerCase() !== inspected.exeName.toLowerCase()) {
     const renamedExePath = path.join(resolvedRoot, normalizedTargetName);
-    fs.renameSync(extractedExePath, renamedExePath);
+    retryFsSync(() => fs.renameSync(extractedExePath, renamedExePath));
     finalExeName = normalizedTargetName;
   }
 
@@ -1344,7 +1387,8 @@ function cleanupStaleUpdateFiles(writeDir, { keepPaths = [] } = {}) {
       const fullPath = path.join(writeDir, name);
       if (keepSet.has(path.resolve(fullPath).toLowerCase())) continue;
       if (/^\.hongguo-update-(?:\d+-\d+|v\d+(?:\.\d+)+)\.(?:part|new\.exe|new\.zip)$/i.test(name)
-        || /^\.hongguo-update-stage-\d+-\d+(?:\.placed\.list)?$/i.test(name)) {
+        || /^\.hongguo-update-stage-\d+-\d+(?:\.placed\.list)?$/i.test(name)
+        || /^\.hongguo-update-helper-\d+-\d+\.(?:ps1|cmd)$/i.test(name)) {
         cleanupFile(fullPath);
         continue;
       }
@@ -1820,6 +1864,24 @@ function createWinPortableUpdater({
     const runLaunch = async () => {
       let psScriptPath = '';
       let cmdScriptPath = '';
+      let phase = 'prepare';
+      let helperCwd = tempDir;
+      const writeHelperScript = (ext, content, encoding) => {
+        const primaryPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.${ext}`);
+        try {
+          fs.writeFileSync(primaryPath, content, encoding);
+          helperCwd = tempDir;
+          return primaryPath;
+        } catch (err) {
+          const code = String(err?.code || '').toUpperCase();
+          if (!['EPERM', 'EACCES', 'ENOENT'].includes(code) || !target.fsDir) throw err;
+          const fallbackPath = path.join(target.fsDir, `.hongguo-update-helper-${pid}-${stamp}.${ext}`);
+          appendUpdateLog(logFsPath, `[node] tempDir script write failed (${code}), falling back to ${path.basename(fallbackPath)}`);
+          fs.writeFileSync(fallbackPath, content, encoding);
+          helperCwd = target.fsDir;
+          return fallbackPath;
+        }
+      };
       try {
         try {
           fs.writeFileSync(
@@ -1830,6 +1892,7 @@ function createWinPortableUpdater({
         } catch {}
 
         if (isDirMode) {
+          phase = 'extract';
           const targetExeName = path.win32.basename(target.targetExe);
           appendUpdateLog(logFsPath, `[node] pre-extracting zip ${path.basename(stagedFile)} -> ${path.basename(extractFsDir)}`);
           await extractPortableDirZip(stagedFile, extractFsDir, { targetExeName });
@@ -1844,14 +1907,15 @@ function createWinPortableUpdater({
             return;
           }
           appendUpdateLog(logFsPath, '[node] pre-extract verified OK');
-          fs.rmSync(backupFsDir, { recursive: true, force: true });
-          fs.mkdirSync(backupFsDir, { recursive: true });
+          phase = 'backup';
+          retryFsSync(() => fs.rmSync(backupFsDir, { recursive: true, force: true }));
+          retryFsSync(() => fs.mkdirSync(backupFsDir, { recursive: true }));
         }
 
-        psScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.ps1`);
+        phase = 'script';
         const psScript = isDirMode ? buildWindowsDirReplaceScript() : buildWindowsReplaceScript();
         const cmdScript = isDirMode ? buildWindowsDirReplaceCmdScript() : buildWindowsReplaceCmdScript();
-        fs.writeFileSync(psScriptPath, `\uFEFF${psScript}`, 'utf8');
+        psScriptPath = writeHelperScript('ps1', `\uFEFF${psScript}`, 'utf8');
         cleanupFile(readyFilePath);
 
         const helperEnv = isDirMode
@@ -1882,7 +1946,7 @@ function createWinPortableUpdater({
             };
 
         const spawnOpts = {
-          cwd: tempDir,
+          cwd: helperCwd,
           detached: true,
           windowsHide: true,
           stdio: 'ignore',
@@ -1919,12 +1983,11 @@ function createWinPortableUpdater({
         appendUpdateLog(logFsPath, `[node] PowerShell failed (${psResult.reason}), falling back to cmd.exe`);
         cleanupFile(psScriptPath);
         cleanupFile(readyFilePath);
-        cmdScriptPath = path.join(tempDir, `${scriptPrefix}-${pid}-${stamp}.cmd`);
-        fs.writeFileSync(cmdScriptPath, cmdScript, 'ascii');
+        cmdScriptPath = writeHelperScript('cmd', cmdScript, 'ascii');
         const cmdResult = await spawnHelperWithHandshake(
           resolveWindowsCmd(env),
           ['/d', '/c', cmdScriptPath],
-          spawnOpts,
+          { ...spawnOpts, cwd: helperCwd },
           readyFilePath,
         );
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
@@ -1953,7 +2016,7 @@ function createWinPortableUpdater({
           error: '无法启动便携版替换脚本（可能被系统或安全软件拦截），当前版本仍可使用，请临时放行后重试或前往官网手动覆盖。',
         });
       } catch (err) {
-        appendUpdateLog(logFsPath, `[node] install preparation failed: ${err?.message || err}`);
+        appendUpdateLog(logFsPath, `[node] install preparation failed phase=${phase} code=${err?.code || 'none'}: ${err?.message || err}`);
         cleanupFile(psScriptPath);
         cleanupFile(cmdScriptPath);
         cleanupFile(readyFilePath);
@@ -1962,10 +2025,7 @@ function createWinPortableUpdater({
           cleanupFile(backupFsDir);
         }
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') return;
-        const message = typeof err?.userMessage === 'string' && err.userMessage
-          ? err.userMessage
-          : '无法启动便携版替换脚本，当前版本仍可使用，请重试或前往发布页手动更新。';
-        update({ status: 'error', error: message });
+        update({ status: 'error', error: classifyInstallPrepError(err, phase) });
       }
     };
 

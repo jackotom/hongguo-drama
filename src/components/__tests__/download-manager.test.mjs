@@ -11,7 +11,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 function harness(api,{tasks=[],mergeTasks=[],active=false}={}){
  let cursor=0, tree;const slots=[],effects=[],timers=[];
- const react={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),useState(initial){const at=cursor++;if(!(at in slots))slots[at]=initial;return[slots[at],value=>slots[at]=value];},useRef(initial){const at=cursor++;return slots[at]||=( {current:initial} );},useEffect(effect,deps){const at=cursor++,previous=slots[at];if(!previous||deps.some((value,index)=>value!==previous.deps[index])){previous?.cleanup?.();slots[at]={deps};effects.push(()=>slots[at].cleanup=effect());}},useCallback:fn=>fn,useMemo:fn=>fn()};
+ const react={createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),useState(initial){const at=cursor++;if(!(at in slots))slots[at]=typeof initial==='function'?initial():initial;return[slots[at],value=>slots[at]=typeof value==='function'?value(slots[at]):value];},useRef(initial){const at=cursor++;return slots[at]||=( {current:initial} );},useEffect(effect,deps){const at=cursor++,previous=slots[at];if(!previous||deps.some((value,index)=>value!==previous.deps[index])){previous?.cleanup?.();slots[at]={deps};effects.push(()=>slots[at].cleanup=effect());}},useCallback:fn=>fn,useMemo:fn=>fn()};
  const icon=props=>({type:'icon',props:props||{},children:[]});
  const module={exports:{}};
  const require=id=>id==='../i18n'?i18n:id==='react'?react:id==='./useDialogKeyboard'?()=>{}:id==='./DownloadManager.css'?{}:id==='./icons'?new Proxy({},{get:()=>icon}):undefined;
@@ -120,4 +120,37 @@ test('resolution filter groups tasks by measured quality and composes with serie
  const noQualityUi=harness({},{tasks:[{id:'u1',title:'待下载',status:'pending',hongguoInfo:{series_id:'9',series_title:'剧C',vid_index:1}}]});
  noQualityUi.render();
  assert.equal(noQualityUi.find(node=>node.type==='select'&&node.props.id==='dm-quality-select'),undefined);
+});
+
+test('queueOnly download-queue-changed skips full task refresh and progress updates merge into visible rows', async () => {
+ let taskCalls = 0, queueCalls = 0, onQueueChanged, onProgress;
+ const tasks = [{ id: 'dl-1', title: '测试剧 第1集', status: 'downloading', progress: 10, hongguoInfo: { series_id: '10', series_title: '测试剧', vid_index: 1 } }];
+ const api = {
+  getDownloadTasks: async () => { taskCalls++; return tasks; },
+  getQueueStatus: async () => { queueCalls++; return { active: 1, queued: 2, maxConcurrent: 3 }; },
+  onDownloadProgress: fn => { onProgress = fn; return () => {}; },
+  onDownloadQueueChanged: fn => { onQueueChanged = fn; return () => {}; },
+ };
+ for (const name of ['onDownloadTaskAdded','onDownloadCompleted','onDownloadFailed','onDownloadStopped','onMergeTaskAdded','onMergeProgress','onMergeCompleted','onMergeFailed']) api[name] = () => () => {};
+ const ui = harness(api, { tasks, active: true });
+ try {
+  ui.render();
+  await tick();
+  const baseTaskCalls = taskCalls;
+  const baseQueueCalls = queueCalls;
+
+  onQueueChanged({ queueOnly: true });
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.equal(taskCalls, baseTaskCalls, 'queueOnly event must not trigger full getDownloadTasks refresh');
+  assert.equal(queueCalls, baseQueueCalls + 1, 'queueOnly event must still refresh queue status');
+
+  onProgress({ id: 'dl-1', progress: 65, receivedBytes: 650, totalBytes: 1000 });
+  await new Promise(resolve => setTimeout(resolve, 260));
+  ui.render();
+  const pctNode = ui.find(node => node.props?.className === 'dm-pct');
+  assert.ok(pctNode, 'progress percentage node should render');
+  assert.ok(pctNode.children.join('').includes('65%'), `expected 65% in ${pctNode.children.join('')}`);
+ } finally {
+  ui.unmount();
+ }
 });

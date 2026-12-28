@@ -385,6 +385,16 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
             addedOnPage += 1;
           }
         }
+        if (Array.isArray(cell?.subscribe_items)) {
+          for (const sub of cell.subscribe_items) {
+            const item = toSubscribeSearchItem(sub, { same_series: true });
+            if (item && !seen.has(item.series_id)) {
+              seen.add(item.series_id);
+              results.push(item);
+              addedOnPage += 1;
+            }
+          }
+        }
       }
       if (block?.has_more !== true || !cells.length || addedOnPage === 0) {
         completed = true;

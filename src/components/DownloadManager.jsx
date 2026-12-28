@@ -123,6 +123,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [downloadEncoder, setDownloadEncoder] = useState('auto');
   const [lastGpuEncoder, setLastGpuEncoder] = useState('auto');
   const [encoderSaving, setEncoderSaving] = useState(false);
+  const [liveProgress, setLiveProgress] = useState({});
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const deletingRef = useRef(false);
@@ -236,6 +237,7 @@ function DownloadManager({ onNavigate, active = true }) {
       if (!Array.isArray(list)) throw new Error('下载任务读取失败，请重试');
       for (const task of list) if (task.status === 'completed' && task.hongguoInfo?.series_id) downloadedSeries.current.add(String(task.hongguoInfo.series_id));
       setTasks(list);
+      setLiveProgress({});
       setOrderVersion(value => value + 1);
       const ids = new Set(list.map(task => task.id));
       setSelected(previous => new Set([...previous].filter(id => ids.has(id))));
@@ -322,25 +324,62 @@ function DownloadManager({ onNavigate, active = true }) {
     loadSeriesList();
     loadMergeTasks();
     const patches = new Map();
+    const progressOnlyPatches = new Map();
+    const clearLiveIds = new Set();
     let batchTimer = null, fullRefresh = false, reorder = false, seriesDirty = false, queueDirty = false;
     const schedule = () => {
       if (batchTimer !== null) return;
       batchTimer = setTimeout(() => {
         batchTimer = null;
         if (fullRefresh) refresh();
-        else if (patches.size) {
-          const updates = new Map(patches);
-          setTasks(previous => previous.map(task => updates.has(task.id) ? { ...task, ...updates.get(task.id) } : task));
-          if (reorder) setOrderVersion(value => value + 1);
+        else {
+          if (patches.size) {
+            const updates = new Map(patches);
+            setTasks(previous => previous.map(task => updates.has(task.id) ? { ...task, ...updates.get(task.id) } : task));
+            if (reorder) setOrderVersion(value => value + 1);
+          }
+          if (progressOnlyPatches.size || clearLiveIds.size) {
+            const liveUpdates = new Map(progressOnlyPatches);
+            const clears = new Set(clearLiveIds);
+            setLiveProgress(previous => {
+              let changed = false;
+              const next = { ...previous };
+              for (const id of clears) {
+                if (Object.hasOwn(next, id)) {
+                  delete next[id];
+                  changed = true;
+                }
+              }
+              for (const [id, patch] of liveUpdates.entries()) {
+                next[id] = { ...(next[id] || {}), ...patch };
+                changed = true;
+              }
+              return changed ? next : previous;
+            });
+          }
         }
         if (seriesDirty) loadSeriesList(false);
         if (queueDirty) loadQueue();
         patches.clear();
+        progressOnlyPatches.clear();
+        clearLiveIds.clear();
         fullRefresh = reorder = seriesDirty = queueDirty = false;
       }, 200);
     };
     const patchTask = (data, status, affectsOrder = false) => {
       if (!data?.id) return;
+      if (status === 'downloading') {
+        const current = taskIndex.current.get(data.id);
+        const sameQuality = !Object.prototype.hasOwnProperty.call(data, 'actualQuality')
+          || data.actualQuality === current?.actualQuality;
+        if (current?.status === 'downloading' && sameQuality && !affectsOrder) {
+          progressOnlyPatches.set(data.id, { ...progressOnlyPatches.get(data.id), ...data });
+          schedule();
+          return;
+        }
+      }
+      clearLiveIds.add(data.id);
+      progressOnlyPatches.delete(data.id);
       patches.set(data.id, { ...patches.get(data.id), ...data, status });
       reorder ||= affectsOrder || taskIndex.current.get(data.id)?.status !== status;
       schedule();
@@ -373,8 +412,12 @@ function DownloadManager({ onNavigate, active = true }) {
       window.electronAPI.onDownloadStopped((data) => {
         patchTask(data, 'stopped', true);
       }),
-      window.electronAPI.onDownloadQueueChanged(() => {
-        fullRefresh = queueDirty = seriesDirty = true;
+      window.electronAPI.onDownloadQueueChanged((payload) => {
+        if (payload?.queueOnly === true) {
+          queueDirty = true;
+        } else {
+          fullRefresh = queueDirty = seriesDirty = true;
+        }
         schedule();
       }),
       window.electronAPI.onMergeTaskAdded(() => loadMergeTasks()),
@@ -786,8 +829,13 @@ function DownloadManager({ onNavigate, active = true }) {
   const pageCount = Math.max(1, Math.ceil(scopedIds.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleTasks = useMemo(
-    () => scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => taskById.get(id)).filter(Boolean),
-    [scopedIds, currentPage, taskById],
+    () => scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => {
+      const task = taskById.get(id);
+      if (!task) return null;
+      const live = liveProgress[id];
+      return live ? { ...task, ...live } : task;
+    }).filter(Boolean),
+    [scopedIds, currentPage, taskById, liveProgress],
   );
 
   const { activeCount, completedCount, retryingCount, failedTasks } = useMemo(() => {

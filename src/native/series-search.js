@@ -119,6 +119,10 @@ function rankedUnique(results, keyword, familyById = new Map()) {
       if (!existing.description && item.description) existing.description = item.description;
       if ((!existing.tags || !existing.tags.length) && Array.isArray(item.tags) && item.tags.length) existing.tags = item.tags;
       if (item.same_series) existing.same_series = true;
+      if (!existing.upcoming && item.upcoming && !(Number(existing.episode_count) > 0)) existing.upcoming = true;
+      if (!existing.preview_badge && item.preview_badge) existing.preview_badge = item.preview_badge;
+      if (!existing.schedule_text && item.schedule_text) existing.schedule_text = item.schedule_text;
+      if (!existing.schedule_publish_time && item.schedule_publish_time) existing.schedule_publish_time = item.schedule_publish_time;
       continue;
     }
     const copy = { ...item, series_id: id };
@@ -359,6 +363,10 @@ function buildOfficialSeasonResults(series, candidates, direction) {
       current: id === currentId,
       cover: item.cover || '',
       episode_count: Number(item.episode_count || item.total || 0) || 0,
+      ...(item.upcoming ? { upcoming: true } : {}),
+      ...(item.preview_badge ? { preview_badge: item.preview_badge } : {}),
+      ...(item.schedule_text ? { schedule_text: item.schedule_text } : {}),
+      ...(item.schedule_publish_time ? { schedule_publish_time: item.schedule_publish_time } : {}),
     });
   }
   const { seasonById, hasNumberedSeason } = resolveFamilySeasonMap(deduped);
