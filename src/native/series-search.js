@@ -249,7 +249,7 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
   const { primary, secondary } = pickExpansionSeeds(primaryResults, keyword, 3);
   if (!primary.length) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
-  const expandBudget = deadline ? Math.min(deadline, Date.now() + 3500) : Date.now() + 3500;
+  const expandBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
   if (expandBudget - Date.now() < 400) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
   const parsedKeyword = seasonTitle(keyword);
@@ -335,13 +335,23 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
     }
   }
   const errors = [];
+  const addedFromFallback = [];
   for (const query of queries) {
     if (deadline && Date.now() >= deadline) { errors.push('搜索时间预算已用完'); break; }
     try {
       const response = await search(query, { fuzzy: false, deadline });
       if (!response?.success) throw new Error(response?.error || '来源未返回结果');
-      results.push(...(response.results || []));
+      const extraItems = response.results || [];
+      results.push(...extraItems);
+      addedFromFallback.push(...extraItems);
     } catch (error) { errors.push(error.message); }
+  }
+  if (!expandedMatchesQuery && addedFromFallback.length && typeof expandSeasons === 'function') {
+    const fallbackExpanded = await expandResultSeasons(addedFromFallback, kw, expandSeasons, deadline);
+    if (fallbackExpanded.expandedItems.length) results.push(...fallbackExpanded.expandedItems);
+    for (const [id, fam] of fallbackExpanded.familyById.entries()) {
+      if (!familyById.has(id)) familyById.set(id, fam);
+    }
   }
   const supplementError = errors.length ? `补充搜索未完成：${[...new Set(errors)].join('；')}` : '';
   const partialErrors = [primary.error, supplementError].filter(Boolean);

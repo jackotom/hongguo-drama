@@ -1,4 +1,5 @@
 // Registered, signed App search; the caller chooses website/new-release fallback.
+const crypto = require('node:crypto');
 const { signedSearchRequest, signedMetadataRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 
@@ -189,44 +190,87 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
 
 function toSubscribeSearchItem(sub, extra = {}) {
   if (!sub || typeof sub !== 'object') return null;
-  const detail = sub.video_detail && typeof sub.video_detail === 'object' ? sub.video_detail : {};
-  const seriesId = safeIdString(sub.series_id_str ?? sub.item_id_str ?? sub.item_id ?? sub.series_id ?? detail.series_id);
-  const title = cleanTitle(sub.name || sub.title || sub.series_title || sub.series_name || detail.series_title || '');
+  const nested = sub.subscribe_item && typeof sub.subscribe_item === 'object'
+    ? sub.subscribe_item
+    : (sub.subscribe_data && typeof sub.subscribe_data === 'object' ? sub.subscribe_data : {});
+  const detail = sub.video_detail && typeof sub.video_detail === 'object'
+    ? sub.video_detail
+    : (nested.video_detail && typeof nested.video_detail === 'object' ? nested.video_detail : {});
+  const seriesId = safeIdString(
+    sub.series_id_str ?? sub.item_id_str ?? sub.item_id ?? sub.series_id
+    ?? nested.series_id_str ?? nested.item_id_str ?? nested.series_id ?? nested.item_id
+    ?? detail.series_id
+  );
+  const title = cleanTitle(
+    sub.name || sub.title || sub.series_title || sub.series_name
+    || nested.name || nested.title || nested.series_title || detail.series_title || ''
+  );
   if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
   const tags = tagsFromVideo(sub);
+  if (!tags.length) tags.push(...tagsFromVideo(nested));
   let heat = '';
-  if (Array.isArray(sub.sub_title_list)) {
-    for (const entry of sub.sub_title_list) {
+  let scheduleText = cleanTitle(
+    sub.sub_info || sub.expected_rec_text
+    || nested.sub_info || nested.expected_rec_text
+    || detail.sub_info || detail.expected_rec_text || ''
+  );
+  const subTitles = [
+    ...(Array.isArray(sub.sub_title_list) ? sub.sub_title_list : []),
+    ...(Array.isArray(nested.sub_title_list) ? nested.sub_title_list : []),
+  ];
+  for (const entry of subTitles) {
+    const text = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text);
+    if (!text) continue;
+    if (!heat && /预约|热度|在看/.test(text)) {
+      heat = text;
+    } else if (!scheduleText && /上线|定档|开播|敬请期待/.test(text)) {
+      scheduleText = text;
+    } else if (!tags.includes(text) && tags.length < 4) {
+      tags.push(text);
+    }
+  }
+  const publishRaw = Number(
+    sub.schedule_publish_time || sub.expected_publish_time
+    || nested.schedule_publish_time || nested.expected_publish_time
+    || detail.schedule_publish_time || detail.expected_publish_time
+  ) || 0;
+  const schedulePublishTime = publishRaw > 0 && publishRaw < 10_000_000_000 ? publishRaw * 1000 : publishRaw;
+  let previewBadge = cleanTitle(sub.title_left_icon?.text || nested.title_left_icon?.text || detail.title_left_icon?.text || '');
+  if (!previewBadge && Array.isArray(sub.secondary_info_list)) {
+    for (const entry of sub.secondary_info_list) {
       const text = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text);
-      if (!text) continue;
-      if (!heat && /预约|热度|在看/.test(text)) {
-        heat = text;
-      } else if (!tags.includes(text) && tags.length < 4) {
-        tags.push(text);
+      if (text && /预告|即将|敬请期待|待上线|预约/.test(text)) {
+        previewBadge = text;
+        break;
       }
     }
   }
-  const publishRaw = Number(sub.schedule_publish_time || sub.expected_publish_time || detail.schedule_publish_time || detail.expected_publish_time) || 0;
-  const schedulePublishTime = publishRaw > 0 && publishRaw < 10_000_000_000 ? publishRaw * 1000 : publishRaw;
-  const scheduleText = cleanTitle(sub.sub_info || sub.expected_rec_text || detail.sub_info || detail.expected_rec_text || '');
-  const previewBadge = cleanTitle(sub.title_left_icon?.text || detail.title_left_icon?.text || '') || '预告';
+  previewBadge ||= '预告';
+  const rating = ratingOf(sub, nested, detail);
   return {
     series_id: seriesId,
     series_title: title,
-    cover: appCover(sub.cover || sub.series_cover || detail.series_cover),
+    cover: appCover(sub.cover || sub.series_cover || nested.cover || nested.series_cover || detail.series_cover),
     episode_count: 0,
     upcoming: true,
     preview_badge: previewBadge,
     ...(scheduleText ? { schedule_text: scheduleText } : {}),
     ...(schedulePublishTime > 0 ? { schedule_publish_time: schedulePublishTime } : {}),
     ...(tags.length ? { tags } : {}),
-    description: cleanTitle(sub.item_desc || sub.video_desc || sub.intro || detail.series_intro || ''),
+    description: cleanTitle(sub.item_desc || sub.video_desc || sub.intro || nested.item_desc || nested.video_desc || detail.series_intro || ''),
+    ...(rating !== null ? { rating } : {}),
     ...(heat ? { heat } : {}),
     content_type: '1007',
     source: 'hongguo',
     url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,
     ...extra,
   };
+}
+
+function isUpcomingVideoEntry(video) {
+  if (!video || typeof video !== 'object') return false;
+  if (Number(video.content_type) === 1007) return true;
+  return Boolean(video.subscribe_item && typeof video.subscribe_item === 'object' && !(Number(video.episode_cnt ?? video.episode_count) > 0));
 }
 
 function collectUpcomingFromCell(cell, extra = {}) {
@@ -237,9 +281,13 @@ function collectUpcomingFromCell(cell, extra = {}) {
       if (item) out.push(item);
     }
   }
+  if (cell?.subscribe_item && typeof cell.subscribe_item === 'object') {
+    const item = toSubscribeSearchItem(cell.subscribe_item, extra);
+    if (item) out.push(item);
+  }
   if (Array.isArray(cell?.video_data)) {
     for (const video of cell.video_data) {
-      if (Number(video?.content_type) !== 1007) continue;
+      if (!isUpcomingVideoEntry(video)) continue;
       const item = toSubscribeSearchItem(video, extra);
       if (item) out.push(item);
     }
@@ -278,16 +326,21 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
     for (const item of collectUpcomingFromCell(cell)) {
       pushItem(item);
     }
+    if (Array.isArray(cell?.cell_data)) {
+      for (const subCell of cell.cell_data) {
+        for (const item of collectUpcomingFromCell(subCell)) {
+          pushItem(item);
+        }
+      }
+    }
     const lynx = parseLynxCell(cell);
     const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
     const lynxUrl = String(cell?.cell_url || lynx?.cell_url || '');
     const isSeriesCard = lynxName === '系列剧' || lynxUrl.includes('same_ip_same_series_land_page');
     const isAltVersionCard = lynxName === '其他版本' || lynxUrl.includes('same_ip_diff_series_land_page');
     const lynxExtra = isSeriesCard ? { same_series: true } : {};
-    if (Array.isArray(lynx?.subscribe_items)) {
-      for (const sub of lynx.subscribe_items) {
-        pushItem(toSubscribeSearchItem(sub, lynxExtra));
-      }
+    for (const item of collectUpcomingFromCell(lynx, lynxExtra)) {
+      pushItem(item);
     }
     if (Array.isArray(lynx?.cell_data)) {
       for (const subCell of lynx.cell_data) {
@@ -330,6 +383,45 @@ function writeSeriesSeasonsCache(key, value) {
   seriesSeasonsCache.set(key, { at: Date.now(), value });
 }
 
+function extractSeasonsFromBlock(block, pushSeason) {
+  const blockVideos = Array.isArray(block?.video_data) ? block.video_data.filter(playableSeries) : [];
+  const blockShared = blockVideos.length > 1;
+  for (const video of blockVideos) {
+    pushSeason(toSearchItem(video, block, { same_series: true }, { sharedCell: blockShared }));
+  }
+  for (const item of collectUpcomingFromCell(block, { same_series: true })) {
+    pushSeason(item);
+  }
+  const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
+  for (const cell of cells) {
+    const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+    const sharedCell = videos.length > 1;
+    for (const video of videos) {
+      pushSeason(toSearchItem(video, cell, { same_series: true }, { sharedCell }));
+    }
+    for (const item of collectUpcomingFromCell(cell, { same_series: true })) {
+      pushSeason(item);
+    }
+    const lynx = parseLynxCell(cell);
+    for (const item of collectUpcomingFromCell(lynx, { same_series: true })) {
+      pushSeason(item);
+    }
+    if (Array.isArray(lynx?.cell_data)) {
+      for (const subCell of lynx.cell_data) {
+        const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
+        const subShared = subVideos.length > 1;
+        for (const subVideo of subVideos) {
+          pushSeason(toSearchItem(subVideo, subCell, { same_series: true }, { sharedCell: subShared }));
+        }
+        for (const item of collectUpcomingFromCell(subCell, { same_series: true })) {
+          pushSeason(item);
+        }
+      }
+    }
+  }
+  return cells.length + blockVideos.length;
+}
+
 async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, request = defaultRequest, useCache } = {}) {
   const id = safeIdString(seriesId).trim();
   if (!/^\d{6,30}$/.test(id)) return { success: false, results: [], error: '无效的剧集 ID' };
@@ -367,8 +459,17 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
   };
   let pendingEntry = null;
   const run = (async () => {
+    let landPageFailed = false;
     const seen = new Set();
     const results = [];
+    const pushSeason = item => {
+      if (item && !seen.has(item.series_id)) {
+        seen.add(item.series_id);
+        results.push(item);
+        return true;
+      }
+      return false;
+    };
     let offset = 0;
     let sessionId = '';
     let fetchedAnyPage = false;
@@ -387,8 +488,7 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       const payload = await request(signed, budget);
       if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
         if (pageIndex === 0) {
-          recordFailure();
-          return { success: false, results: [], error: '系列剧接口返回异常' };
+          landPageFailed = true;
         }
         break;
       }
@@ -397,49 +497,11 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       const blocks = Array.isArray(payload.data) ? payload.data : [];
       let addedOnPage = 0;
       let totalCells = 0;
-      const pushSeason = item => {
-        if (item && !seen.has(item.series_id)) {
-          seen.add(item.series_id);
-          results.push(item);
-          addedOnPage += 1;
-        }
+      const pushPageSeason = item => {
+        if (pushSeason(item)) addedOnPage += 1;
       };
       for (const block of blocks) {
-        if (Array.isArray(block?.subscribe_items)) {
-          for (const sub of block.subscribe_items) {
-            pushSeason(toSubscribeSearchItem(sub, { same_series: true }));
-          }
-        }
-        const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
-        totalCells += cells.length;
-        for (const cell of cells) {
-          const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
-          const sharedCell = videos.length > 1;
-          for (const video of videos) {
-            pushSeason(toSearchItem(video, cell, { same_series: true }, { sharedCell }));
-          }
-          for (const item of collectUpcomingFromCell(cell, { same_series: true })) {
-            pushSeason(item);
-          }
-          const lynx = parseLynxCell(cell);
-          if (Array.isArray(lynx?.subscribe_items)) {
-            for (const sub of lynx.subscribe_items) {
-              pushSeason(toSubscribeSearchItem(sub, { same_series: true }));
-            }
-          }
-          if (Array.isArray(lynx?.cell_data)) {
-            for (const subCell of lynx.cell_data) {
-              const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
-              const subShared = subVideos.length > 1;
-              for (const subVideo of subVideos) {
-                pushSeason(toSearchItem(subVideo, subCell, { same_series: true }, { sharedCell: subShared }));
-              }
-              for (const item of collectUpcomingFromCell(subCell, { same_series: true })) {
-                pushSeason(item);
-              }
-            }
-          }
-        }
+        totalCells += extractSeasonsFromBlock(block, pushPageSeason);
       }
       const paginationBlock = blocks.find(item => item?.has_more === true) || blocks[0] || null;
       if (paginationBlock?.has_more !== true || totalCells === 0 || addedOnPage === 0) {
@@ -455,8 +517,39 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       if (paginationBlock.session_id) sessionId = String(paginationBlock.session_id);
       if (pageIndex === pageLimit - 1) completed = true;
     }
+    // 部分地区/实验组下 same_ip_same_series_land_page 会省略未上线预告季，
+    // 补查 single_col_same_ip_series（同系列单列元数据）可读取包含 content_type=1007 预告季的完整列表。
+    const needsSingleColSupplement = (!results.some(item => item.upcoming) && (completed || landPageFailed))
+      && budget - Date.now() > 300;
+    if (needsSingleColSupplement) {
+      try {
+        const singleColSigned = signedMetadataRequest(SERIES_PLAN_PATH, {
+          scene: '10',
+          from: 'single_col_same_ip_series',
+          book_id: id,
+          filter_ids: id,
+          user_is_login: '0',
+          session_uuid: crypto.randomUUID(),
+        });
+        const singleColPayload = await request(singleColSigned, budget);
+        if (singleColPayload && typeof singleColPayload === 'object' && Number(singleColPayload.code ?? 0) === 0) {
+          const singleColBlocks = Array.isArray(singleColPayload.data) ? singleColPayload.data : [];
+          for (const block of singleColBlocks) {
+            extractSeasonsFromBlock(block, pushSeason);
+          }
+          if (!fetchedAnyPage) {
+            fetchedAnyPage = true;
+            completed = true;
+            recordSuccess();
+          }
+        }
+      } catch {
+        // 单季剧或网络抖动时安静忽略补查异常，保留主请求结果。
+      }
+    }
     if (!fetchedAnyPage) {
-      return { success: false, results: [], error: '查询同系列季度超时' };
+      if (landPageFailed) recordFailure();
+      return { success: false, results: [], error: landPageFailed ? '系列剧接口返回异常' : '查询同系列季度超时' };
     }
     if (caching && completed) writeSeriesSeasonsCache(id, results);
     return { success: true, results, ...(completed ? {} : { partial: true }) };
