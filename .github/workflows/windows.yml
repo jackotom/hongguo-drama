@@ -189,6 +189,11 @@ jobs:
           $help = (& $exe --help 2>&1 | Out-String)
           if ($LASTEXITCODE -or $help -notmatch '--video') { throw 'Packaged SDK playback helper failed to start' }
           Write-Output 'PASS packaged Windows SDK playback helper present, clean and runnable'
+      - name: Verify Windows portable updater PowerShell 5.1 and CMD scripts
+        shell: pwsh
+        run: |
+          node --test src/native/win-portable-updater.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/cache/save@v4
         if: ${{ !inputs.build_only && steps.app-cache.outputs.cache-hit != 'true' }}
         with:
@@ -236,14 +241,14 @@ jobs:
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $portableZip).Path)
           try {
             $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            $prefix = "$expectedFolder/"
+            $legacyPrefix = "$expectedFolder/"
             if ($entryNames.Count -eq 0) { throw 'Portable directory ZIP is empty' }
-            $outside = @($entryNames | Where-Object { -not $_.StartsWith($prefix) })
-            if ($outside.Count -gt 0) { throw "Portable ZIP contains unexpected top-level entries: $($outside[0])" }
-            foreach ($required in @("$prefix$expectedExe", "${prefix}portable.marker", "${prefix}resources/app.asar", "${prefix}resources/bin/ffmpeg.exe")) {
+            $legacyEntries = @($entryNames | Where-Object { $_.StartsWith($legacyPrefix) })
+            if ($legacyEntries.Count -gt 0) { throw "Portable ZIP should not wrap versioned top-level folder: $($legacyEntries[0])" }
+            foreach ($required in @($expectedExe, 'portable.marker', 'resources/app.asar', 'resources/bin/ffmpeg.exe')) {
               if ($entryNames -notcontains $required) { throw "Portable directory ZIP missing required entry: $required" }
             }
-            $leakedData = @($entryNames | Where-Object { $_ -like "${prefix}data/*" -or $_ -eq "${prefix}data/" -or $_ -eq "${prefix}data" })
+            $leakedData = @($entryNames | Where-Object { $_ -like 'data/*' -or $_ -eq 'data/' -or $_ -eq 'data' })
             if ($leakedData.Count -gt 0) { throw "Portable directory ZIP leaked data entry: $($leakedData[0])" }
             $wrappedSingleExe = @($entryNames | Where-Object { $_ -like "*hongguo-downloader-$version-win-x64.exe" })
             if ($wrappedSingleExe.Count -gt 0) { throw "Portable directory ZIP unexpectedly wrapped single-file portable exe: $($wrappedSingleExe[0])" }

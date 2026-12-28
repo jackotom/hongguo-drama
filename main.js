@@ -108,6 +108,7 @@ const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./s
 const { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
+const { normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
 const { createAnnouncementService } = require('./src/native/app-announcements');
 const { createSourcePackService } = require('./src/native/source-pack');
 const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
@@ -148,7 +149,7 @@ let pendingUpdateOperations = 0;
 let quitCleanup = null;
 let quitReady = false;
 let mergeTempCleanup = null;
-const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'export-danmaku-only', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'prepare-group-movie', 'start-casting', 'save-settings', 'set-boss-key', 'set-mouse-passthrough-key', 'dislike-series', 'save-taste-preferences']);
+const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'export-danmaku-only', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'merge-series-batch', 'transcode-for-playback', 'prepare-online-play', 'prepare-group-movie', 'start-casting', 'save-settings', 'set-boss-key', 'set-mouse-passthrough-key', 'dislike-series', 'save-taste-preferences']);
 const ipcMain = {
   ...createIpcBoundary({
     rawIpcMain,
@@ -356,6 +357,7 @@ function getDefaultSettings() {
     picture_in_picture_mode: 'custom',
     stealth_wake_region: { ...DEFAULT_STEALTH_WAKE_REGION },
     app_updates_enabled: !IS_PREVIEW,
+    app_update_concurrency: 4,
     watch_updates_enabled: true,
     watch_sequels_enabled: true,
     watch_notifications_enabled: false,
@@ -464,10 +466,15 @@ function getCurrentSettings() {
     ? downloadCodec.normalizeMaxConcurrentTranscodes(merged.max_concurrent_transcode)
     : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
   if (typeof downloadCodec !== 'undefined') downloadCodec.setMaxConcurrentTranscodes?.(MAX_CONCURRENT_TRANSCODES);
+  const auc = parseInt(merged.app_update_concurrency, 10);
+  const appUpdateConcurrency = typeof normalizeUpdateConcurrency === 'function'
+    ? normalizeUpdateConcurrency(merged.app_update_concurrency)
+    : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   return normalizeProxySettings({
     ...merged,
     max_concurrent: MAX_CONCURRENT_DOWNLOADS,
     max_concurrent_transcode: MAX_CONCURRENT_TRANSCODES,
+    app_update_concurrency: appUpdateConcurrency,
   });
 }
 
@@ -3754,9 +3761,28 @@ ipcMain.handle('inspect-merge-series', async (_event, seriesId) => {
   }
 });
 
-ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
+let batchMergeState = {
+  running: false,
+  cancelled: false,
+  total: 0,
+  done: 0,
+  succeeded: 0,
+  failed: 0,
+  currentSeriesId: '',
+  currentSeriesTitle: '',
+  currentTaskId: '',
+};
+
+function emitBatchMergeProgress() {
+  sendToRenderer('merge-batch-progress', { ...batchMergeState });
+}
+
+async function startSingleSeriesMerge(seriesId, outputName, options, { allowFromBatch = false } = {}) {
   try {
     if (mergeTempCleanup) await mergeTempCleanup;
+    if (!allowFromBatch && batchMergeState.running) {
+      return { success: false, error: '批量合并队列正在运行，请等待完成或先取消' };
+    }
     const sid = String(seriesId);
     const entry = seriesRegistry.find(s => String(s.series_id) === sid);
     const seriesTitle = entry?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === sid)?.hongguoInfo.series_title || '未命名短剧';
@@ -3866,10 +3892,140 @@ ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
           danmakuMergedCount: task.danmakuMergedCount || 0, danmakuOutput: task.danmakuOutput || '', danmakuWarning: task.danmakuWarning || '',
         });
       }
-    })().catch(error => console.error('[Merge] 任务通知失败:', error.message)).finally(() => mergeRuns.delete(id));
+      return task.status;
+    })().catch(error => {
+      console.error('[Merge] 任务通知失败:', error.message);
+      return 'failed';
+    }).finally(() => mergeRuns.delete(id));
     mergeRuns.set(id, run);
-    return { success: true, id, output, outputName: task.outputName, count: ordered.length, totalBytes, totalDuration: 0, codecWarning: '' };
+    return {
+      success: true,
+      id,
+      output,
+      outputName: task.outputName,
+      count: ordered.length,
+      totalBytes,
+      totalDuration: 0,
+      codecWarning: '',
+      runPromise: run,
+    };
   } catch (error) { return { success: false, error: error.message }; }
+}
+
+ipcMain.handle('merge-series', async (event, seriesId, outputName, options) => {
+  const result = await startSingleSeriesMerge(seriesId, outputName, options);
+  if (!result.success) return result;
+  const { runPromise: _ignore, ...publicResult } = result;
+  return publicResult;
+});
+
+ipcMain.handle('get-merge-batch-status', async () => ({ ...batchMergeState }));
+
+ipcMain.handle('cancel-merge-batch', async () => {
+  if (!batchMergeState.running) return { success: true, cancelled: false };
+  batchMergeState.cancelled = true;
+  if (batchMergeState.currentTaskId) {
+    const runningTask = mergeTasks.find(m => m.id === batchMergeState.currentTaskId && m.status === 'running');
+    if (runningTask) {
+      runningTask.cancelled = true;
+      require('./src/native/merge-runner').stopMergeChildren(runningTask);
+    }
+  }
+  emitBatchMergeProgress();
+  return { success: true, cancelled: true };
+});
+
+ipcMain.handle('merge-series-batch', async (_event, seriesIds, options = {}) => {
+  try {
+    if (mergeTempCleanup) await mergeTempCleanup;
+    if (batchMergeState.running || mergeTasks.some(t => t.status === 'running')) {
+      return { success: false, error: '已有合并任务正在运行，请等待完成或先取消' };
+    }
+    const ffmpegPath = resolveFfmpeg('ffmpeg'), ffprobePath = resolveFfmpeg('ffprobe');
+    if (!ffmpegPath || !ffprobePath) return { success: false, error: '未找到完整 FFmpeg 工具，无法检查并合并分集' };
+
+    const downloadedSeries = visibleSeries().filter(series => (
+      collectSeriesEpisodeFiles(series.series_id, series.series_title).ordered.length > 0
+    ));
+    const requestedIds = Array.isArray(seriesIds) && seriesIds.length > 0
+      ? [...new Set(seriesIds.map(id => String(id || '').trim()).filter(Boolean))]
+      : downloadedSeries.map(series => String(series.series_id));
+    const byId = new Map(downloadedSeries.map(series => [String(series.series_id), series]));
+    const queue = requestedIds
+      .map(id => {
+        const matched = byId.get(id) || seriesRegistry.find(s => String(s.series_id) === id);
+        const title = matched?.series_title || downloadTasks.find(t => String(t.hongguoInfo?.series_id) === id)?.hongguoInfo?.series_title || '未命名短剧';
+        const { ordered } = collectSeriesEpisodeFiles(id, title);
+        return ordered.length > 0 ? { seriesId: id, seriesTitle: title, count: ordered.length } : null;
+      })
+      .filter(Boolean);
+
+    if (!queue.length) {
+      return { success: false, error: '没有找到可合并的已下载短剧' };
+    }
+
+    batchMergeState = {
+      running: true,
+      cancelled: false,
+      total: queue.length,
+      done: 0,
+      succeeded: 0,
+      failed: 0,
+      currentSeriesId: queue[0].seriesId,
+      currentSeriesTitle: queue[0].seriesTitle,
+      currentTaskId: '',
+    };
+    emitBatchMergeProgress();
+
+    (async () => {
+      try {
+        for (const item of queue) {
+          if (batchMergeState.cancelled) break;
+          batchMergeState.currentSeriesId = item.seriesId;
+          batchMergeState.currentSeriesTitle = item.seriesTitle;
+          batchMergeState.currentTaskId = '';
+          emitBatchMergeProgress();
+
+          const res = await startSingleSeriesMerge(item.seriesId, '', options, { allowFromBatch: true });
+          if (!res.success) {
+            batchMergeState.failed += 1;
+            batchMergeState.done += 1;
+            sendToRenderer('merge-failed', {
+              id: `batch_skip_${item.seriesId}`,
+              error: `《${item.seriesTitle}》${res.error || '无法开始合并'}`,
+            });
+            emitBatchMergeProgress();
+            continue;
+          }
+          batchMergeState.currentTaskId = res.id;
+          emitBatchMergeProgress();
+          const finalStatus = await res.runPromise;
+          if (finalStatus === 'completed') batchMergeState.succeeded += 1;
+          else batchMergeState.failed += 1;
+          batchMergeState.done += 1;
+          batchMergeState.currentTaskId = '';
+          emitBatchMergeProgress();
+        }
+      } finally {
+        batchMergeState = {
+          ...batchMergeState,
+          running: false,
+          currentSeriesId: '',
+          currentSeriesTitle: '',
+          currentTaskId: '',
+        };
+        emitBatchMergeProgress();
+      }
+    })().catch(error => console.error('[MergeBatch] 批量合并队列异常:', error.message));
+
+    return {
+      success: true,
+      total: queue.length,
+      seriesTitles: queue.map(item => item.seriesTitle),
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle('cancel-merge', async (event, id) => {
@@ -5550,15 +5706,18 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
       checkCancelled();
       const notice = conversionNotice({ fastConversion, encoder, hardwareFallbackReason });
       if (notice) reportProgress({ seriesId: String(seriesId), vidIndex: Number(vidIndex), percent: 0, notice });
-      // 2) 转码（硬件编码器用各自推荐的参数；后台静默预转限制 CPU 线程避免抢占当前播放）
+      // 2) 转码（硬件编码器用各自推荐的参数；前后台软件解码/编码均限制 CPU 线程并降低子进程优先级，避免占满全核卡死整机）
+      const os = require('os');
       const backgroundOnly = !hasForegroundCompatRequest(job);
+      const cpuCount = os.cpus?.()?.length || 4;
+      const compatSwThreads = backgroundOnly ? 2 : Math.min(4, Math.max(2, Math.floor(cpuCount / 2)));
       const encArgs = fastConversion && encoder !== 'libx264'
         ? hardwareEncoding.hardwareEncoderArgs(encoder)
         : encoder === 'libx264'
         ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-profile:v', 'high', '-level', '4.2',
-          ...(backgroundOnly ? ['-threads:v', '2', '-x264-params', 'lookahead_threads=1'] : [])]
+          '-threads:v', String(compatSwThreads), '-x264-params', 'lookahead_threads=1']
         : encoder === 'libopenh264'
-        ? ['-c:v', 'libopenh264', '-b:v', '4M', '-profile:v', 'main', ...(backgroundOnly ? ['-threads:v', '2'] : [])]
+        ? ['-c:v', 'libopenh264', '-b:v', '4M', '-profile:v', 'main', '-threads:v', String(compatSwThreads)]
         : encoder === 'h264_videotoolbox'
         ? ['-c:v', 'h264_videotoolbox', '-b:v', '6M', '-pix_fmt', 'yuv420p']
         : encoder === 'h264_nvenc'
@@ -5578,7 +5737,9 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
         : [];
       const pixFmtArgs = encArgs.includes('-pix_fmt') || encoder === 'h264_vaapi' ? [] : ['-pix_fmt', 'yuv420p'];
       const args = [
-        '-y', '-hide_banner', '-protocol_whitelist', 'file,pipe', ...prefixArgs, '-i', inputPath,
+        '-y', '-hide_banner', '-protocol_whitelist', 'file,pipe',
+        '-filter_threads', '1', '-threads:v', String(compatSwThreads),
+        ...prefixArgs, '-i', inputPath,
         ...encArgs,
         ...pixFmtArgs,
         '-c:a', 'aac', '-b:a', '128k',
@@ -5587,10 +5748,13 @@ async function transcodeForPlayback(payload, job = { controller: new AbortContro
         '-f', 'mp4', tmpOut,
       ];
 
-      console.log(`[Compat] 转码 第${vidIndex}集  编码器=${encoder}  时长=${duration.toFixed(0)}s`);
+      console.log(`[Compat] 转码 第${vidIndex}集  编码器=${encoder}  线程=${compatSwThreads}  时长=${duration.toFixed(0)}s`);
       let stderrTail = '';
       const code = await new Promise((resolve) => {
         const child = spawn(ffmpegPath, args, { windowsHide: true, env: localMediaEnv(process.env, ffmpegPath) });
+        if (child.pid && typeof os.setPriority === 'function' && os.constants?.priority?.PRIORITY_BELOW_NORMAL != null) {
+          try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) {}
+        }
         let killTimer;
         const abort = () => {
           try { child.kill('SIGTERM'); } catch (_) {}
@@ -6446,7 +6610,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'pure_watch_mode', 'tray_enabled', 'mouse_passthrough_key', 'auto_next_season', 'taste_prefer_tags', 'taste_block_tags', 'disliked_series_ids', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'playback_disabled_sources', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'app_update_concurrency', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -6480,6 +6644,12 @@ function applyEditableSettings(current, incoming) {
     merged.max_concurrent_transcode = typeof downloadCodec !== 'undefined' && typeof downloadCodec.normalizeMaxConcurrentTranscodes === 'function'
       ? downloadCodec.normalizeMaxConcurrentTranscodes(source.max_concurrent_transcode)
       : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'app_update_concurrency')) {
+    const auc = parseInt(source.app_update_concurrency, 10);
+    merged.app_update_concurrency = typeof normalizeUpdateConcurrency === 'function'
+      ? normalizeUpdateConcurrency(source.app_update_concurrency)
+      : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'download_encoder')) {
     const rawEncoder = source.download_encoder == null || source.download_encoder === ''

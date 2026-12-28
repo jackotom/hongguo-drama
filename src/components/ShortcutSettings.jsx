@@ -32,7 +32,7 @@ export default function ShortcutSettings({ active = true }) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRecording(null); setError(''); return; }
     if (event.key === 'Shift') return;
     const key = shortcutKey(event);
-    if (!key) { if (event.key === 'Enter') event.preventDefault(); setError('请选择字母、数字、方向键或空格；可加 Shift（Shift + 空格保留给输入法）'); return; }
+    if (!key) { if (event.key === 'Enter') event.preventDefault(); setError('请选择字母、数字、方向键、空格或常用符号键（-、=、[、]、,、.、小键盘 +/-）；可加 Shift（Shift + 空格保留给输入法）'); return; }
     event.preventDefault(); event.stopPropagation();
     capturedKey.current = event.code || event.key;
     const next = { ...readShortcuts(), [action.id]: key };

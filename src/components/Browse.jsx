@@ -8,6 +8,7 @@ import { Film, RefreshCw, ExternalLink, Download, Play, Check, X, Search } from 
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { applyTasteFilter } from './tasteFilter.mjs';
+import SeriesQuickActions from './SeriesQuickActions';
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
@@ -755,6 +756,28 @@ function Browse({ onNavigate, active = true }) {
                   </div>
                 )}
               </button>
+              {!mobile && (
+                <div className="browse-card-quick-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={openingId === item.series_id}
+                    onClick={() => openSeries(item, false)}
+                  >
+                    {t("查看")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={openingId === item.series_id}
+                    onClick={() => openSeries(item, true)}
+                    aria-label={t(`播放：${item.series_title}`)}
+                  >
+                    <Play size={13} />
+                    {t(openingId === item.series_id ? '打开中…' : '播放')}
+                  </button>
+                </div>
+              )}
               {mobile && <button className="mobile-drama-details" aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => openSeries(item, false)}>{t(openingId === item.series_id ? '正在打开…' : '详情与下载')}</button>}
               </div>
             );
@@ -813,6 +836,17 @@ function Browse({ onNavigate, active = true }) {
                     <div className="browse-drawer-meta">
                       <div className="browse-drawer-count">
                         {t(mediaSourceLabel(detail.series_id, mediaSources))}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}</div>
+                      <SeriesQuickActions
+                        seriesId={detail.series_id}
+                        title={detail.series_title}
+                        cover={detail.cover}
+                        upcoming={detail.upcoming === true || detail.total === 0 || !detail.episodes?.length}
+                        showLocalFavorite
+                        showAccountFollow
+                        showAccountReserve={detail.upcoming === true || detail.total === 0 || !detail.episodes?.length}
+                        className="browse-drawer-quick-actions"
+                        onFeedback={(text, type) => showToast(text, type)}
+                      />
                       {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}

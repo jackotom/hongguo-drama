@@ -258,6 +258,32 @@
   overflow-wrap: anywhere;
 }
 
+.merge-batch-banner {
+  margin-bottom: 12px;
+}
+
+.batch-merge-pick-bar {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.batch-merge-series-list {
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batch-merge-series-item {
+  margin: 0;
+}
+
 /* 删除确认里的勾选项 */
 .dm-confirm-check {
   display: flex;

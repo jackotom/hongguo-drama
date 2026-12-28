@@ -1,6 +1,7 @@
 import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary, publicDateKey } from '../localLibrary';
+import SeriesQuickActions from './SeriesQuickActions';
 import './CommunityPanel.css';
 
 const count = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value.toLocaleString(getLanguage()) : '暂无数据';
@@ -329,6 +330,16 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, chil
           <span className="community-heart" aria-hidden="true">{officialLiked ? '♥' : '♡'}</span>{t(officialLiked ? '已赞（账号）' : '点赞（账号）')}
         </button>}
         <button type="button" className={`btn ${favorite ? 'community-favorited' : 'btn-outline'}`} aria-pressed={favorite} onClick={() => setLibrary(saveLocalSeries({ id, title, cover, favorite: !favorite }))}>{t(favorite ? '已收藏到本机' : '收藏到本机')}</button>
+        <SeriesQuickActions
+          seriesId={id}
+          title={title}
+          cover={cover}
+          showLocalFavorite={false}
+          showAccountFollow
+          showAccountReserve={false}
+          size="md"
+          onFeedback={(text) => setShareStatus(text)}
+        />
         <button type="button" className={`btn community-episode-like ${episodeLiked ? 'community-favorited' : 'btn-outline'}`} aria-pressed={episodeLiked} disabled={!episodeId} onClick={() => {
           if (!currentEpisodeId) return;
           const next = episodeLiked ? likedEpisodeIds.filter(value => value !== currentEpisodeId) : [...likedEpisodeIds, currentEpisodeId];

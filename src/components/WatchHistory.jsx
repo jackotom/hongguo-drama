@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Play, RefreshCw, Clock, Search, X } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
+import SeriesDetailDrawer from './SeriesDetailDrawer';
 
 const PREFERENCES_KEY = 'hongguo:watch-history-preferences';
 
@@ -14,6 +15,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
   const [checkingRow, setCheckingRow] = useState('');
   const [opening, setOpening] = useState('');
   const [removing, setRemoving] = useState('');
+  const [detailSeries, setDetailSeries] = useState(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [expanded, setExpanded] = useState({});
@@ -341,6 +343,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
           <RefreshCw size={14} className={checkingRow === row.series_id ? 'spin' : ''} />{t(checkingRow === row.series_id ? '检测中…' : '检测')}
         </button>
         <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>
+        <button type="button" className="btn btn-outline btn-sm" disabled={!!opening || !!removing} aria-label={t(`查看《${row.series_title}》详情`)} onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '' })}>{t("详情")}</button>
         </div>
       </div>
       </div>
@@ -353,5 +356,14 @@ export default function WatchHistory({ active = true, onNavigate }) {
       {row.lastSequelCheckError && <p className="history-check-error">{t("续作检查未完成：")}{t(row.lastSequelCheckError)}</p>}
       {!row.lastEpisodeCheckError && !row.lastSequelCheckError && row.lastCheckError && <p className="history-check-error">{t("更新检查未完成：")}{t(row.lastCheckError)}</p>}
     </li>; })}</ul>)}
+    <SeriesDetailDrawer
+      series={detailSeries}
+      onClose={() => setDetailSeries(null)}
+      onNavigate={onNavigate}
+      onToast={(text, type) => {
+        if (type === 'error') setError(text);
+        else setStatus(text);
+      }}
+    />
   </section>;
 }

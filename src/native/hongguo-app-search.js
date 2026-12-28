@@ -112,7 +112,7 @@ async function defaultRequest(signed, deadline) {
   try {
     return await requestJson(
       signed.url,
-      { method: 'GET', headers: signed.headers, preserveLargeIntegerFields: ['series_id', 'album_id', 'book_id'] },
+      { method: 'GET', headers: signed.headers, preserveLargeIntegerFields: ['series_id', 'album_id', 'book_id', 'item_id'] },
       deadline,
       AbortSignal.timeout(remaining)
     );
@@ -187,6 +187,47 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
   };
 }
 
+function toSubscribeSearchItem(sub, extra = {}) {
+  if (!sub || typeof sub !== 'object') return null;
+  const seriesId = safeIdString(sub.item_id_str ?? sub.item_id ?? sub.series_id);
+  const title = cleanTitle(sub.name || sub.title || sub.series_title || '');
+  if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
+  const tags = tagsFromVideo(sub);
+  let heat = '';
+  if (Array.isArray(sub.sub_title_list)) {
+    for (const entry of sub.sub_title_list) {
+      const text = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text);
+      if (!text) continue;
+      if (!heat && /预约|热度|在看/.test(text)) {
+        heat = text;
+      } else if (!tags.includes(text) && tags.length < 4) {
+        tags.push(text);
+      }
+    }
+  }
+  const publishRaw = Number(sub.schedule_publish_time || sub.expected_publish_time) || 0;
+  const schedulePublishTime = publishRaw > 0 && publishRaw < 10_000_000_000 ? publishRaw * 1000 : publishRaw;
+  const scheduleText = cleanTitle(sub.sub_info || sub.expected_rec_text || '');
+  const previewBadge = cleanTitle(sub.title_left_icon?.text || '') || '预告';
+  return {
+    series_id: seriesId,
+    series_title: title,
+    cover: appCover(sub.cover),
+    episode_count: 0,
+    upcoming: true,
+    preview_badge: previewBadge,
+    ...(scheduleText ? { schedule_text: scheduleText } : {}),
+    ...(schedulePublishTime > 0 ? { schedule_publish_time: schedulePublishTime } : {}),
+    ...(tags.length ? { tags } : {}),
+    description: cleanTitle(sub.item_desc || sub.video_desc || sub.intro || ''),
+    ...(heat ? { heat } : {}),
+    content_type: '1007',
+    source: 'hongguo',
+    url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,
+    ...extra,
+  };
+}
+
 function parseLynxCell(cell) {
   if (!cell?.lynx_data) return null;
   if (typeof cell.lynx_data === 'object') return cell.lynx_data;
@@ -215,6 +256,11 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
     for (const video of videos) {
       pushItem(toSearchItem(video, cell, {}, { sharedCell }));
     }
+    if (Array.isArray(cell?.subscribe_items)) {
+      for (const sub of cell.subscribe_items) {
+        pushItem(toSubscribeSearchItem(sub));
+      }
+    }
     const lynx = parseLynxCell(cell);
     const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
     const lynxUrl = String(cell?.cell_url || lynx?.cell_url || '');
@@ -226,6 +272,11 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
         const subShared = subVideos.length > 1;
         for (const subVideo of subVideos) {
           pushItem(toSearchItem(subVideo, subCell, isSeriesCard ? { same_series: true } : {}, { sharedCell: subShared }));
+        }
+        if (Array.isArray(subCell?.subscribe_items)) {
+          for (const sub of subCell.subscribe_items) {
+            pushItem(toSubscribeSearchItem(sub, isSeriesCard ? { same_series: true } : {}));
+          }
         }
       }
     }

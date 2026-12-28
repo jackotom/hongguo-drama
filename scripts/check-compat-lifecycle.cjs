@@ -144,6 +144,11 @@ async function check(name, fn) { try { await fn(); console.log('PASS ' + name); 
     assert.equal(result.success, true, 'hardware failure should retry in software');
     assert.equal(result.encoder, 'libx264'); assert.equal(h.children.length, 2);
     assert.deepEqual(h.children.map(child => child.args[child.args.indexOf('-c:v') + 1]), ['h264_videotoolbox', 'libx264']);
+    const swArgs = h.children[1].args;
+    assert.ok(swArgs.includes('-filter_threads'), 'compat transcode must bound filter_threads');
+    assert.ok(swArgs.indexOf('-threads:v') >= 0 && swArgs.indexOf('-threads:v') < swArgs.indexOf('-i'), 'compat decoder must bound -threads:v');
+    assert.ok(swArgs.lastIndexOf('-threads:v') > swArgs.indexOf('-i'), 'foreground libx264 must bound -threads:v');
+    assert.ok(swArgs.includes('-x264-params'), 'foreground libx264 must bound lookahead_threads');
     assert.deepEqual(
       fs.readdirSync(h.context.getCompatDir()).filter(name => name.endsWith('.mp4')),
       [path.basename(h.context.compatPathFor('xifan:S', 1))],

@@ -170,8 +170,18 @@ function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
   });
   await test('settings emits one check event and disables it for unsaved opt-out', async () => {
     let checks = 0, events = 0;
-    const ui = mount({ checkAppUpdate: async () => { checks++; return { enabled: true, release }; } }, 'Settings'); await ui.flush();
+    const saved = [];
+    const ui = mount({
+      checkAppUpdate: async () => { checks++; return { enabled: true, release }; },
+      getSettings: async () => ({ app_updates_enabled: true, app_update_concurrency: 4 }),
+      saveSettings: async (patch) => { saved.push(patch); return { success: true }; },
+    }, 'Settings'); await ui.flush();
     ui.events.set('hongguo-check-app-update', () => { events++; }); assert.ok(ui.button('检查更新')); ui.button('检查更新').props.onClick(); assert.equal(events, 1); assert.equal(checks, 0);
+    const concurrencySelect = ui.find(n => n.props['aria-label'] === '更新下载并发线程');
+    assert.ok(concurrencySelect, 'update concurrency selector must render inside update section');
+    assert.equal(concurrencySelect.props.value, 4);
+    await concurrencySelect.props.onChange({ target: { value: '6' } }); await ui.flush();
+    assert.equal(saved.at(-1)?.app_update_concurrency, 6);
     ui.find(n => n.props['aria-label'] === '自动检测更新').props.onChange({ target: { checked: false } }); await ui.flush(); assert.equal(ui.button('检查更新').props.disabled, true); ui.unmount();
   });
   await test('official download button opens website alongside release page fallback', async () => {

@@ -14,7 +14,7 @@ import './AccountManagement.css';
  * 官方「我的 → 收藏」（红果账号云端书架 + 官方收藏夹）。
  * 独立组件，供「收藏与上新」页嵌入；与本机收藏（localLibrary）是两套数据。
  */
-export default function OfficialFavorites({ active = true, onCountChange, onNavigate }) {
+export default function OfficialFavorites({ active = true, onCountChange, onNavigate, onOpenDetail }) {
   useLanguage();
   const [account, setAccount] = useState(null);
   const [favorites, setFavorites] = useState([]);
@@ -340,6 +340,13 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
         <button type="button" className="btn btn-outline btn-sm official-favorite-remove" disabled={!!busyRow} onClick={() => removeFavorite(row)}>
           <X size={14} />{t(busyRow === row.series_id ? '处理中…' : '取消收藏')}
         </button>
+        {onOpenDetail && (
+          <button type="button" className="btn btn-outline btn-sm" disabled={!!busyRow}
+            aria-label={t(`查看《${row.series_title}》详情`)}
+            onClick={() => onOpenDetail({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '' })}>
+            {t("详情")}
+          </button>
+        )}
       </div>
     </li>;
   };

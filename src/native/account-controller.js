@@ -219,7 +219,7 @@ function createAccountController({
       await current.ensureRestored?.();
       return current.setProgressSync(accountId, enabled);
     }));
-  ipcMain.handle('upload-local-history', (_event, accountId) =>
+  ipcMain.handle('upload-local-history', (_event, accountId, options) =>
     action(async current => {
       const registry = getSeriesRegistry();
       const byId = new Map(registry.map(item => [String(item.series_id), item]));
@@ -243,7 +243,10 @@ function createAccountController({
           updatedAt: Number(row.updatedAt) || 0,
         });
       }
-      return current.uploadLocalHistory(String(accountId || ''), items);
+      const favoriteIds = Array.isArray(options?.favoriteIds) ? options.favoriteIds : undefined;
+      return favoriteIds
+        ? current.uploadLocalHistory(String(accountId || ''), items, { favoriteIds })
+        : current.uploadLocalHistory(String(accountId || ''), items);
     }));
   ipcMain.handle('get-account-history', async (_event, options) => action(current => current.history({ refresh: options?.refresh === true })));
   ipcMain.handle('delete-account-history', async (_event, seriesIds) => action(current => current.deleteHistory(seriesIds)));

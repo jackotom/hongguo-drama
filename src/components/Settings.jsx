@@ -112,6 +112,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     download_allow_lower_quality: true,
     fast_conversion: false,
     max_concurrent_transcode: 1,
+    app_update_concurrency: 4,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     pure_watch_mode: false,
@@ -453,7 +454,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     setSaveError('');
     try {
       // Submit only edited fields; the main process merges newer playback options.
-      const editable = ['root', 'name_format', 'download_quality', 'download_codec', 'download_encoder', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+      const editable = ['root', 'name_format', 'download_quality', 'download_codec', 'download_encoder', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled', 'app_update_concurrency'];
       const submitted = {};
       for (const key of editable) {
         if (!Object.hasOwn(next, key)) continue;
@@ -943,6 +944,26 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         <div className="settings-group">
           <span className="settings-label">{t("检测更新")}</span>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("自动检测更新")} checked={settings.app_updates_enabled !== false} onChange={event => update('app_updates_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("自动检测更新")}<em>{t("启动时及运行期间每 6 小时检查正式新版。保存后生效；下载和重启安装都由你点击确认。")}</em></span></label>
+          <div className="update-concurrency-field">
+            <div className="update-concurrency-row">
+              <div className="update-concurrency-info">
+                <label className="update-concurrency-label" htmlFor="app-update-concurrency">{t("更新下载并发线程")}</label>
+                <span className="settings-hint">{t("应用内更新分块并发数（切换立即生效，默认 4 线程；不支持分块时自动回退单连接）。")}</span>
+              </div>
+              <select
+                id="app-update-concurrency"
+                className="input-field select-field update-concurrency-select"
+                aria-label={t("更新下载并发线程")}
+                value={settings.app_update_concurrency || 4}
+                disabled={instantSwitchSaving.app_update_concurrency}
+                onChange={(e) => saveInstantField('app_update_concurrency', parseInt(e.target.value, 10), '更新并发线程数保存失败')}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>{n === 1 ? t("1 线程（单连接）") : `${n}${t(" 线程并发")}`}</option>
+                ))}
+              </select>
+            </div>
+          </div>
           <button type="button" className="btn btn-outline" disabled={settings.app_updates_enabled === false} onClick={() => window.dispatchEvent(new CustomEvent('hongguo-check-app-update'))}><RefreshCw size={15} />{t("检查更新")}</button>
           <p className="settings-hint">{t("可重新打开已关闭的更新提醒、查看下载进度或安装已下载的新版。关闭检测后需重新开启并保存。")}</p>
         </div>

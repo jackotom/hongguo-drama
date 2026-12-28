@@ -325,14 +325,32 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     }
   };
 
-  // 选中某部剧 -> 拉取完整分集 -> 交给下载页
+  // 选中某部剧 -> 拉取完整分集 -> 交给下载页（未上线预告剧集直接进入详情页以支持收藏/追更/预约）
   const pick = async (item, viewDetails = false) => {
     const request = ++requestVersion.current;
     pendingSearch.current = null;
     setLoading(false);
     setPickingId(item.series_id);
     setError('');
+    const buildUpcomingFallback = () => ({
+      series_id: String(item.series_id),
+      series_title: item.series_title,
+      cover: item.cover || '',
+      description: [item.description, item.intro, item.series_intro]
+        .find(value => typeof value === 'string' && value.trim())?.trim() || '',
+      total: 0,
+      episodes: [],
+      upcoming: true,
+      preview_badge: item.preview_badge || '预告',
+      schedule_text: item.schedule_text || '',
+      schedule_publish_time: item.schedule_publish_time || 0,
+      source: item.source || 'hongguo',
+    });
     try {
+      if (item.upcoming === true) {
+        await (viewDetails ? onViewSeries : onSelectSeries)(buildUpcomingFallback());
+        return;
+      }
       const res = await window.electronAPI.searchResolve(item.series_id, { contentType: item.content_type });
       if (request !== requestVersion.current) return;
       if (res && res.success && res.data) {
@@ -553,7 +571,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                       <>
                         <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
                     ) : (
-                      <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{t(item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
+                      <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.upcoming && <span className="badge-preview">{t(item.preview_badge || '预告')}</span>}{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{item.upcoming && item.schedule_text ? <span className="search-schedule-text">{t(item.schedule_text)}</span> : null}{t(item.upcoming ? '查看剧集' : item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
                     )}
                   </div>
                 </div>

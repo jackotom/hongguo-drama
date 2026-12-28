@@ -2,9 +2,10 @@ import { t, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import OfficialFavorites from './OfficialFavorites';
+import SeriesDetailDrawer from './SeriesDetailDrawer';
 import './ReleaseCalendar.css';
 
-export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', active = true, embedded = false }) {
+export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, opening = '', active = true, embedded = false }) {
   useLanguage();
   // 三种来源并列筛选：全部已浏览（本机）/ 本机收藏 / 官方收藏（红果账号云端）。
   const [filter, setFilter] = useState('all');
@@ -15,6 +16,8 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
   const [reservedIds, setReservedIds] = useState(() => new Set());
   const [reserveNotice, setReserveNotice] = useState('');
   const [reserveBusyId, setReserveBusyId] = useState('');
+  const [detailSeries, setDetailSeries] = useState(null);
+  const openDetail = onOpenDetail || setDetailSeries;
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
   useEffect(() => {
     if (!active || !window.electronAPI?.getAccountReservations) return undefined;
@@ -90,6 +93,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
       <button type="button" className="btn btn-sm btn-outline" aria-label={t(`${item.favorite ? '取消收藏' : '收藏'}《${item.title}》`)} aria-pressed={item.favorite} onClick={() => setLibrary(saveLocalSeries({ id: item.id, title: item.title, favorite: !item.favorite }))}>{t(item.favorite ? '已收藏' : '收藏')}</button>
       <button type="button" className="btn btn-sm btn-outline" aria-label={t(`移除《${item.title}》`)} title={t("仅移除本机收藏与日历记录，不删除视频文件")} onClick={() => setLibrary(removeLocalSeries(item.id))}>{t("移除")}</button>
       <button type="button" className="btn btn-sm" disabled={!onPlay || !!opening || !active} aria-label={t(`播放《${item.title}》`)} onClick={() => onPlay?.({ seriesId: item.id, title: item.title })}>{t(opening === item.id ? '打开中…' : '播放')}</button>
+      <button type="button" className="btn btn-sm btn-outline" disabled={!active} aria-label={t(`查看《${item.title}》详情`)} onClick={() => openDetail({ series_id: item.id, series_title: item.title, cover: item.cover || '' })}>{t("详情")}</button>
     </div>
   </li>;
 
@@ -105,7 +109,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
     </div>
     {/* 官方收藏常驻挂载：页面激活即预加载并回传数量，其它筛选下隐藏，避免“先显示 0 再跳变”。 */}
     <div style={{ display: filter === 'official' ? undefined : 'none' }}>
-      <OfficialFavorites active={active} onCountChange={setOfficialCount} onNavigate={onNavigate} />
+      <OfficialFavorites active={active} onCountChange={setOfficialCount} onNavigate={onNavigate} onOpenDetail={openDetail} />
     </div>
     {filter !== 'official' && <>
         <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{dated.length > 0 ? ` · ${dated[dated.length - 1].date} 至 ${dated[0].date}` : ''}{t("。按北京时间显示，不是完整上新排期。")}</p>
@@ -115,5 +119,13 @@ export default function ReleaseCalendar({ onPlay, onNavigate, opening = '', acti
         {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul>{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}
         {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><p>{t("这些剧集已保存在本机，但服务尚未返回首次公开日期。")}</p><ul>{undated.map(row)}</ul></section>}
       </>}
+    {!onOpenDetail && (
+      <SeriesDetailDrawer
+        series={detailSeries}
+        onClose={() => setDetailSeries(null)}
+        onNavigate={onNavigate}
+        onToast={(text) => setReserveNotice(text)}
+      />
+    )}
   </section>;
 }

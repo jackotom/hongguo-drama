@@ -1,7 +1,12 @@
 /**
  * IPC handlers for in-app update checking, downloading, cancellation, and installation.
  */
-const { DOWNLOAD_PAGE_URL } = require('./app-update');
+const {
+  DOWNLOAD_PAGE_URL,
+  R2_LATEST_MANIFEST_URL,
+  R2_MIRROR_ORIGIN,
+  extractDownloadPageVersion,
+} = require('./app-update');
 function registerAppUpdateIpc({
   ipcMain,
   app,
@@ -92,6 +97,7 @@ function registerAppUpdateIpc({
           ppid: proc.ppid,
           platform: proc.platform,
           quitApp: () => app.quit(),
+          getConcurrency: () => getCurrentSettings().app_update_concurrency,
         });
         setAppUpdateInstallerRef(installer);
         return installer;
@@ -118,6 +124,7 @@ function registerAppUpdateIpc({
         installBlocker: getInstallBlocker,
         emit: state => sendToRenderer('app-update-state', state),
         macSelfReplace,
+        getConcurrency: () => getCurrentSettings().app_update_concurrency,
       });
       setAppUpdateInstallerRef(installer);
     }
@@ -182,12 +189,57 @@ function registerAppUpdateIpc({
           clearTimeout(timer);
         }
       };
+      const isTrustedMirrorManifestUrl = rawUrl => {
+        if (!rawUrl) return true;
+        try {
+          const parsed = new URL(String(rawUrl));
+          return parsed.origin === R2_MIRROR_ORIGIN && parsed.pathname === '/latest.json';
+        } catch {
+          return false;
+        }
+      };
+      const isTrustedDownloadPageUrl = rawUrl => {
+        if (!rawUrl) return true;
+        try {
+          const parsed = new URL(String(rawUrl));
+          return parsed.protocol === 'https:' && parsed.hostname === 'jaoktom.cv'
+            && (parsed.pathname === '/' || parsed.pathname === '/index.html');
+        } catch {
+          return false;
+        }
+      };
+      const isValidManifestObject = data => Boolean(
+        data && typeof data === 'object' && !Array.isArray(data)
+        && (typeof data.tag_name === 'string' || data.draft === true || data.prerelease === true),
+      );
       const checkLatest = async () => {
         const apiUrl = 'https://api.github.com/repos/jackotom/hongguo-drama/releases/latest';
         const webUrl = 'https://github.com/jackotom/hongguo-drama/releases/latest';
+        const mirrorHeaders = { Accept: 'application/json', 'User-Agent': 'Hongguo-Drama-Update-Check' };
+        const pageHeaders = { Accept: 'text/html', 'User-Agent': 'Hongguo-Drama-Update-Check' };
         const apiHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Update-Check' };
         const webHeaders = { Accept: 'application/json', 'User-Agent': 'Hongguo-Drama-Update-Check' };
         if (getSessionFetch()) {
+          try {
+            const mirrorRes = await fetchViaSession(R2_LATEST_MANIFEST_URL, mirrorHeaders);
+            if (mirrorRes && mirrorRes.ok && isTrustedMirrorManifestUrl(mirrorRes.url)) {
+              const text = await mirrorRes.text();
+              if (text.length <= 256 * 1024) {
+                const parsed = JSON.parse(text);
+                if (isValidManifestObject(parsed)) return { data: parsed };
+              }
+            }
+          } catch {}
+          try {
+            const pageRes = await fetchViaSession(DOWNLOAD_PAGE_URL, pageHeaders);
+            if (pageRes && pageRes.ok && isTrustedDownloadPageUrl(pageRes.url)) {
+              const html = await pageRes.text();
+              if (html.length <= 1024 * 1024) {
+                const parsed = extractDownloadPageVersion(html);
+                if (parsed) return { data: parsed };
+              }
+            }
+          } catch {}
           try {
             const apiRes = await fetchViaSession(apiUrl, apiHeaders);
             if (apiRes && apiRes.ok) {
@@ -214,6 +266,24 @@ function registerAppUpdateIpc({
           }
           throw new Error(`Unexpected status ${webRes.status}`);
         }
+        try {
+          const mirrorRes = await axios.get(R2_LATEST_MANIFEST_URL, {
+            timeout: 10000, maxRedirects: 0, maxContentLength: 256 * 1024,
+            headers: mirrorHeaders,
+          });
+          if (isValidManifestObject(mirrorRes?.data)) return { data: mirrorRes.data };
+        } catch {}
+        try {
+          const pageRes = await axios.get(DOWNLOAD_PAGE_URL, {
+            timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
+            responseType: 'text',
+            headers: pageHeaders,
+          });
+          if (typeof pageRes?.data === 'string') {
+            const parsed = extractDownloadPageVersion(pageRes.data);
+            if (parsed) return { data: parsed };
+          }
+        } catch {}
         return axios.get(apiUrl, {
           timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
           headers: apiHeaders,

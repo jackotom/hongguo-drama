@@ -115,11 +115,12 @@ function safeRemoveDir(dir, platform = process.platform) {
 
 function createArchive({ stagedDir, zipPath, folderName, parentDir, sevenZip, platform = process.platform, runExec = execFileSync }) {
   fs.mkdirSync(path.dirname(zipPath), { recursive: true });
+  const hasTopFolder = Boolean(folderName);
   if (sevenZip) {
     console.log('[zip] 压缩中（7-Zip，UTF-8 文件名）…');
     // -mcu=on 强制使用 UTF-8 编码非 ASCII 路径，防止英文 runner 打包中文名在繁/简中文系统解压乱码
-    runExec(sevenZip, ['a', '-tzip', '-mx=5', '-mcu=on', '-bso0', '-bsp0', zipPath, folderName], {
-      cwd: parentDir,
+    runExec(sevenZip, ['a', '-tzip', '-mx=5', '-mcu=on', '-bso0', '-bsp0', zipPath, hasTopFolder ? folderName : '.'], {
+      cwd: hasTopFolder ? parentDir : stagedDir,
       stdio: 'inherit',
     });
     return;
@@ -135,7 +136,7 @@ function createArchive({ stagedDir, zipPath, folderName, parentDir, sevenZip, pl
         'Add-Type -AssemblyName System.IO.Compression.FileSystem; '
           + '[System.IO.Compression.ZipFile]::CreateFromDirectory('
           + '$env:HG_ZIP_SRC, $env:HG_ZIP_OUT, '
-          + '[System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)',
+          + `[System.IO.Compression.CompressionLevel]::Optimal, ${hasTopFolder ? '$true' : '$false'}, [System.Text.Encoding]::UTF8)`,
       ],
       {
         stdio: 'inherit',
@@ -145,8 +146,8 @@ function createArchive({ stagedDir, zipPath, folderName, parentDir, sevenZip, pl
     return;
   }
   console.log('[zip] 压缩中（zip）…');
-  runExec('zip', ['-qr', zipPath, folderName], {
-    cwd: parentDir,
+  runExec('zip', ['-qr', zipPath, hasTopFolder ? folderName : '.'], {
+    cwd: hasTopFolder ? parentDir : stagedDir,
     stdio: 'inherit',
   });
 }
@@ -167,14 +168,14 @@ function makePortableZip({
   const distDir = path.join(root, 'dist');
   const src = path.resolve(srcDir || path.join(distDir, 'win-unpacked'));
   const parentDir = path.dirname(src);
-  const resolvedFolderName = String(folderName || `${product}-${version}`).trim();
-  if (!resolvedFolderName || resolvedFolderName === '.' || resolvedFolderName === '..'
-    || /[\\/\0]/.test(resolvedFolderName)) {
+  const resolvedFolderName = String(folderName || '').trim();
+  if (resolvedFolderName && (resolvedFolderName === '.' || resolvedFolderName === '..'
+    || /[\\/\0]/.test(resolvedFolderName))) {
     throw new Error(`无效的压缩顶层目录名：${resolvedFolderName}`);
   }
   const zipPath = path.resolve(outPath || path.join(distDir, `${product}-${version}-win-x64.zip`));
-  const staged = path.join(parentDir, resolvedFolderName);
-  if (path.resolve(staged) === path.resolve(src)) {
+  const staged = resolvedFolderName ? path.join(parentDir, resolvedFolderName) : src;
+  if (resolvedFolderName && path.resolve(staged) === path.resolve(src)) {
     throw new Error(`目标目录名不能与源目录重名：${resolvedFolderName}`);
   }
   const relToSrc = path.relative(src, zipPath);
@@ -184,15 +185,15 @@ function makePortableZip({
     throw new Error(`输出 ZIP 路径不能位于待压缩目录内部：${zipPath}`);
   }
 
-  // ---- 自愈：上次若在改名后崩溃，目录名会停在 PRODUCT-VERSION ----
-  if (!fs.existsSync(src) && fs.existsSync(staged)) {
+  // ---- 自愈：上次若在改名后崩溃，目录名会停在目标文件夹名 ----
+  if (resolvedFolderName && !fs.existsSync(src) && fs.existsSync(staged)) {
     console.log('[zip] 检测到上次异常退出遗留的目录，正在改回 win-unpacked…');
     // 移除可能残留的便携标记，避免后续安装版构建把程序误判为便携版。
     try { fs.unlinkSync(path.join(staged, PORTABLE_MARKER)); } catch (_) { /* 没有标记 */ }
     fs.renameSync(staged, src);
   }
   // 真的是重名残留（两个都在）时删掉残留目录
-  if (fs.existsSync(src) && fs.existsSync(staged)) {
+  if (resolvedFolderName && fs.existsSync(src) && fs.existsSync(staged)) {
     console.log('[zip] 清理重名残留目录：' + resolvedFolderName);
     if (!safeRemoveDir(staged, platform)) {
       throw new Error(`无法清理重名残留目录（可能被占用）：${staged}`);
@@ -206,6 +207,7 @@ function makePortableZip({
   console.log('[zip] 准备打包：' + product + ' ' + version);
 
   let renamed = false;
+  let markerWritten = false;
   let markerCleanupFailed = false;
   try {
     if (fs.existsSync(zipPath)) {
@@ -213,9 +215,11 @@ function makePortableZip({
       if (!safeUnlink(zipPath)) throw new Error('旧 zip 删除失败（可能被占用）');
     }
 
-    fs.renameSync(src, staged); // 瞬时完成
-    renamed = true;
-    console.log('[zip] 已将目录临时更名为 ' + resolvedFolderName);
+    if (resolvedFolderName) {
+      fs.renameSync(src, staged); // 瞬时完成
+      renamed = true;
+      console.log('[zip] 已将目录临时更名为 ' + resolvedFolderName);
+    }
 
     // 运行过 win-unpacked 时可能留下 data；绝不能把个人资料打进发行 ZIP。
     if (fs.existsSync(path.join(staged, DATA_DIR))) {
@@ -224,6 +228,7 @@ function makePortableZip({
 
     // 只有目录便携版 ZIP 带标记，程序据此把设置和下载记录保存在同目录 data 下并启用目录版应用内更新。
     fs.writeFileSync(path.join(staged, PORTABLE_MARKER), PORTABLE_MARKER_TEXT);
+    markerWritten = true;
 
     const archiver = sevenZip === undefined ? find7za({ root, platform, env }) : sevenZip;
     createArchive({
@@ -241,11 +246,13 @@ function makePortableZip({
     const size = fs.statSync(zipPath).size;
     console.log('[zip] 完成：' + zipPath);
     console.log('[zip]   大小：' + (size / 1048576).toFixed(1) + ' MB');
-    console.log('[zip]   解压后顶层文件夹：' + resolvedFolderName + '/（双击其中的 exe 即用）');
+    console.log(resolvedFolderName
+      ? '[zip]   解压后顶层文件夹：' + resolvedFolderName + '/（双击其中的 exe 即用）'
+      : '[zip]   解压结构：直接铺开（无版本号顶层目录，覆盖更新可直接解压到程序目录）');
     return { zipPath, folderName: resolvedFolderName, size };
   } finally {
     // 无论成功失败都移除标记并改回目录名，避免污染后续 NSIS 安装版构建
-    if (renamed) {
+    if (markerWritten || renamed) {
       try { fs.unlinkSync(path.join(staged, PORTABLE_MARKER)); } catch (_) { /* 标记可能未写入 */ }
       if (fs.existsSync(path.join(staged, PORTABLE_MARKER))) markerCleanupFailed = true;
     }

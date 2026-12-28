@@ -633,7 +633,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <button type="button" data-player-control aria-label={t(media.muted ? '取消静音' : '静音')} onClick={() => { const video = videoRef.current; if (video) video.muted = !video.muted; }}>
             <Icon><path d="M11 5 6 9H3v6h3l5 4Z" />{media.muted ? <path d="m16 9 5 6m0-6-5 6" /> : <path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />}</Icon>
           </button>
-          <input type="range" aria-label={t("音量")} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />
+          <input type="range" aria-label={t("音量")} title={shortcuts.volumeDown && shortcuts.volumeUp ? t('音量（减小 {0} / 增大 {1}）', [formatShortcut(shortcuts.volumeDown, t), formatShortcut(shortcuts.volumeUp, t)]) : undefined} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />
         </div>
         {!mobile && !floating && !expanded && onToggleLightsOff && <button type="button" data-player-control className={lightsOff ? 'player-control-active' : undefined} aria-label={t(lightsOff ? '开灯' : '关灯')} title={t(lightsOff ? '开灯（恢复周围亮度，也可按 Esc）' : '关灯：压暗周边界面，聚焦画面')} aria-pressed={lightsOff}
           onClick={() => onToggleLightsOff(!lightsOff)}>

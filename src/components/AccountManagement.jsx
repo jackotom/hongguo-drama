@@ -2,6 +2,8 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, Upload, User } from './icons';
 import ReleaseCalendar from './ReleaseCalendar';
+import SeriesDetailDrawer from './SeriesDetailDrawer';
+import { readLocalLibrary } from '../localLibrary';
 import './AccountManagement.css';
 
 const LOGIN_REGION_STORAGE_KEY = 'hongguo.accountLoginRegion';
@@ -33,6 +35,7 @@ function readSavedRegionCode() {
 export default function AccountManagement({ active = true, opening = '', onPlay, onNavigate }) {
   useLanguage();
   const [account, setAccount] = useState(null);
+  const [detailSeries, setDetailSeries] = useState(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [progress, setProgress] = useState(null);
   const [rows, setRows] = useState([]);
@@ -559,18 +562,34 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     if (!account?.id || busy || historyLoading) return;
     setBusy(true); setError(''); setStatus('');
     try {
-      const result = await window.electronAPI.uploadLocalHistory?.(account.id);
+      const localFavoriteIds = readLocalLibrary().items
+        .filter(item => item?.favorite && /^\d{6,30}$/.test(String(item.id || '')))
+        .map(item => String(item.id));
+      const result = localFavoriteIds.length > 0
+        ? await window.electronAPI.uploadLocalHistory?.(account.id, { favoriteIds: localFavoriteIds })
+        : await window.electronAPI.uploadLocalHistory?.(account.id);
       if (!result?.success) throw new Error(result?.error || '上传本机观看记录失败');
       if (result.progress) setProgress(result.progress);
-      if (!result.total) {
-        setStatus('本机暂无可同步到红果账号的红果剧集观看记录。');
+      const historyParts = [];
+      if (result.total > 0) {
+        if (result.uploaded > 0) historyParts.push(t('已上传 {0} 部', [result.uploaded]));
+        if (result.skipped > 0) historyParts.push(t('跳过 {0} 部云端已是最新', [result.skipped]));
+        if (result.unverified > 0) historyParts.push(t('保护跳过 {0} 部（云端记录超过 50 条，无法确认是否较新）', [result.unverified]));
+        if (result.failed > 0) historyParts.push(t('{0} 部上传失败', [result.failed]));
+      }
+      const favParts = [];
+      if (result.favoritesTotal > 0) {
+        if (result.favoritesUploaded > 0) favParts.push(t('已上传 {0} 部', [result.favoritesUploaded]));
+        if (result.favoritesSkipped > 0) favParts.push(t('跳过 {0} 部云端已收藏', [result.favoritesSkipped]));
+        if (result.favoritesFailed > 0) favParts.push(t('{0} 部上传失败', [result.favoritesFailed]));
+      }
+      if (!result.total && !result.favoritesTotal) {
+        setStatus('本机暂无可同步到红果账号的红果剧集观看记录或本机收藏。');
       } else {
-        const parts = [];
-        if (result.uploaded > 0) parts.push(t('已上传 {0} 部', [result.uploaded]));
-        if (result.skipped > 0) parts.push(t('跳过 {0} 部云端已是最新', [result.skipped]));
-        if (result.unverified > 0) parts.push(t('保护跳过 {0} 部（云端记录超过 50 条，无法确认是否较新）', [result.unverified]));
-        if (result.failed > 0) parts.push(t('{0} 部上传失败', [result.failed]));
-        setStatus(`本机观看记录同步完成：${parts.join('，') || t('无需要更新的记录')}。`);
+        const segments = [];
+        if (result.total > 0) segments.push(`本机观看记录：${historyParts.join('，') || t('无需要更新的记录')}`);
+        if (result.favoritesTotal > 0) segments.push(`本机收藏：${favParts.join('，') || t('无需要更新的收藏')}`);
+        setStatus(`${segments.join('；')}。`);
       }
       if (result.uploaded > 0) await loadHistory(true);
     } catch (failure) {
@@ -935,11 +954,19 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                   {t("删除记录")}
                 </button>
               )}
+              {!managingHistory && (
+                <button type="button" className="btn btn-outline btn-sm account-history-delete-btn"
+                  disabled={busy || deletingHistory}
+                  aria-label={t(`查看《${row.series_title}》详情`)}
+                  onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '' })}>
+                  {t("详情")}
+                </button>
+              )}
             </li>)}</ul>}
         </section>
 
         <section id="account-favorites-panel" role="tabpanel" hidden={section !== 'favorites'} className="account-panel account-favorites-panel">
-          <ReleaseCalendar active={active && section === 'favorites'} opening={opening} onPlay={onPlay} onNavigate={onNavigate} embedded />
+          <ReleaseCalendar active={active && section === 'favorites'} opening={opening} onPlay={onPlay} onNavigate={onNavigate} onOpenDetail={setDetailSeries} embedded />
         </section>
 
         <section id="account-likes-panel" role="tabpanel" hidden={section !== 'likes'} className="account-panel">
@@ -953,8 +980,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : likes.loading && !likes.items.length ? <div className="account-history-empty" role="status">{t("正在读取点赞列表…")}</div>
             : !likes.items.length ? <div className="account-history-empty">{t("还没有点赞的短剧。")}</div>
             : <>
-              <ul className="account-history-list">{likes.items.map(row => <li key={row.series_id}>
-                <button type="button" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+              <ul className="account-history-list">{likes.items.map(row => <li key={row.series_id} className="official-favorite-item">
+                <button type="button" className="official-favorite-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
                   <span className="account-history-cover">
                     {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
                     <Play size={18} />
@@ -965,6 +992,13 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                   </span>
                   <span className="account-history-action"><Play size={14} />{t("播放")}</span>
                 </button>
+                <div className="official-favorite-actions">
+                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                    aria-label={t(`查看《${row.series_title}》详情`)}
+                    onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '' })}>
+                    {t("详情")}
+                  </button>
+                </div>
               </li>)}</ul>
               {likes.hasMore && <div className="account-load-more">
                 <button type="button" className="btn btn-outline btn-sm" disabled={likes.loading} onClick={() => loadLikes(true)}>{t(likes.loading ? '加载中…' : '加载更多')}</button>
@@ -1002,6 +1036,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                 <div className="official-favorite-actions">
                   <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => cancelReservation(row)}>
                     {t(reservations.online ? '删除记录' : '取消预约')}
+                  </button>
+                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                    aria-label={t(`查看《${row.series_title}》详情`)}
+                    onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '', online: reservations.online, upcoming: !reservations.online, note: row.note || '', publishAt: row.publishAt || 0 })}>
+                    {t("详情")}
                   </button>
                 </div>
               </li>)}</ul>
@@ -1042,5 +1081,14 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         </section>
       </div>
     </section>
+    <SeriesDetailDrawer
+      series={detailSeries}
+      onClose={() => setDetailSeries(null)}
+      onNavigate={onNavigate}
+      onToast={(text, type) => {
+        if (type === 'error') setError(text);
+        else setStatus(text);
+      }}
+    />
   </div>;
 }

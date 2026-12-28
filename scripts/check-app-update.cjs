@@ -42,11 +42,24 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
   let result=await ipc('check-app-update');assert.equal(result.release.version,'1.2.1');
   assert.equal(result.release.url,'https://github.com/jackotom/hongguo-drama/releases/tag/v1.2.1');
   await ipc('open-app-update');assert.equal(opened[0],result.release.url);
-  assert.equal(requestOptions.url,'https://api.github.com/repos/jackotom/hongguo-drama/releases/latest');
+  assert.equal(requestOptions.url,'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/latest.json');
   assert.equal(requestOptions.timeout,10000);assert.equal(requestOptions.maxRedirects,0);
-  response={tag_name:'v2.0'};result=await ipc('check-app-update');assert.equal(result.release.version,'2.0');
+
+  // Fallback tier 2: R2 unavailable -> jaoktom.cv download page version
+  responses = [Error('R2 404'), "<script>var VERSION='1.2.2';</script>"];
+  result = await ipc('check-app-update');
+  assert.equal(result.release?.version, '1.2.2', 'jaoktom.cv fallback must parse official VERSION');
+  assert.equal(requestOptions.url, 'https://jaoktom.cv/');
+  assert.equal(requestOptions.maxRedirects, 0);
+
+  // Fallback tier 3 & 4: R2 + jaoktom.cv fail -> GitHub API -> GitHub web fallback
+  responses = [Error('R2 404'), Error('page down'), { tag_name: 'v2.0' }];
+  result = await ipc('check-app-update');
+  assert.equal(result.release?.version, '2.0');
+  assert.equal(requestOptions.url, 'https://api.github.com/repos/jackotom/hongguo-drama/releases/latest');
+
   for (const reason of ['HTTP 403', 'HTTP 429', 'network timeout']) {
-    responses = [Error(reason), { tag_name: 'v2.0', html_url: 'https://evil.invalid' }];
+    responses = [Error('R2 404'), Error('page down'), Error(reason), { tag_name: 'v2.0', html_url: 'https://evil.invalid' }];
     result = await ipc('check-app-update');
     assert.equal(result.release?.version, '2.0', `${reason} must use the quota-free official fallback`);
     assert.equal(requestOptions.url, 'https://github.com/jackotom/hongguo-drama/releases/latest');
@@ -54,15 +67,15 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
     assert.equal(requestOptions.maxRedirects, 0);
     assert.equal(requestOptions.timeout, 10000);
   }
-  responses=[Error('HTTP 403'),{httpResponse:{status:302,headers:{location:'https://github.com/jackotom/hongguo-drama/releases/tag/v2.0'}}}];
+  responses=[Error('R2 404'),Error('page down'),Error('HTTP 403'),{httpResponse:{status:302,headers:{location:'https://github.com/jackotom/hongguo-drama/releases/tag/v2.0'}}}];
   result=await ipc('check-app-update');
   assert.equal(result.release?.version,'2.0','official latest redirect must provide stable version without following the URL');
   for (const location of ['https://evil.invalid/releases/tag/v2.0','https://github.com/other/repo/releases/tag/v2.0','https://github.com/jackotom/hongguo-drama/releases/tag/v2.0-beta.1','https://github.com/jackotom/hongguo-drama/releases/tag/v2.0?evil=1']) {
-    responses=[Error('HTTP 403'),{httpResponse:{status:302,headers:{location}}}];
+    responses=[Error('R2 404'),Error('page down'),Error('HTTP 403'),{httpResponse:{status:302,headers:{location}}}];
     assert.equal((await ipc('check-app-update')).release,null,'untrusted redirect rejected');
   }
   for (const data of [{tag_name:'v2.0-beta.1'}, {tag_name:'../../evil'}, {tag_name:'v2.0',prerelease:true}, {tag_name:'v2.0',draft:true}, {tag_name:'1.2'}, '<html>error</html>']) {
-    responses = [Error('HTTP 403'), data];
+    responses = [Error('R2 404'), Error('page down'), Error('HTTP 403'), data];
     assert.equal((await ipc('check-app-update')).release, null, 'fallback must reject unsafe or non-new releases');
   }
   response=Error('network timeout');assert.equal((await ipc('check-app-update')).release,null);
@@ -76,18 +89,38 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
   assert.equal((await ipc('open-app-update')).success,false);
   settings.app_updates_enabled=true;
   let finishFallback;
-  responses=[Error('HTTP 403'),new Promise(resolve=>{finishFallback=resolve;})];
+  responses=[Error('R2 404'),Error('page down'),Error('HTTP 403'),new Promise(resolve=>{finishFallback=resolve;})];
   const lateFallback=ipc('check-app-update');
-  await Promise.resolve();
+  await new Promise(r => setImmediate(r));
   await ipc('save-settings',{app_updates_enabled:false});
   finishFallback({tag_name:'v3.0'});
   assert.equal((await lateFallback).enabled,false,'disabled setting must suppress late fallback results');
   vm.runInContext("appUpdateInstaller = {getState:()=>({status:'installing'}),cancel:()=>{throw Error('must not cancel installation')}}",context);
   assert.equal((await ipc('cancel-app-update')).success,false,'cannot cancel once installation starts');
   settings.app_updates_enabled = true;
+
+  // session.fetch path: R2 primary -> jaoktom.cv -> GitHub API -> GitHub web fallback
   const sessionCalls = [];
   electron.session.defaultSession.fetch = async (url, options) => {
     sessionCalls.push({ url, options });
+    if (url.includes('.r2.dev/latest.json')) {
+      return { ok: true, status: 200, url, text: async () => JSON.stringify({ tag_name: 'v2.2' }) };
+    }
+    throw new Error(`should not reach fallback when R2 succeeds: ${url}`);
+  };
+  result = await ipc('check-app-update');
+  assert.equal(result.release?.version, '2.2', 'session.fetch must use R2 latest.json first');
+  assert.equal(sessionCalls.length, 1);
+
+  sessionCalls.length = 0;
+  electron.session.defaultSession.fetch = async (url, options) => {
+    sessionCalls.push({ url, options });
+    if (url.includes('.r2.dev/latest.json')) {
+      return { ok: false, status: 404, url, text: async () => '' };
+    }
+    if (url === 'https://jaoktom.cv/') {
+      return { ok: false, status: 503, url, text: async () => '' };
+    }
     if (url.startsWith('https://api.github.com/')) {
       return { ok: false, status: 403, text: async () => '{"message":"API rate limit exceeded"}' };
     }
@@ -95,14 +128,18 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
     return { ok: true, status: 200, url: 'https://github.com/jackotom/hongguo-drama/releases/tag/v2.1', text: async () => JSON.stringify({ tag_name: 'v2.1' }) };
   };
   result = await ipc('check-app-update');
-  assert.equal(result.release?.version, '2.1', 'session.fetch fallback must follow 302 redirect when API returns 403');
-  assert.equal(sessionCalls[0].options.redirect, 'manual');
-  assert.equal(sessionCalls[1].options.redirect, 'follow');
+  assert.equal(result.release?.version, '2.1', 'session.fetch fallback must follow 302 redirect when R2/page/API fail');
+  assert.equal(sessionCalls[0].url, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/latest.json');
+  assert.equal(sessionCalls[1].url, 'https://jaoktom.cv/');
+  assert.equal(sessionCalls[2].options.redirect, 'manual');
+  assert.equal(sessionCalls[3].options.redirect, 'follow');
   electron.session.defaultSession.fetch = async (url) => {
+    if (url.includes('.r2.dev/latest.json')) return { ok: true, status: 200, url: 'https://evil.invalid/latest.json', text: async () => JSON.stringify({ tag_name: 'v2.9' }) };
+    if (url === 'https://jaoktom.cv/') return { ok: true, status: 200, url: 'https://evil.invalid/', text: async () => "var VERSION='2.9';" };
     if (url.startsWith('https://api.github.com/')) return { ok: false, status: 403, text: async () => '' };
     return { ok: true, status: 200, url: 'https://evil.invalid/releases/tag/v2.1', text: async () => JSON.stringify({ tag_name: 'v2.1' }) };
   };
-  assert.equal((await ipc('check-app-update')).release, null, 'session.fetch fallback must reject untrusted final redirect URL');
+  assert.equal((await ipc('check-app-update')).release, null, 'session.fetch must reject untrusted final redirect URL on every tier');
   delete electron.session.defaultSession.fetch;
-  console.log('PASS update IPC: opt-out, persisted preference, versions, stable releases, fixed GitHub destination, timeout and late-response suppression');
+  console.log('PASS update IPC: R2 primary, jaoktom.cv/GitHub fallbacks, opt-out, versions, stable releases, timeout and late-response suppression');
 })().catch(e=>{console.error(e);process.exitCode=1});

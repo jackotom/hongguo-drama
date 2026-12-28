@@ -121,6 +121,8 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          LATEST_TAG: ${{ steps.meta.outputs.latest_tag }}
         run: |
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           aws s3 cp release-assets/ "s3://${R2_BUCKET}/${TAG}/" \
@@ -128,6 +130,30 @@ jobs:
             --endpoint-url "$ENDPOINT"
           echo "Uploaded objects in s3://${R2_BUCKET}/${TAG}/:"
           aws s3 ls "s3://${R2_BUCKET}/${TAG}/" --endpoint-url "$ENDPOINT"
+
+          if [ "$TAG" = "$LATEST_TAG" ] && [ -s release-assets/SHA256SUMS.txt ]; then
+            python3 - <<'PY'
+          import datetime, json, os
+          from pathlib import Path
+
+          assets = []
+          for item in sorted(Path("release-assets").iterdir(), key=lambda p: p.name):
+              if item.is_file():
+                  assets.append({"name": item.name, "size": item.stat().st_size})
+          manifest = {
+              "tag_name": os.environ["TAG"],
+              "version": os.environ["VERSION"],
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "assets": assets,
+          }
+          Path("latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print("Generated latest.json:", manifest["tag_name"], f"({len(assets)} assets)")
+          PY
+            aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" \
+              --content-type "application/json; charset=utf-8" \
+              --cache-control "public, max-age=60" \
+              --endpoint-url "$ENDPOINT"
+          fi
 
       - name: Checkout download page repo
         if: steps.meta.outputs.update_page == 'true'

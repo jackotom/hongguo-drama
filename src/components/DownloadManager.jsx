@@ -104,6 +104,12 @@ function DownloadManager({ onNavigate, active = true }) {
   const [mergePreview, setMergePreview] = useState(null);
   const [confirmAsk, setConfirmAsk] = useState(null); // 删除确认（可勾选删除本地文件）
   const [mergeAsk, setMergeAsk] = useState(false);    // 合并格式选择
+  const [batchMergeAsk, setBatchMergeAsk] = useState(false); // 批量按剧目合并弹窗
+  const [batchMergeIds, setBatchMergeIds] = useState(() => new Set());
+  const [batchMergeDeleteSources, setBatchMergeDeleteSources] = useState(false);
+  const [batchMergeDanmaku, setBatchMergeDanmaku] = useState(false);
+  const [batchMergeError, setBatchMergeError] = useState('');
+  const [batchMergeState, setBatchMergeState] = useState(null);
   const [page, setPage] = useState(1);
   const [seriesFilter, setSeriesFilter] = useState('');
   const [qualityFilter, setQualityFilter] = useState('');
@@ -399,7 +405,19 @@ function DownloadManager({ onNavigate, active = true }) {
         loadMergeTasks();
         showToast('合并失败：' + (data.error || '未知错误'), 'error');
       }),
+      ...(window.electronAPI.onMergeBatchProgress ? [window.electronAPI.onMergeBatchProgress((data) => {
+        setBatchMergeState(data);
+        if (!data?.running && data?.total > 0) {
+          loadMergeTasks();
+          loadSeriesList();
+          showToast(data.cancelled
+            ? `批量合并已取消（已完成 ${data.succeeded}/${data.total} 部）`
+            : `批量合并结束：成功 ${data.succeeded} 部${data.failed ? `，失败 ${data.failed} 部` : ''}`,
+            data.failed > 0 && !data.cancelled ? 'error' : 'success');
+        }
+      })] : []),
     ];
+    window.electronAPI.getMergeBatchStatus?.().then(st => { if (st) setBatchMergeState(st); }).catch(() => {});
     let polling = false;
     const timer = setInterval(async () => {
       if (polling || verifying) return;
@@ -561,6 +579,77 @@ function DownloadManager({ onNavigate, active = true }) {
     } finally {
       mergeRequestRef.current = false;
       setMerging(false);
+    }
+  };
+
+  const openBatchMergeDialog = async () => {
+    setBatchMergeError('');
+    setBatchMergeDeleteSources(false);
+    setBatchMergeDanmaku(false);
+    await loadSeriesList();
+    setBatchMergeIds(new Set(seriesList.map(s => String(s.series_id))));
+    setBatchMergeAsk(true);
+  };
+
+  const closeBatchMergeDialog = (force = false) => {
+    if (merging && !force) return;
+    setBatchMergeError('');
+    setBatchMergeAsk(false);
+  };
+
+  const toggleBatchMergeSeries = (sid) => {
+    setBatchMergeIds(prev => {
+      const next = new Set(prev);
+      if (next.has(sid)) next.delete(sid);
+      else next.add(sid);
+      return next;
+    });
+  };
+
+  const doBatchMerge = async (compatible, require1080 = false) => {
+    if (mergeRequestRef.current) return;
+    const pickedIds = seriesList.map(s => String(s.series_id)).filter(id => batchMergeIds.has(id));
+    if (!pickedIds.length) {
+      setBatchMergeError('请至少选择一部短剧');
+      return;
+    }
+    if (!window.electronAPI.mergeSeriesBatch) {
+      setBatchMergeError('当前环境不支持批量合并');
+      return;
+    }
+    mergeRequestRef.current = true;
+    setMerging(true);
+    setBatchMergeError('');
+    try {
+      const options = {
+        compatible,
+        ...(require1080 ? { require1080: true } : {}),
+        ...(batchMergeDeleteSources ? { deleteSources: true } : {}),
+        ...(batchMergeDanmaku ? { mergeDanmaku: true } : {}),
+      };
+      const res = await window.electronAPI.mergeSeriesBatch(pickedIds, options);
+      if (!res?.success) {
+        setBatchMergeError(res?.error || '批量合并启动失败');
+        return;
+      }
+      closeBatchMergeDialog(true);
+      await loadMergeTasks();
+      showToast(`已开始按剧目批量合并，共 ${res.total} 部短剧将依次生成独立视频` + (batchMergeDeleteSources ? '；成功后删除已合并分集' : ''));
+    } catch (e) {
+      setBatchMergeError('批量合并异常: ' + e.message);
+    } finally {
+      mergeRequestRef.current = false;
+      setMerging(false);
+    }
+  };
+
+  const cancelBatchMerge = async () => {
+    try {
+      const res = await window.electronAPI.cancelMergeBatch?.();
+      if (!res?.success) throw new Error(res?.error || '取消批量合并失败');
+      showToast('已发送取消请求，正在停止批量合并队列。');
+    } catch (error) {
+      showToast(error.message || '取消批量合并失败', 'error');
     }
   };
 
@@ -873,10 +962,21 @@ function DownloadManager({ onNavigate, active = true }) {
                 </option>
               ))}
             </select>
-            <button className="btn btn-outline" onClick={openMergeDialog} disabled={merging} title={t("把该剧已下载的分集合并成单个 mp4")}>
+            <button className="btn btn-outline" onClick={openMergeDialog} disabled={merging || batchMergeState?.running} title={t("把该剧已下载的分集合并成单个 mp4")}>
               <Layers size={15} />
               {t(merging ? '合并中...' : '合并整部剧')}
             </button>
+            {window.electronAPI.mergeSeriesBatch && (
+              <button
+                className="btn btn-outline"
+                onClick={openBatchMergeDialog}
+                disabled={merging || batchMergeState?.running}
+                title={t("一键扫描所有已下载短剧，按剧目自动分组分别合并成独立 mp4")}
+              >
+                <Layers size={15} />
+                {t("批量合并 ({0} 部)", [seriesList.length])}
+              </button>
+            )}
           </div>
         )}
         {onNavigate && (
@@ -885,7 +985,29 @@ function DownloadManager({ onNavigate, active = true }) {
         )}
       </div>
 
-      {seriesList.length > 0 && <p className="settings-hint dm-merge-hint">{t("选择剧名后点“合并整部剧”，导出该剧全部已下载分集，无需勾选任务。")}</p>}
+      {seriesList.length > 0 && <p className="settings-hint dm-merge-hint">{t("选择剧名后点“合并整部剧”导出单部，或点“批量合并”按剧目自动分组逐部生成独立视频，无需勾选任务。")}</p>}
+
+      {batchMergeState?.running && (
+        <div className="merge-card merge-running merge-batch-banner" role="status">
+          <Layers size={16} />
+          <div className="merge-body">
+            <div className="merge-title">
+              {t("批量按剧目合并进行中：{0} / {1} 部", [batchMergeState.done, batchMergeState.total])}
+              {batchMergeState.currentSeriesTitle ? ` · ${t("当前")}《${batchMergeState.currentSeriesTitle}》` : ''}
+            </div>
+            <div className="merge-sub">
+              {t("成功 {0} 部", [batchMergeState.succeeded])}
+              {batchMergeState.failed > 0 ? ` · ${t("失败 {0} 部", [batchMergeState.failed])}` : ''}
+              {batchMergeState.cancelled ? ` · ${t("正在取消剩余队列…")}` : ` · ${t("各剧目将依次生成独立视频")}`}
+            </div>
+          </div>
+          <div className="merge-actions">
+            <button className="btn btn-outline btn-sm" disabled={batchMergeState.cancelled} onClick={cancelBatchMerge}>
+              {t(batchMergeState.cancelled ? '正在取消…' : '取消批量合并')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 合并任务 */}
       {mergeTasks.length > 0 && (
@@ -1217,6 +1339,49 @@ function DownloadManager({ onNavigate, active = true }) {
               <button className="btn btn-outline" onClick={() => closeMergeDialog()} disabled={merging}>{t("取消")}</button>
               <button className="btn btn-outline" onClick={() => doMerge(true)} disabled={merging}>{t("兼容合并（H.264）")}</button>
               <button className="btn btn-primary" onClick={() => doMerge(false)} disabled={merging}>{t("智能快速合并")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 批量按剧目合并弹窗 */}
+      {batchMergeAsk && (
+        <div className="player-confirm-mask" onClick={() => closeBatchMergeDialog()}>
+          <div className="player-confirm" role="dialog" aria-modal="true" aria-label={t('批量按剧目合并')} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+            <div className="player-confirm-title" style={{ color: 'var(--accent)' }}>
+              <Layers size={17} />{t("批量按剧目合并")}</div>
+            <div className="player-confirm-msg">
+              <p>{t("自动按剧目分组，依次将每部已选短剧的已下载分集合并为一个独立 mp4（共已选 {0} / {1} 部）。", [batchMergeIds.size, seriesList.length])}</p>
+              <div className="batch-merge-pick-bar">
+                <button type="button" className="btn-chip" onClick={() => setBatchMergeIds(new Set(seriesList.map(s => String(s.series_id))))}>{t("全选")}</button>
+                <button type="button" className="btn-chip" onClick={() => setBatchMergeIds(new Set())}>{t("清空")}</button>
+              </div>
+              <div className="batch-merge-series-list">
+                {seriesList.map(s => {
+                  const sid = String(s.series_id);
+                  return (
+                    <label key={sid} className="dm-confirm-check batch-merge-series-item">
+                      <input type="checkbox" checked={batchMergeIds.has(sid)} onChange={() => toggleBatchMergeSeries(sid)} />
+                      <span>{s.series_title}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <label className="dm-confirm-check">
+                <input type="checkbox" checked={batchMergeDeleteSources} onChange={event => setBatchMergeDeleteSources(event.target.checked)} />
+                <span>{t("每部合并成功后删除对应已合并分集")}</span>
+              </label>
+              <label className="dm-confirm-check">
+                <input type="checkbox" checked={batchMergeDanmaku} onChange={event => setBatchMergeDanmaku(event.target.checked)} />
+                <span>{t("同时合并弹幕文件（.danmaku.json，无弹幕剧目自动跳过）")}</span>
+              </label>
+              {batchMergeError && <p className="alert-error" role="alert">{t(batchMergeError)}</p>}
+            </div>
+            <div className="player-confirm-foot">
+              <button className="btn btn-outline" onClick={() => doBatchMerge(false, true)} disabled={merging || batchMergeIds.size === 0}>{t("高质量分辨率合并")}</button>
+              <button className="btn btn-outline" onClick={() => closeBatchMergeDialog()} disabled={merging}>{t("取消")}</button>
+              <button className="btn btn-outline" onClick={() => doBatchMerge(true)} disabled={merging || batchMergeIds.size === 0}>{t("兼容合并（H.264）")}</button>
+              <button className="btn btn-primary" onClick={() => doBatchMerge(false)} disabled={merging || batchMergeIds.size === 0}>{t("智能快速合并")}</button>
             </div>
           </div>
         </div>

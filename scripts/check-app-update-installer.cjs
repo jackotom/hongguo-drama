@@ -10,18 +10,39 @@ const { MacUpdater } = require('electron-updater/out/MacUpdater');
 function fixture() {
   const updater = new EventEmitter();
   let enabled = true, blocker = '', checks = 0, downloads = 0, installs = 0;
-  let finishCheck, finishDownload;
+  let finishCheck, rejectCheck, finishDownload;
+  const feeds = [];
   const token = { cancelled: false, cancel() { this.cancelled = true; } };
-  updater.setFeedURL = feed => { updater.feed = feed; };
-  updater.checkForUpdates = () => { checks++; return new Promise(resolve => { finishCheck = (version = '1.81.0') => resolve({ updateInfo: { version }, cancellationToken: token }); }); };
-  updater.downloadUpdate = received => { downloads++; assert.equal(received, token); return new Promise((resolve, reject) => { finishDownload = error => {
-    if (error) { updater.emit('error', error); reject(error); }
-    else { updater.emit('update-downloaded', { version: '1.81.0' }); resolve(['/synthetic/update.zip']); }
-  }; }); };
+  updater.setFeedURL = feed => { updater.feed = feed; feeds.push(feed); };
+  updater.checkForUpdates = () => {
+    checks++;
+    return new Promise((resolve, reject) => {
+      finishCheck = (version = '1.81.0') => resolve({ updateInfo: { version }, cancellationToken: token });
+      rejectCheck = error => { updater.emit('error', error); reject(error); };
+    });
+  };
+  updater.downloadUpdate = received => {
+    downloads++;
+    assert.equal(received, token);
+    return new Promise((resolve, reject) => {
+      finishDownload = error => {
+        if (error) { updater.emit('error', error); reject(error); }
+        else { updater.emit('update-downloaded', { version: '1.81.0' }); resolve(['/synthetic/update.zip']); }
+      };
+    });
+  };
   updater.quitAndInstall = () => { installs++; };
   const events = [];
   const controller = createUpdateInstaller({ updater, currentVersion: '1.80.0', isEnabled: () => enabled, installBlocker: () => blocker, emit: state => events.push(state) });
-  return { updater, controller, events, token, checked: version => finishCheck(version), downloaded: error => finishDownload(error), counts: () => ({ checks, downloads, installs }), enable: value => { enabled = value; }, block: value => { blocker = value; } };
+  return {
+    updater, controller, events, feeds, token,
+    checked: version => finishCheck(version),
+    checkFailed: error => rejectCheck(error),
+    downloaded: error => finishDownload(error),
+    counts: () => ({ checks, downloads, installs }),
+    enable: value => { enabled = value; },
+    block: value => { blocker = value; },
+  };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -60,6 +81,9 @@ function macFixture() {
   const first = f.controller.download('1.81');
   const duplicate = f.controller.download('1.81');
   assert.equal(f.counts().checks, 1);
+  assert.equal(f.updater.feed.provider, 'generic', 'download must prefer R2 generic mirror first');
+  assert.equal(f.updater.feed.url, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v1.81/');
+  assert.equal(f.updater.feed.useMultipleRangeRequest, false);
   f.checked(); await tick();
   assert.equal(f.counts().downloads, 1);
   f.updater.emit('download-progress', { percent: 46.7 });
@@ -80,7 +104,35 @@ function macFixture() {
   f.updater.emit('error', Error('PRIVATE_NATIVE_DIAGNOSTIC'));
   assert.equal(f.controller.getState().status, 'error');
   assert.ok(!f.controller.getState().error.includes('PRIVATE_NATIVE_DIAGNOSTIC'));
-  console.log('PASS update flow: fixed feed, explicit download/install, progress, deduplication, busy guard and native installation error');
+  console.log('PASS update flow: R2-first feed, explicit download/install, progress, deduplication, busy guard and native installation error');
+
+  // R2 mirror check failure (e.g. 404 during sync window) seamlessly falls back to GitHub without emitting error state.
+  const fbCheck = fixture();
+  const fbCheckPending = fbCheck.controller.download('1.81');
+  assert.equal(fbCheck.updater.feed.provider, 'generic');
+  fbCheck.checkFailed(Error('HTTP 404 Not Found'));
+  await tick();
+  assert.equal(fbCheck.updater.feed.provider, 'github', 'R2 check failure must fall back to GitHub');
+  assert.ok(!fbCheck.events.some(e => e.status === 'error'), 'intermediate R2 failure must not flash error UI before GitHub fallback');
+  fbCheck.checked(); await tick(); fbCheck.downloaded();
+  assert.equal((await fbCheckPending).success, true);
+  assert.equal(fbCheck.counts().checks, 2);
+  assert.equal(fbCheck.counts().downloads, 1);
+
+  // R2 mirror download failure seamlessly falls back to GitHub and succeeds.
+  const fbDl = fixture();
+  const fbDlPending = fbDl.controller.download('1.81');
+  fbDl.checked(); await tick();
+  fbDl.updater.emit('download-progress', { percent: 55 });
+  fbDl.downloaded(Error('R2 connection reset'));
+  await tick();
+  assert.equal(fbDl.updater.feed.provider, 'github', 'R2 download failure must fall back to GitHub');
+  assert.ok(!fbDl.events.some(e => e.status === 'error'), 'R2 download error must not flash error before fallback');
+  fbDl.checked(); await tick(); fbDl.downloaded();
+  assert.equal((await fbDlPending).success, true);
+  assert.equal(fbDl.counts().checks, 2);
+  assert.equal(fbDl.counts().downloads, 2);
+  console.log('PASS R2 fallback: check and download failures seamlessly fall back to GitHub without premature error');
 
   for (const version of ['1.80.0', '1.79.0', '1.82.0', '1.81.0-beta.1']) {
     const f = fixture(), pending = f.controller.download('1.81');
@@ -89,6 +141,8 @@ function macFixture() {
     assert.equal(f.counts().downloads, 0);
   }
   const failure = fixture(), pending = failure.controller.download('1.81');
+  failure.checked(); await tick(); failure.downloaded(Error('sha512 mismatch: PRIVATE_URL'));
+  await tick();
   failure.checked(); await tick(); failure.downloaded(Error('sha512 mismatch: PRIVATE_URL'));
   assert.equal((await pending).success, false);
   assert.equal(failure.controller.install().success, false);
@@ -181,7 +235,7 @@ function macFixture() {
   syncFailure.updater.checkForUpdates = () => { syncChecks++; throw Error('synchronous check failure'); };
   assert.equal((await syncFailure.controller.download('1.81')).success, false);
   assert.equal((await syncFailure.controller.download('1.81')).success, false);
-  assert.equal(syncChecks, 2, 'synchronous check failure must release the operation before retry');
+  assert.equal(syncChecks, 4, 'each attempt tries R2 then GitHub and releases operation before retry');
   console.log('PASS retry: synchronous updater checks cannot leave a completed operation locked');
 
   // Unsigned macOS self-replace path: bypasses Squirrel.Mac and passes verified downloadedFile.

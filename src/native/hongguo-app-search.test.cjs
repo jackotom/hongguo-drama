@@ -410,3 +410,34 @@ test('fetchSeriesSeasons never caches expired-budget or truncated partial pagina
   assert.equal(third.results.length, 2);
   assert.equal(calls, callsAfterComplete, 'only completed results are served from cache');
 });
+
+test('parseSearchPayload includes unreleased subscribe_items as upcoming preview entries', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [{
+        subscribe_items: [{
+          item_id_str: '7689724560161115160',
+          name: '纸烬女王第二季',
+          cover: 'https://p3-reading-sign.fqnovelpic.com/novel-pic/test.jpg',
+          sub_info: '预计1月1日上线',
+          schedule_publish_time: 1798732800,
+          title_left_icon: { text: '预告' },
+          sub_title_list: [{ content: '1.8万人预约' }, { content: '都市' }],
+          item_desc: '未上线预告剧情简介',
+        }],
+      }],
+    }],
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].series_id, '7689724560161115160');
+  assert.equal(result.results[0].series_title, '纸烬女王第二季');
+  assert.equal(result.results[0].upcoming, true);
+  assert.equal(result.results[0].preview_badge, '预告');
+  assert.equal(result.results[0].schedule_text, '预计1月1日上线');
+  assert.equal(result.results[0].episode_count, 0);
+  assert.equal(result.results[0].heat, '1.8万人预约');
+});

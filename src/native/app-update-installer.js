@@ -1,6 +1,30 @@
-const { availableRelease } = require('./app-update');
+const { availableRelease, r2ReleaseBaseUrl } = require('./app-update');
+const {
+  DEFAULT_UPDATE_CONCURRENCY,
+  attachParallelUpdateDownload,
+} = require('./update-parallel-download');
 
-function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, macSelfReplace = null }) {
+const GITHUB_FEED = Object.freeze({ provider: 'github', owner: 'jackotom', repo: 'hongguo-drama' });
+
+function buildCandidateFeeds(expectedVersion) {
+  const mirrorUrl = r2ReleaseBaseUrl(expectedVersion);
+  if (!mirrorUrl) return [{ ...GITHUB_FEED }];
+  return [
+    { provider: 'generic', url: mirrorUrl, useMultipleRangeRequest: false },
+    { ...GITHUB_FEED },
+  ];
+}
+
+function createUpdateInstaller({
+  updater,
+  currentVersion,
+  isEnabled,
+  installBlocker,
+  emit,
+  macSelfReplace = null,
+  getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
+  parallelDownloadOptions = {},
+}) {
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -9,10 +33,14 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   // Release ZIPs are rebuilt after notarization; their old blockmaps are invalid.
   updater.disableDifferentialDownload = true;
   updater.logger = null;
-  updater.setFeedURL({ provider: 'github', owner: 'jackotom', repo: 'hongguo-drama' });
+  updater.setFeedURL({ ...GITHUB_FEED });
+  attachParallelUpdateDownload(updater, {
+    ...parallelDownloadOptions,
+    getConcurrency,
+  });
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
-  let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '';
+  let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '', suppressFallbackError = false;
   const getState = () => ({ ...state });
   const update = patch => { state = { ...state, ...patch }; emit(getState()); };
   const fail = error => ({ success: false, error, state: getState() });
@@ -26,6 +54,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     if (typeof info?.downloadedFile === 'string' && info.downloadedFile) downloadedFile = info.downloadedFile;
   });
   updater.on('error', () => {
+    if (suppressFallbackError) return;
     if (!['checking', 'downloading', 'installing'].includes(state.status) || !isEnabled()) return;
     clearNativeInstall();
     nativeReadyVersion = null;
@@ -35,6 +64,7 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   });
   function cancel() {
     generation++;
+    suppressFallbackError = false;
     clearNativeInstall();
     nativeReadyVersion = null;
     downloadedFile = '';
@@ -56,30 +86,48 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
     operationGeneration = request;
     downloadedFile = '';
     update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+    const feeds = buildCandidateFeeds(expectedVersion);
     operation = (async () => {
-      try {
-        const result = await updater.checkForUpdates();
-        if (request !== generation || !isEnabled()) { result?.cancellationToken?.cancel(); return fail('更新已取消。'); }
-        const release = availableRelease({ tag_name: result?.updateInfo?.version }, currentVersion);
-        if (!release || release.version !== expectedVersion) {
-          update({ status: 'error', error: '新版信息已变化，请重新检查更新。' });
+      for (let i = 0; i < feeds.length; i += 1) {
+        const isLastFeed = i === feeds.length - 1;
+        suppressFallbackError = !isLastFeed;
+        downloadedFile = '';
+        cancellationToken = null;
+        if (i > 0) {
+          update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+        }
+        try {
+          updater.setFeedURL(feeds[i]);
+          const result = await updater.checkForUpdates();
+          if (request !== generation || !isEnabled()) { result?.cancellationToken?.cancel(); return fail('更新已取消。'); }
+          const release = availableRelease({ tag_name: result?.updateInfo?.version }, currentVersion);
+          if (!release || release.version !== expectedVersion) {
+            suppressFallbackError = false;
+            update({ status: 'error', error: '新版信息已变化，请重新检查更新。' });
+            return fail(state.error);
+          }
+          cancellationToken = result.cancellationToken;
+          update({ status: 'downloading', percent: 0 });
+          const files = await updater.downloadUpdate(cancellationToken);
+          if (request !== generation || !isEnabled()) return fail('更新已取消。');
+          if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
+          suppressFallbackError = false;
+          // Only this operation's verified completion can make the update installable.
+          update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+          return { success: true, state: getState() };
+        } catch (_) {
+          if (request !== generation || !isEnabled()) return fail('更新已取消。');
+          cancellationToken?.cancel?.();
+          cancellationToken = null;
+          downloadedFile = '';
+          if (!isLastFeed) continue;
+          suppressFallbackError = false;
+          update({ status: 'error', error: '更新下载或校验失败，请检查网络后重试。' });
           return fail(state.error);
         }
-        cancellationToken = result.cancellationToken;
-        update({ status: 'downloading' });
-        const files = await updater.downloadUpdate(cancellationToken);
-        if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
-        // Only this operation's verified completion can make the update installable.
-        update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
-        return { success: true, state: getState() };
-      } catch (_) {
-        if (request !== generation || !isEnabled()) return fail('更新已取消。');
-        downloadedFile = '';
-        update({ status: 'error', error: '更新下载或校验失败，请检查网络后重试。' });
-        return fail(state.error);
       }
-    })().finally(() => { operation = null; cancellationToken = null; });
+      return fail('更新下载或校验失败，请检查网络后重试。');
+    })().finally(() => { suppressFallbackError = false; operation = null; cancellationToken = null; });
     return operation;
   }
   function clearNativeInstall() {
