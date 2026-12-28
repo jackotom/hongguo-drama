@@ -453,22 +453,30 @@ async function fetchPlayUrlFromWeb(vid, sid, onFailure, signal) {
     throwIfAborted(signal);
     if (error.code === 'PUBLIC_ACCESS_LIMITED') {
       const epIndex = sid ? episodeIndexByVid.get(`${sid}:${vid}`) : null;
-      if (epIndex >= 1 && epIndex <= 10) {
+      let accessibleEpisodes = null;
+      if (/^\d{1,30}$/.test(String(sid || ''))) {
         try {
           const tokens = await fetchWebPublicTokens(sid, signal);
-          const token = tokens[epIndex - 1];
-          if (typeof token === 'string' && /^v\d+_[A-Za-z0-9_-]{8,128}$/.test(token)) {
-            const tokenFallback = await fetchPublicFallbackPlayUrl(token, signal, vid);
-            if (tokenFallback) return tokenFallback;
+          if (tokens.length > 0 && (!epIndex || epIndex > tokens.length)) {
+            accessibleEpisodes = tokens.length;
+          }
+          if (epIndex >= 1 && epIndex <= 10) {
+            const token = tokens[epIndex - 1];
+            if (typeof token === 'string' && /^v\d+_[A-Za-z0-9_-]{8,128}$/.test(token)) {
+              const tokenFallback = await fetchPublicFallbackPlayUrl(token, signal, vid);
+              if (tokenFallback) return tokenFallback;
+            }
           }
         } catch (tokenError) {
           throwIfAborted(signal);
           if (tokenError.code === 'PUBLIC_ACCESS_LIMITED') {
+            if (accessibleEpisodes !== null) tokenError.accessibleEpisodes = accessibleEpisodes;
             onFailure?.(tokenError);
             return null;
           }
         }
       }
+      if (accessibleEpisodes !== null) error.accessibleEpisodes = accessibleEpisodes;
       onFailure?.(error);
       return null;
     }
@@ -1003,7 +1011,13 @@ function classifySourceFailure(source, error) {
   if (code === 'ERR_CANCELED') return { source, code, message: '已取消 App 片源请求' };
   if (code === 'PUBLIC_ACCESS_LIMITED' || code === 'public_fallback_unavailable'
       || code === 'protected_playback_unavailable') {
-    return { source, code: 'PUBLIC_ACCESS_LIMITED', message: '官网公开片源不提供本集，需在官方 App 观看' };
+    const accessibleEpisodes = Number(error?.accessibleEpisodes);
+    return {
+      source,
+      code: 'PUBLIC_ACCESS_LIMITED',
+      message: '官网公开片源不提供本集，需在官方 App 观看',
+      ...(Number.isSafeInteger(accessibleEpisodes) && accessibleEpisodes > 0 ? { accessibleEpisodes } : {}),
+    };
   }
   const networkDetails = { DNS: 'DNS 解析失败', CONNECTION: '连接失败', TLS: 'TLS 证书或握手失败' };
   const network = typeof error?.networkFailure === 'string' && Object.hasOwn(networkDetails, error.networkFailure)
@@ -1653,4 +1667,5 @@ module.exports = {
   WEB_UA,
   WEB_REFERER,
   markWebMediaFailure,
+  classifySourceFailure,
 };

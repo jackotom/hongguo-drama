@@ -470,7 +470,8 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
     const headers = {
         'User-Agent': SEARCH_UA, Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
+        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
+        'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, null, khronos, random), 'x-helios': helios(khronos),
         'x-medusa': buildMedusa(url, null, khronos, device), 'x-tt-dt': '',

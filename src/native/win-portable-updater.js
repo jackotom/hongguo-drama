@@ -1,5 +1,13 @@
 const crypto = require('node:crypto');
-const fs = require('node:fs');
+function loadRawFs() {
+  try {
+    return require('original-fs');
+  } catch (err) {
+    if (err?.code === 'MODULE_NOT_FOUND') return require('node:fs');
+    throw err;
+  }
+}
+const fs = loadRawFs();
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');

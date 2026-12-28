@@ -1290,3 +1290,53 @@ test('install reports specific prep phase/code error and falls back to target di
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('win-portable-updater prefers original-fs when running inside Electron', async () => {
+  const Module = require('node:module');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-original-fs-'));
+  const zipPath = path.join(tmpDir, 'dir-portable.zip');
+  const extractDir = path.join(tmpDir, 'extract');
+  const peExe = Buffer.alloc(64);
+  peExe[0] = 0x4d;
+  peExe[1] = 0x5a;
+  const asarBuf = Buffer.from('fake-asar-payload-not-real-archive');
+  fs.writeFileSync(zipPath, buildTestZip([
+    { name: '红果短剧.exe', data: peExe },
+    { name: PORTABLE_MARKER, data: 'portable' },
+    { name: 'resources/app.asar', data: asarBuf },
+  ], { withCrc: true }));
+
+  const origLoad = Module._load;
+  const origFsCalls = [];
+  const rawFsProxy = new Proxy(fs, {
+    get(target, prop) {
+      const value = target[prop];
+      if (typeof value !== 'function') return value;
+      return (...args) => {
+        if (args.some(arg => typeof arg === 'string' && arg.endsWith('app.asar'))) {
+          origFsCalls.push(String(prop));
+        }
+        return value.apply(target, args);
+      };
+    },
+  });
+  const updaterPath = require.resolve('./win-portable-updater');
+  const savedCache = require.cache[updaterPath];
+  delete require.cache[updaterPath];
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'original-fs') return rawFsProxy;
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const isolatedUpdater = require('./win-portable-updater');
+    await isolatedUpdater.extractPortableDirZip(zipPath, extractDir, { targetExeName: '红果短剧.exe' });
+    assert.ok(origFsCalls.includes('createWriteStream'), 'app.asar must be written via original-fs');
+    assert.ok(origFsCalls.includes('existsSync'), 'app.asar existence check must use original-fs');
+    assert.deepEqual(fs.readFileSync(path.join(extractDir, 'resources', 'app.asar')), asarBuf);
+  } finally {
+    Module._load = origLoad;
+    if (savedCache) require.cache[updaterPath] = savedCache;
+    else delete require.cache[updaterPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

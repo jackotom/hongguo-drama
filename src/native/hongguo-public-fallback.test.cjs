@@ -84,3 +84,38 @@ test('web episode list accepts v1_ public token vids and rejects invalid or dupl
     [2, 'v1_ZyXwVuTs5678'],
   ]);
 });
+
+test('restricted public episode preserves accessibleEpisodes when web token list has fewer episodes', async () => {
+  const routerJson = JSON.stringify({
+    loaderData: {
+      'player_(series_id)/page': {
+        isSuccess: true,
+        series_id: '7719094591923686425',
+        seriesDetail: {
+          series_id: '7719094591923686425',
+          series_name: '红果满枝',
+          episode_cnt: 31,
+          vid_list: ['v1_ep1aaaaa111', 'v1_ep2aaaaa222', 'v1_ep3aaaaa333', 'v1_ep4aaaaa444', 'v1_ep5aaaaa555'],
+        },
+      },
+    },
+  });
+  const html = `<html><script>window._ROUTER_DATA = ${routerJson};</script></html>`;
+  const axiosMock = Object.assign(async config => {
+    if (String(config.url).includes('/fallback-play-info')) {
+      return { status: 403, headers: {}, data: { error: 'public_fallback_unavailable' } };
+    }
+    return { status: 200, headers: {}, data: html };
+  }, {
+    get: async () => ({ status: 200, headers: {}, data: html }),
+  });
+  const native = loadNative({ axios: axiosMock });
+  let failure;
+  const result = await native.fetchPlayUrlFromWeb('7719094602581429273', '7719094591923686425', value => { failure = value; }, AbortSignal.timeout(5000));
+  assert.equal(result, null);
+  assert.equal(failure.code, 'PUBLIC_ACCESS_LIMITED');
+  assert.equal(failure.accessibleEpisodes, 5);
+  const classified = native.classifySourceFailure('web', failure);
+  assert.equal(classified.code, 'PUBLIC_ACCESS_LIMITED');
+  assert.equal(classified.accessibleEpisodes, 5);
+});

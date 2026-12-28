@@ -1524,7 +1524,11 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
     } else {
       const retries = task.sourceRetries || 0;
       const publicLimited = numeric && sourceFailureIsPublicLimited(error);
-      const accessible = Number(task.hongguoInfo?.web_accessible_episodes);
+      const sourceAccessible = Array.isArray(error?.sources)
+        ? Number(error.sources.find(item => item?.code === 'PUBLIC_ACCESS_LIMITED' && Number.isSafeInteger(Number(item.accessibleEpisodes)) && Number(item.accessibleEpisodes) > 0)?.accessibleEpisodes)
+        : 0;
+      const infoAccessible = Number(task.hongguoInfo?.web_accessible_episodes);
+      const accessible = Number.isSafeInteger(infoAccessible) && infoAccessible > 0 ? infoAccessible : sourceAccessible;
       task.status = 'failed';
       task.error = publicLimited
         ? `本集不在官网公开片源范围${Number.isSafeInteger(accessible) && accessible > 0 ? `（公开源只提供前 ${accessible} 集）` : ''}；后续集需在官方 App 观看，本应用不绕过登录、付费或 DRM。`

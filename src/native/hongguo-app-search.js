@@ -189,8 +189,9 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
 
 function toSubscribeSearchItem(sub, extra = {}) {
   if (!sub || typeof sub !== 'object') return null;
-  const seriesId = safeIdString(sub.item_id_str ?? sub.item_id ?? sub.series_id);
-  const title = cleanTitle(sub.name || sub.title || sub.series_title || '');
+  const detail = sub.video_detail && typeof sub.video_detail === 'object' ? sub.video_detail : {};
+  const seriesId = safeIdString(sub.series_id_str ?? sub.item_id_str ?? sub.item_id ?? sub.series_id ?? detail.series_id);
+  const title = cleanTitle(sub.name || sub.title || sub.series_title || sub.series_name || detail.series_title || '');
   if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
   const tags = tagsFromVideo(sub);
   let heat = '';
@@ -205,27 +206,45 @@ function toSubscribeSearchItem(sub, extra = {}) {
       }
     }
   }
-  const publishRaw = Number(sub.schedule_publish_time || sub.expected_publish_time) || 0;
+  const publishRaw = Number(sub.schedule_publish_time || sub.expected_publish_time || detail.schedule_publish_time || detail.expected_publish_time) || 0;
   const schedulePublishTime = publishRaw > 0 && publishRaw < 10_000_000_000 ? publishRaw * 1000 : publishRaw;
-  const scheduleText = cleanTitle(sub.sub_info || sub.expected_rec_text || '');
-  const previewBadge = cleanTitle(sub.title_left_icon?.text || '') || '预告';
+  const scheduleText = cleanTitle(sub.sub_info || sub.expected_rec_text || detail.sub_info || detail.expected_rec_text || '');
+  const previewBadge = cleanTitle(sub.title_left_icon?.text || detail.title_left_icon?.text || '') || '预告';
   return {
     series_id: seriesId,
     series_title: title,
-    cover: appCover(sub.cover),
+    cover: appCover(sub.cover || sub.series_cover || detail.series_cover),
     episode_count: 0,
     upcoming: true,
     preview_badge: previewBadge,
     ...(scheduleText ? { schedule_text: scheduleText } : {}),
     ...(schedulePublishTime > 0 ? { schedule_publish_time: schedulePublishTime } : {}),
     ...(tags.length ? { tags } : {}),
-    description: cleanTitle(sub.item_desc || sub.video_desc || sub.intro || ''),
+    description: cleanTitle(sub.item_desc || sub.video_desc || sub.intro || detail.series_intro || ''),
     ...(heat ? { heat } : {}),
     content_type: '1007',
     source: 'hongguo',
     url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,
     ...extra,
   };
+}
+
+function collectUpcomingFromCell(cell, extra = {}) {
+  const out = [];
+  if (Array.isArray(cell?.subscribe_items)) {
+    for (const sub of cell.subscribe_items) {
+      const item = toSubscribeSearchItem(sub, extra);
+      if (item) out.push(item);
+    }
+  }
+  if (Array.isArray(cell?.video_data)) {
+    for (const video of cell.video_data) {
+      if (Number(video?.content_type) !== 1007) continue;
+      const item = toSubscribeSearchItem(video, extra);
+      if (item) out.push(item);
+    }
+  }
+  return out;
 }
 
 function parseLynxCell(cell) {
@@ -256,27 +275,31 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
     for (const video of videos) {
       pushItem(toSearchItem(video, cell, {}, { sharedCell }));
     }
-    if (Array.isArray(cell?.subscribe_items)) {
-      for (const sub of cell.subscribe_items) {
-        pushItem(toSubscribeSearchItem(sub));
-      }
+    for (const item of collectUpcomingFromCell(cell)) {
+      pushItem(item);
     }
     const lynx = parseLynxCell(cell);
     const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
     const lynxUrl = String(cell?.cell_url || lynx?.cell_url || '');
     const isSeriesCard = lynxName === '系列剧' || lynxUrl.includes('same_ip_same_series_land_page');
     const isAltVersionCard = lynxName === '其他版本' || lynxUrl.includes('same_ip_diff_series_land_page');
-    if (Array.isArray(lynx?.cell_data) && (isSeriesCard || isAltVersionCard)) {
+    const lynxExtra = isSeriesCard ? { same_series: true } : {};
+    if (Array.isArray(lynx?.subscribe_items)) {
+      for (const sub of lynx.subscribe_items) {
+        pushItem(toSubscribeSearchItem(sub, lynxExtra));
+      }
+    }
+    if (Array.isArray(lynx?.cell_data)) {
       for (const subCell of lynx.cell_data) {
-        const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
-        const subShared = subVideos.length > 1;
-        for (const subVideo of subVideos) {
-          pushItem(toSearchItem(subVideo, subCell, isSeriesCard ? { same_series: true } : {}, { sharedCell: subShared }));
-        }
-        if (Array.isArray(subCell?.subscribe_items)) {
-          for (const sub of subCell.subscribe_items) {
-            pushItem(toSubscribeSearchItem(sub, isSeriesCard ? { same_series: true } : {}));
+        if (isSeriesCard || isAltVersionCard) {
+          const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
+          const subShared = subVideos.length > 1;
+          for (const subVideo of subVideos) {
+            pushItem(toSearchItem(subVideo, subCell, lynxExtra, { sharedCell: subShared }));
           }
+        }
+        for (const item of collectUpcomingFromCell(subCell, lynxExtra)) {
+          pushItem(item);
         }
       }
     }
@@ -371,42 +394,65 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       }
       fetchedAnyPage = true;
       recordSuccess();
-      const block = Array.isArray(payload.data) ? payload.data[0] : null;
-      const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
+      const blocks = Array.isArray(payload.data) ? payload.data : [];
       let addedOnPage = 0;
-      for (const cell of cells) {
-        const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
-        const sharedCell = videos.length > 1;
-        for (const video of videos) {
-          const item = toSearchItem(video, cell, { same_series: true }, { sharedCell });
-          if (item && !seen.has(item.series_id)) {
-            seen.add(item.series_id);
-            results.push(item);
-            addedOnPage += 1;
+      let totalCells = 0;
+      const pushSeason = item => {
+        if (item && !seen.has(item.series_id)) {
+          seen.add(item.series_id);
+          results.push(item);
+          addedOnPage += 1;
+        }
+      };
+      for (const block of blocks) {
+        if (Array.isArray(block?.subscribe_items)) {
+          for (const sub of block.subscribe_items) {
+            pushSeason(toSubscribeSearchItem(sub, { same_series: true }));
           }
         }
-        if (Array.isArray(cell?.subscribe_items)) {
-          for (const sub of cell.subscribe_items) {
-            const item = toSubscribeSearchItem(sub, { same_series: true });
-            if (item && !seen.has(item.series_id)) {
-              seen.add(item.series_id);
-              results.push(item);
-              addedOnPage += 1;
+        const cells = Array.isArray(block?.cell_data) ? block.cell_data : [];
+        totalCells += cells.length;
+        for (const cell of cells) {
+          const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+          const sharedCell = videos.length > 1;
+          for (const video of videos) {
+            pushSeason(toSearchItem(video, cell, { same_series: true }, { sharedCell }));
+          }
+          for (const item of collectUpcomingFromCell(cell, { same_series: true })) {
+            pushSeason(item);
+          }
+          const lynx = parseLynxCell(cell);
+          if (Array.isArray(lynx?.subscribe_items)) {
+            for (const sub of lynx.subscribe_items) {
+              pushSeason(toSubscribeSearchItem(sub, { same_series: true }));
+            }
+          }
+          if (Array.isArray(lynx?.cell_data)) {
+            for (const subCell of lynx.cell_data) {
+              const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
+              const subShared = subVideos.length > 1;
+              for (const subVideo of subVideos) {
+                pushSeason(toSearchItem(subVideo, subCell, { same_series: true }, { sharedCell: subShared }));
+              }
+              for (const item of collectUpcomingFromCell(subCell, { same_series: true })) {
+                pushSeason(item);
+              }
             }
           }
         }
       }
-      if (block?.has_more !== true || !cells.length || addedOnPage === 0) {
+      const paginationBlock = blocks.find(item => item?.has_more === true) || blocks[0] || null;
+      if (paginationBlock?.has_more !== true || totalCells === 0 || addedOnPage === 0) {
         completed = true;
         break;
       }
-      const nextOffset = parseSearchInteger(block.next_offset);
+      const nextOffset = parseSearchInteger(paginationBlock.next_offset);
       if (nextOffset === null || nextOffset <= offset) {
         completed = true;
         break;
       }
       offset = nextOffset;
-      if (block.session_id) sessionId = String(block.session_id);
+      if (paginationBlock.session_id) sessionId = String(paginationBlock.session_id);
       if (pageIndex === pageLimit - 1) completed = true;
     }
     if (!fetchedAnyPage) {
