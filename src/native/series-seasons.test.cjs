@@ -126,3 +126,52 @@ test('findSeriesSequels supports direction all for download page multi-season sw
     ['7000000000000000003', 3, false],
   ]);
 });
+
+test('findSeriesSequels assigns unique ordered seasons and subtitle labels to unnumbered sequels (#257)', async () => {
+  const cn = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九'];
+  const s1 = { series_id: '7615465407347952664', series_title: '聚宝仙盆之杂灵根才是真BOSS' };
+  const numbered = [];
+  for (let i = 2; i <= 19; i += 1) {
+    numbered.push({
+      series_id: String(7615465407347952664n + BigInt(i) * 100000000000000n),
+      series_title: `聚宝仙盆之杂灵根才是真BOSS第${cn[i]}季`,
+    });
+  }
+  const s19 = numbered[numbered.length - 1];
+  const unnumbered = {
+    series_id: '7719651985342876696',
+    series_title: '聚宝仙盆之杂灵根才是真BOSS逆命归来',
+  };
+  const allItems = [s1, ...numbered, unnumbered];
+  const expandSeasons = async currentId => ({
+    success: true,
+    results: allItems.filter(item => item.series_id !== currentId),
+  });
+  const search = async () => ({ success: true, results: [] });
+
+  const fromS1 = await findSeriesSequels(s1, [], search, { direction: 'all', expandSeasons });
+  assert.equal(fromS1.success, true);
+  assert.equal(fromS1.results.length, 20);
+  assert.deepEqual(
+    fromS1.results.map(item => item.season),
+    Array.from({ length: 20 }, (_, idx) => idx + 1),
+  );
+  assert.equal(fromS1.results[0].series_id, s1.series_id);
+  assert.equal(fromS1.results[0].season_label, undefined);
+  assert.equal(fromS1.results[18].series_id, s19.series_id);
+  assert.equal(fromS1.results[18].season_label, undefined);
+  assert.equal(fromS1.results[19].series_id, unnumbered.series_id);
+  assert.equal(fromS1.results[19].season_label, '逆命归来');
+
+  const fromUnnumbered = await findSeriesSequels(unnumbered, [], search, { direction: 'all', expandSeasons });
+  assert.equal(fromUnnumbered.success, true);
+  assert.deepEqual(
+    fromUnnumbered.results.map(item => [item.series_id, item.season, item.season_label || '']),
+    fromS1.results.map(item => [item.series_id, item.season, item.season_label || '']),
+  );
+
+  const prevFromUnnumbered = await findSeriesSequels(unnumbered, [], search, { direction: 'prev', expandSeasons });
+  assert.equal(prevFromUnnumbered.success, true);
+  assert.notEqual(prevFromUnnumbered.atFirstSeason, true);
+  assert.equal(prevFromUnnumbered.results[0].series_id, s19.series_id);
+});

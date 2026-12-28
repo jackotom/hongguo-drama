@@ -87,6 +87,7 @@ export default function SeasonSwitcher({
           const itemId = String(item.series_id);
           const isCurrent = itemId === sid;
           const isSwitching = String(switchingId) === itemId;
+          const label = item.season_label ? item.season_label : t("第 {0} 季", [item.season]);
           return (
             <button
               key={itemId}
@@ -97,7 +98,7 @@ export default function SeasonSwitcher({
               title={item.series_title}
               onClick={() => onSelectSeason?.(item)}
             >
-              <span>{t("第 {0} 季", [item.season])}</span>
+              <span>{label}</span>
               {isSwitching && <span className="season-pill-state">{t("切换中…")}</span>}
             </button>
           );
