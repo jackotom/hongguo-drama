@@ -16,6 +16,7 @@ const {
   selectPortableAsset,
   parseSha256ForAsset,
   canonicalStagedFilename,
+  readZipEntryNames,
   validatePortableDirZip,
   extractPortableDirZip,
   assertAllowedRedirect,
@@ -571,7 +572,7 @@ test('makePortableZip produces an unpacked directory portable ZIP that passes va
       sevenZip: null,
     });
     assert.equal(res.zipPath, outZip);
-    assert.equal(res.folderName, '红果短剧-10.2.6');
+    assert.equal(res.folderName, '');
     assert.ok(fs.existsSync(outZip));
     assert.ok(fs.existsSync(unpacked));
     assert.equal(fs.existsSync(path.join(unpacked, PORTABLE_MARKER)), false);
@@ -579,6 +580,10 @@ test('makePortableZip produces an unpacked directory portable ZIP that passes va
     const validated = validatePortableDirZip(outZip);
     assert.equal(validated.ok, true);
     assert.equal(validated.exeName, '红果短剧.exe');
+    const names = readZipEntryNames(outZip);
+    assert.ok(names.entries.includes(PORTABLE_MARKER));
+    assert.ok(names.entries.includes('红果短剧.exe'));
+    assert.ok(names.entries.every((name) => !name.startsWith('红果短剧-10.2.6/')));
 
     assert.throws(() => makePortableZip({ root: fakeRoot, srcDir: unpacked, outPath: outZip, folderName: '../escape', sevenZip: null }), /无效的压缩顶层目录名/);
     assert.throws(() => makePortableZip({ root: fakeRoot, srcDir: unpacked, outPath: outZip, folderName: 'win-unpacked', sevenZip: null }), /重名/);

@@ -1626,7 +1626,7 @@ function createAccountService({
       return uploadProgress();
     },
 
-    async uploadLocalHistory(accountId, items = []) {
+    async uploadLocalHistory(accountId, items = [], options = {}) {
       await ensureRestored();
       const current = credentials;
       const currentProfile = profile;
@@ -1831,12 +1831,59 @@ function createAccountService({
         onProgress(progressStatus());
       }
 
+      const rawFavoriteIds = Array.isArray(options?.favoriteIds) ? options.favoriteIds : [];
+      const favoriteCandidates = [...new Set(rawFavoriteIds.map(v => String(v || '').trim()).filter(id => /^\d{6,30}$/.test(id)))];
+      let favoritesSummary = {};
+      if (favoriteCandidates.length > 0) {
+        let favoritesUploaded = 0;
+        let favoritesSkipped = 0;
+        let favoritesFailed = 0;
+        let cloudFavSet = null;
+        try {
+          const cloudFavRes = await this.favorites();
+          if (cloudFavRes?.success && Array.isArray(cloudFavRes.results)) {
+            cloudFavSet = new Set(cloudFavRes.results.map(row => String(row.series_id || '')));
+          }
+        } catch {}
+        for (const sid of favoriteCandidates) {
+          if (token !== generation || credentials !== current) {
+            return {
+              success: true, signedIn: false, account: null,
+              uploaded, skipped, unverified, failed, total: candidates.length,
+              favoritesTotal: favoriteCandidates.length, favoritesUploaded, favoritesSkipped, favoritesFailed,
+            };
+          }
+          if (cloudFavSet && cloudFavSet.has(sid)) {
+            favoritesSkipped++;
+            continue;
+          }
+          try {
+            const favRes = await this.setFavorite(sid, true);
+            if (favRes?.success && favRes.signedIn !== false) {
+              favoritesUploaded++;
+              cloudFavSet?.add(sid);
+            } else {
+              favoritesFailed++;
+            }
+          } catch {
+            favoritesFailed++;
+          }
+        }
+        favoritesSummary = {
+          favoritesTotal: favoriteCandidates.length,
+          favoritesUploaded,
+          favoritesSkipped,
+          favoritesFailed,
+        };
+      }
+
       return publicAccount({
         uploaded,
         skipped,
         unverified,
         failed,
         total: candidates.length,
+        ...favoritesSummary,
         progress: progressStatus(),
       });
     },

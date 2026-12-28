@@ -287,7 +287,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 红果账号
   setProgressSync: (accountId, enabled) => ipcRenderer.invoke('set-progress-sync', accountId, enabled),
-  uploadLocalHistory: (accountId) => ipcRenderer.invoke('upload-local-history', accountId),
+  uploadLocalHistory: (accountId, options) => (
+    options === undefined
+      ? ipcRenderer.invoke('upload-local-history', accountId)
+      : ipcRenderer.invoke('upload-local-history', accountId, options)
+  ),
   onAccountProgress: (cb) => {
     const listener = (_event, data) => cb(data);
     ipcRenderer.on('account-progress', listener);
@@ -338,6 +342,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getFfmpegStatus: () => ipcRenderer.invoke('get-ffmpeg-status'),
   inspectMergeSeries: (seriesId) => ipcRenderer.invoke('inspect-merge-series', seriesId),
   mergeSeries: (seriesId, outputName, options) => ipcRenderer.invoke('merge-series', seriesId, outputName, options),
+  mergeSeriesBatch: (seriesIds, options) => ipcRenderer.invoke('merge-series-batch', seriesIds, options),
+  cancelMergeBatch: () => ipcRenderer.invoke('cancel-merge-batch'),
+  getMergeBatchStatus: () => ipcRenderer.invoke('get-merge-batch-status'),
+  onMergeBatchProgress: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('merge-batch-progress', listener);
+    return () => ipcRenderer.removeListener('merge-batch-progress', listener);
+  },
   cancelMerge: (id) => ipcRenderer.invoke('cancel-merge', id),
   getMergeTasks: () => ipcRenderer.invoke('get-merge-tasks'),
   deleteMergeTask: (id) => ipcRenderer.invoke('delete-merge-task', id),

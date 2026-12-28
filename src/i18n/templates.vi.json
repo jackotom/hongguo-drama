@@ -557,5 +557,12 @@
   "弹幕 {0} 份{1}、评论 {2} 份{3}、剧评 {4} 份{5}": "Bình luận chạy: {0} file{1}; Bình luận: {2} file{3}; Đánh giá: {4} file{5}",
   "弹幕 {0} 份{1}、评论 {2} 份{3}": "Bình luận chạy: {0} file{1}; Bình luận: {2} file{3}",
   "弹幕 {0} 份{1}、剧评 {2} 份{3}": "Bình luận chạy: {0} file{1}; Đánh giá: {2} file{3}",
-  "评论 {0} 份{1}、剧评 {2} 份{3}": "Bình luận: {0} file{1}; Đánh giá: {2} file{3}"
+  "评论 {0} 份{1}、剧评 {2} 份{3}": "Bình luận: {0} file{1}; Đánh giá: {2} file{3}",
+  "批量合并 ({0} 部)": "Gộp hàng loạt ({0} bộ)",
+  "批量按剧目合并进行中：{0} / {1} 部": "Đang gộp hàng loạt theo phim: {0} / {1} bộ",
+  "成功 {0} 部": "Thành công {0} bộ",
+  "失败 {0} 部": "Thất bại {0} bộ",
+  "自动按剧目分组，依次将每部已选短剧的已下载分集合并为一个独立 mp4（共已选 {0} / {1} 部）。": "Tự động nhóm theo từng bộ và lần lượt gộp các tập đã tải của mỗi phim đã chọn thành một tệp MP4 riêng (đã chọn {0} / {1} bộ).",
+  "跳过 {0} 部云端已收藏": "bỏ qua {0} bộ đã có trong yêu thích đám mây",
+  "查看《{0}》详情": "Xem chi tiết \"{0}\""
 }

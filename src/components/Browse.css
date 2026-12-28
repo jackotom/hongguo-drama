@@ -72,4 +72,11 @@
 .browse-completion-label { color: var(--text-secondary); font-size: 11px; margin-top: 4px; }
 .browse-filter-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 40px 16px; text-align: center; color: var(--text-secondary); }
 
-.browse-card-item { display: contents; }
+.browse-card-item { display: flex; flex-direction: column; min-width: 0; }
+.browse-card-quick-actions { display: flex; gap: 6px; margin-top: 8px; }
+.browse-card-quick-actions .btn { flex: 1; justify-content: center; padding: 5px 8px; font-size: 12px; min-height: 28px; }
+.series-quick-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.browse-drawer-quick-actions { margin-top: 10px; }
+.browse-drawer-desc { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
+.badge-preview { font-size: 11px; line-height: 1.5; color: #9a5b13; background: #fff4e5; border: 1px solid #f0cfa0; border-radius: 5px; padding: 1px 6px; white-space: nowrap; font-weight: 600; }
+[data-theme="dark"] .badge-preview { color: #f6c278; background: #3b2d18; border-color: #6b4e24; }

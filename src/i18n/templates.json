@@ -316,5 +316,12 @@
   "复制失败，请手动选择复制命令：{0}": "Copy failed. Select and copy the command: {0}",
   "已载入 {0} 条弹幕": "Loaded {0} comments",
   "已载入 {0} 条弹幕（{1}）": "Loaded {0} comments ({1})",
-  "共 {0} 季，点击直接切换": "{0} seasons. Click to switch"
+  "共 {0} 季，点击直接切换": "{0} seasons. Click to switch",
+  "批量合并 ({0} 部)": "Batch Merge ({0})",
+  "批量按剧目合并进行中：{0} / {1} 部": "Batch merging by drama: {0} / {1}",
+  "成功 {0} 部": "{0} succeeded",
+  "失败 {0} 部": "{0} failed",
+  "自动按剧目分组，依次将每部已选短剧的已下载分集合并为一个独立 mp4（共已选 {0} / {1} 部）。": "Automatically group by drama and merge each selected title into a separate MP4 in turn ({0} / {1} selected).",
+  "跳过 {0} 部云端已收藏": "skipped {0} already in cloud favorites",
+  "查看《{0}》详情": "View details for \"{0}\""
 }

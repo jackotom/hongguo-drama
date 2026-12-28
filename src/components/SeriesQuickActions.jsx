@@ -1,0 +1,220 @@
+import React, { useEffect, useState } from 'react';
+import { t, useLanguage } from '../i18n';
+import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
+
+const ACCOUNT_CACHE_TTL_MS = 60_000;
+const SYNC_EVENT = 'hongguo:series-quick-actions-changed';
+
+const accountState = {
+  signedIn: null,
+  favorites: new Set(),
+  favoritesAt: 0,
+  favoritesPending: null,
+  reservations: new Set(),
+  reservationsAt: 0,
+  reservationsPending: null,
+  accountListenerAttached: false,
+};
+
+function notifySync() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SYNC_EVENT));
+  }
+}
+
+function attachAccountListener() {
+  if (accountState.accountListenerAttached || typeof window === 'undefined') return;
+  if (typeof window.electronAPI?.onAccountUpdated !== 'function') return;
+  accountState.accountListenerAttached = true;
+  window.electronAPI.onAccountUpdated((payload) => {
+    accountState.favoritesAt = 0;
+    accountState.reservationsAt = 0;
+    if (payload?.signedIn === false) {
+      accountState.signedIn = false;
+      accountState.favorites = new Set();
+      accountState.reservations = new Set();
+    } else {
+      accountState.signedIn = null;
+    }
+    notifySync();
+  });
+}
+
+async function ensureAccountFavorites(force = false) {
+  if (!window.electronAPI?.getAccountFavorites) return;
+  if (!force && accountState.favoritesAt > 0 && Date.now() - accountState.favoritesAt < ACCOUNT_CACHE_TTL_MS) return;
+  if (accountState.favoritesPending) return accountState.favoritesPending;
+  accountState.favoritesPending = window.electronAPI.getAccountFavorites().then((res) => {
+    accountState.favoritesAt = Date.now();
+    if (res?.success && res.signedIn && Array.isArray(res.results)) {
+      accountState.signedIn = true;
+      accountState.favorites = new Set(res.results.map(item => String(item.series_id || '')).filter(Boolean));
+    } else if (res?.signedIn === false) {
+      accountState.signedIn = false;
+      accountState.favorites = new Set();
+    }
+    notifySync();
+  }).catch(() => {}).finally(() => {
+    accountState.favoritesPending = null;
+  });
+  return accountState.favoritesPending;
+}
+
+async function ensureAccountReservations(force = false) {
+  if (!window.electronAPI?.getAccountReservations) return;
+  if (!force && accountState.reservationsAt > 0 && Date.now() - accountState.reservationsAt < ACCOUNT_CACHE_TTL_MS) return;
+  if (accountState.reservationsPending) return accountState.reservationsPending;
+  accountState.reservationsPending = window.electronAPI.getAccountReservations({ online: false, offset: 0 }).then((res) => {
+    accountState.reservationsAt = Date.now();
+    if (res?.success && res.signedIn && Array.isArray(res.items)) {
+      accountState.signedIn = true;
+      accountState.reservations = new Set(res.items.map(item => String(item.series_id || item.reservationId || '')).filter(Boolean));
+    } else if (res?.signedIn === false) {
+      accountState.signedIn = false;
+      accountState.reservations = new Set();
+    }
+    notifySync();
+  }).catch(() => {}).finally(() => {
+    accountState.reservationsPending = null;
+  });
+  return accountState.reservationsPending;
+}
+
+export default function SeriesQuickActions({
+  seriesId,
+  title = '',
+  cover = '',
+  upcoming = false,
+  showLocalFavorite = true,
+  showAccountFollow = true,
+  showAccountReserve = false,
+  size = 'sm',
+  className = '',
+  onFeedback,
+}) {
+  useLanguage();
+  const id = String(seriesId || '').trim();
+  const isHongguoId = /^\d{6,30}$/.test(id);
+  const [library, setLibrary] = useState(readLocalLibrary);
+  const [, setTick] = useState(0);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [reserveBusy, setReserveBusy] = useState(false);
+
+  useEffect(() => subscribeLocalLibrary(setLibrary), []);
+
+  useEffect(() => {
+    attachAccountListener();
+    const bump = () => setTick(n => n + 1);
+    window.addEventListener(SYNC_EVENT, bump);
+    return () => window.removeEventListener(SYNC_EVENT, bump);
+  }, []);
+
+  useEffect(() => {
+    if (!id || !isHongguoId) return;
+    if (showAccountFollow) void ensureAccountFavorites();
+    if (showAccountReserve || upcoming) void ensureAccountReservations();
+  }, [id, isHongguoId, showAccountFollow, showAccountReserve, upcoming]);
+
+  if (!id) return null;
+
+  const localFavorite = library.items.some(item => String(item.id) === id && item.favorite);
+  const accountFollowed = isHongguoId && accountState.favorites.has(id);
+  const accountReserved = isHongguoId && accountState.reservations.has(id);
+  const sizeClass = size === 'sm' ? ' btn-sm' : '';
+
+  const emitFeedback = (text, type = 'success') => {
+    onFeedback?.(text, type);
+  };
+
+  const toggleLocalFavorite = () => {
+    const next = !localFavorite;
+    setLibrary(saveLocalSeries({ id, title: title || `剧集 ${id}`, cover, favorite: next }));
+    emitFeedback(next ? t('已收藏到本机') : t('已取消本机收藏'), 'success');
+  };
+
+  const toggleAccountFollow = async () => {
+    if (!isHongguoId || followBusy || !window.electronAPI?.setAccountFavorite) return;
+    const next = !accountFollowed;
+    setFollowBusy(true);
+    try {
+      const res = await window.electronAPI.setAccountFavorite(id, next);
+      if (!res?.success || res.signedIn === false) {
+        throw new Error(res?.error || '请先登录红果账号后再追更');
+      }
+      accountState.signedIn = true;
+      if (next) accountState.favorites.add(id);
+      else accountState.favorites.delete(id);
+      accountState.favoritesAt = Date.now();
+      notifySync();
+      emitFeedback(next ? t('已追更到红果账号') : t('已取消账号追更'), 'success');
+    } catch (error) {
+      emitFeedback(error?.message || '追更操作失败，请先登录红果账号', 'error');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const toggleAccountReserve = async () => {
+    if (!isHongguoId || reserveBusy || !window.electronAPI?.setSeriesReservation) return;
+    const next = !accountReserved;
+    setReserveBusy(true);
+    try {
+      const res = await window.electronAPI.setSeriesReservation({ itemId: id, reserved: next });
+      if (!res?.success || res.signedIn === false) {
+        throw new Error(res?.error || '预约操作失败，请先登录红果账号');
+      }
+      accountState.signedIn = true;
+      if (next) accountState.reservations.add(id);
+      else accountState.reservations.delete(id);
+      accountState.reservationsAt = Date.now();
+      notifySync();
+      emitFeedback(next ? t('已预约《{0}》', [title || id]) : t('已取消预约《{0}》', [title || id]), 'success');
+    } catch (error) {
+      emitFeedback(error?.message || '预约操作失败，请先登录红果账号', 'error');
+    } finally {
+      setReserveBusy(false);
+    }
+  };
+
+  const canFollow = showAccountFollow && isHongguoId && typeof window.electronAPI?.setAccountFavorite === 'function';
+  const canReserve = (showAccountReserve || upcoming) && isHongguoId && typeof window.electronAPI?.setSeriesReservation === 'function';
+
+  if (!showLocalFavorite && !canFollow && !canReserve) return null;
+
+  return (
+    <div className={`series-quick-actions ${className}`.trim()}>
+      {showLocalFavorite && (
+        <button
+          type="button"
+          className={`btn${sizeClass} ${localFavorite ? 'community-favorited' : 'btn-outline'}`}
+          aria-pressed={localFavorite}
+          onClick={toggleLocalFavorite}
+        >
+          {t(localFavorite ? '已收藏' : '收藏')}
+        </button>
+      )}
+      {canFollow && (
+        <button
+          type="button"
+          className={`btn${sizeClass} ${accountFollowed ? 'community-favorited' : 'btn-outline'}`}
+          aria-pressed={accountFollowed}
+          disabled={followBusy}
+          onClick={toggleAccountFollow}
+        >
+          {t(followBusy ? '处理中…' : accountFollowed ? '已追更(账号)' : '追更(账号)')}
+        </button>
+      )}
+      {canReserve && (
+        <button
+          type="button"
+          className={`btn${sizeClass} ${accountReserved ? 'community-favorited' : 'btn-outline'}`}
+          aria-pressed={accountReserved}
+          disabled={reserveBusy}
+          onClick={toggleAccountReserve}
+        >
+          {t(reserveBusy ? '处理中…' : accountReserved ? '已预约(账号)' : '预约(账号)')}
+        </button>
+      )}
+    </div>
+  );
+}
