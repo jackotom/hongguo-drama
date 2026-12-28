@@ -161,6 +161,8 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.translateMetric('5837万'), '58,4 triệu');
   assert.equal(language.translateMetric('1.2亿赞'), '120 triệu lượt thích');
   assert.equal(language.translateMetric('9.4分'), '9,4 điểm');
+  assert.equal(language.translateMetric('1.8万人预约'), '18 nghìn lượt đặt trước');
+  assert.equal(language.t('预计1月1日上线'), 'Dự kiến chiếu ngày 1 tháng 1');
   assert.equal(language.translateMetric('爱情'), 'Tình yêu');
   window.electronAPI.setInterfaceLanguage = () => { throw new Error('sync failure'); };
   language.setLanguagePreference('zh-CN');
@@ -225,6 +227,8 @@ test('Vietnamese covers messages the interface joins at run time', () => {
     '西饭：来源暂时不可用；河马：加载更多超时，请重试',
     '文字导出结果：弹幕 7 份，120 条（空数据1份）（跳过2），来源未开放3集（未生成文件），失败1，部分2（仅保存已获取数据）、评论 7 份（跳过1）（评论/剧评受官网限制，仅公开可读部分）',
     '红果首发',
+    '批量合并结束：成功 3 部，失败 1 部',
+    '本机观看记录：无需要更新的记录；本机收藏：无需要更新的收藏。',
   ]) assert.doesNotMatch(translateVi(message), /[\u4e00-\u9fff]/, message);
   assert.equal(translateVi('，未知甲，未知乙'), '，未知甲，未知乙');
 });

@@ -10,8 +10,8 @@ import './Browse.css';
 
 function formatScheduleText(detail) {
   if (!detail) return '';
-  if (detail.schedule_text) return detail.schedule_text;
-  if (detail.note) return detail.note;
+  if (detail.schedule_text) return t(detail.schedule_text);
+  if (detail.note) return t(detail.note);
   const ts = Number(detail.schedule_publish_time || detail.publishAt) || 0;
   if (ts > 0) {
     const date = new Date(ts < 1e12 ? ts * 1000 : ts);

@@ -2520,5 +2520,7 @@
   "当前环境不支持批量合并": "Batch merge is not supported in this environment",
   "批量合并启动失败": "Failed to start batch merge",
   "取消批量合并失败": "Failed to cancel batch merge",
-  "已发送取消请求，正在停止批量合并队列。": "Cancellation requested; stopping the batch merge queue."
+  "已发送取消请求，正在停止批量合并队列。": "Cancellation requested; stopping the batch merge queue.",
+  "人预约": " reservations",
+  "人在看": " watching"
 }

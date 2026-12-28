@@ -571,7 +571,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                       <>
                         <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
                     ) : (
-                      <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.upcoming && <span className="badge-preview">{t(item.preview_badge || '预告')}</span>}{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{item.upcoming && item.schedule_text ? <span className="search-schedule-text">{item.schedule_text}</span> : null}{t(item.upcoming ? '查看剧集' : item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
+                      <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.upcoming && <span className="badge-preview">{t(item.preview_badge || '预告')}</span>}{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{item.upcoming && item.schedule_text ? <span className="search-schedule-text">{t(item.schedule_text)}</span> : null}{t(item.upcoming ? '查看剧集' : item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
                     )}
                   </div>
                 </div>
