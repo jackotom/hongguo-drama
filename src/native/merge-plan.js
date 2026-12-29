@@ -17,10 +17,11 @@ function readMergeInfo(data) {
 function buildMergePlan(infos, { compatible = false } = {}) {
   if (!infos.length || infos.some(info => !info || !(info.duration > 0) || !(info.w > 0) || !(info.h > 0))) throw new Error('分集缺少有效时长或画面尺寸');
   const first = infos[0], totalDuration = infos.reduce((sum, info) => sum + info.duration, 0);
-  const sameCodec = ['h264', 'hevc'].includes(first.codec) && infos.every(info => info.codec === first.codec);
+  const sameCodec = ['h264', 'hevc'].includes(first.codec) && infos.every(info => info.codec === first.codec
+    && info.w === first.w && info.h === first.h && info.video.pix_fmt === first.video.pix_fmt);
   const videoMode = sameCodec && !(compatible && first.codec !== 'h264') ? 'copy' : 'encode';
-  const videoContainer = videoMode === 'copy' && first.codec === 'hevc' && infos.some(info => info.videoSignature !== first.videoSignature) ? 'mpegts' : 'mp4';
   const dynamicVideo = infos.some(info => info.videoSignature !== first.videoSignature);
+  const videoContainer = videoMode === 'copy' && first.codec === 'hevc' && dynamicVideo ? 'mpegts' : 'mp4';
   const videoTag = videoContainer === 'mpegts' ? 'hev1' : videoMode === 'encode' ? (dynamicVideo ? 'avc3' : null) : first.codec === 'h264' && dynamicVideo ? 'avc3' : null;
   const hasAudio = infos.some(info => info.audio);
   const audioMode = !hasAudio ? 'none' : videoMode === 'encode' || infos.some(info => !info.audio || !info.audioStream.extradata_hash || info.audioSignature !== first.audioSignature) || (compatible && first.audioStream?.codec_name !== 'aac') ? 'encode' : 'copy';
@@ -36,7 +37,16 @@ function buildMergePlan(infos, { compatible = false } = {}) {
 }
 
 function canUseHardwareFrames(infos, encoder) {
-  return encoder === 'h264_videotoolbox' && infos.every(info => ['h264', 'hevc'].includes(info.codec)
-    && info.video.pix_fmt === 'yuv420p' && (!info.video.sample_aspect_ratio || info.video.sample_aspect_ratio === '1:1'));
+  const validSar = sar => !sar || sar === '1:1' || sar === 'N/A' || sar === '0:1';
+  if (encoder === 'h264_videotoolbox') {
+    return infos.every(info => ['h264', 'hevc'].includes(info.codec)
+      && info.video.pix_fmt === 'yuv420p' && (!info.video.sample_aspect_ratio || info.video.sample_aspect_ratio === '1:1'));
+  }
+  if (encoder === 'h264_vaapi') {
+    return infos.every(info => ['h264', 'hevc'].includes(info.codec)
+      && (info.video.pix_fmt === 'yuv420p' || (info.codec === 'hevc' && info.video.pix_fmt === 'yuv420p10le'))
+      && validSar(info.video.sample_aspect_ratio));
+  }
+  return false;
 }
 module.exports = { readMergeInfo, buildMergePlan, canUseHardwareFrames };

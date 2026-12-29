@@ -74,11 +74,16 @@ const plan = (infos, compatible = false) => buildMergePlan(infos, { compatible }
 function checkHardware() {
   const media = [info(), info({ codec_name: 'hevc', width: 1920, height: 1080 })];
   assert.equal(canUseHardwareFrames(media, 'h264_videotoolbox'), true);
+  assert.equal(canUseHardwareFrames(media, 'h264_vaapi'), true);
+  assert.equal(canUseHardwareFrames([info(), info({ codec_name: 'hevc', pix_fmt: 'yuv420p10le' })], 'h264_vaapi'), true);
   assert.equal(canUseHardwareFrames(media, 'libx264'), false);
   for (const mismatch of [{ pix_fmt: 'yuv420p10le' }, { sample_aspect_ratio: '4:3' }, { codec_name: 'av1' }]) {
     assert.equal(canUseHardwareFrames([info(), info(mismatch)], 'h264_videotoolbox'), false, 'ineligible input must keep the normal conversion path');
   }
-  console.log('PASS hardware decode eligibility: per-episode H.264/HEVC, 8bit, pixel aspect and encoder');
+  for (const mismatch of [{ codec_name: 'h264', pix_fmt: 'yuv420p10le' }, { sample_aspect_ratio: '4:3' }, { codec_name: 'av1' }]) {
+    assert.equal(canUseHardwareFrames([info(), info(mismatch)], 'h264_vaapi'), false, 'ineligible VA-API input must fall back to software decode');
+  }
+  console.log('PASS hardware decode eligibility: per-episode H.264/HEVC, 8bit/10bit, pixel aspect and encoder');
 }
 if (process.argv.includes('--hardware-only')) { checkHardware(); process.exit(0); }
 let p = plan([info(), info({ bit_rate: '900000' })], true);
@@ -89,10 +94,14 @@ assert.equal(p.videoTag, null);
 p = plan([info({ codec_name: 'hevc', codec_tag_string: 'hvc1' }), info({ codec_name: 'hevc', codec_tag_string: 'hvc1' })]);
 assert.equal(p.videoMode, 'copy', 'matching HEVC remains lossless in fast mode');
 assert.equal(p.videoContainer, 'mp4');
-p = plan([info({ codec_name: 'hevc', codec_tag_string: 'hvc1' }), info({ codec_name: 'hevc', codec_tag_string: 'hvc1', width: 1080, height: 1920, extradata_hash: 'SHA256:other' })]);
-assert.equal(p.videoMode, 'copy', 'different HEVC dimensions and SPS stay lossless');
-assert.equal(p.videoContainer, 'mpegts', 'HEVC resolution changes use lossless TS transport');
+p = plan([info({ codec_name: 'hevc', codec_tag_string: 'hvc1' }), info({ codec_name: 'hevc', codec_tag_string: 'hvc1', extradata_hash: 'SHA256:other' })]);
+assert.equal(p.videoMode, 'copy', 'same-dimension HEVC with different SPS stays lossless');
+assert.equal(p.videoContainer, 'mpegts', 'HEVC parameter-set changes use lossless TS transport');
 assert.equal(p.videoTag, 'hev1');
+p = plan([info({ codec_name: 'hevc', codec_tag_string: 'hvc1' }), info({ codec_name: 'hevc', codec_tag_string: 'hvc1', width: 1080, height: 1920, extradata_hash: 'SHA256:other' })]);
+assert.equal(p.videoMode, 'encode', 'mixed-dimension HEVC must transcode to avoid non-monotonic DTS on concat');
+assert.equal(p.videoContainer, 'mp4');
+assert.equal(p.videoTag, 'avc3');
 assert.equal(plan([info({ codec_name: 'hevc' }), info({ codec_name: 'hevc' })], true).videoMode, 'encode');
 p = plan([info(), info({ time_base: '1/90000' })]);
 assert.equal(p.videoMode, 'copy', 'container timebase difference only needs remux');
@@ -103,9 +112,15 @@ assert.equal(p.videoMode, 'copy', 'audio-only mismatch must preserve video');
 assert.equal(p.audioMode, 'encode');
 assert.equal(plan([info({}, null), info({}, null)]).audioMode, 'none', 'all-silent inputs stay silent');
 assert.equal(plan([info({}, null), info()]).audioMode, 'encode', 'mixed audio presence needs silence fill');
-for (const mismatch of [{ width: 1080, height: 1920 }, { profile: 'Main', level: 40 }, { extradata_hash: 'SHA256:different' }, { extradata_hash: undefined }]) {
+for (const mismatch of [{ profile: 'Main', level: 40 }, { extradata_hash: 'SHA256:different' }, { extradata_hash: undefined }]) {
   p = plan([info(), info(mismatch)]);
-  assert.equal(p.videoMode, 'copy', 'H.264 dimensions, SPS and bitstream changes must retain concat stream copy');
+  assert.equal(p.videoMode, 'copy', 'same-dimension H.264 SPS and bitstream changes must retain concat stream copy');
+  assert.equal(p.videoContainer, 'mp4');
+  assert.equal(p.videoTag, 'avc3');
+}
+for (const mismatch of [{ width: 1080, height: 1920 }, { pix_fmt: 'yuv444p' }]) {
+  p = plan([info(), info(mismatch)]);
+  assert.equal(p.videoMode, 'encode', 'mixed H.264 dimensions or pixel formats must transcode');
   assert.equal(p.videoContainer, 'mp4');
   assert.equal(p.videoTag, 'avc3');
 }

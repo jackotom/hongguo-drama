@@ -164,21 +164,28 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
     video(hevc720, 1280, 720, { codec: 'hevc', color: 'green' });
     fs.copyFileSync(h264[1080], h264.copy);
     fs.copyFileSync(h264.odd, h264.oddCopy);
+    const hevc1080Alt = path.join(root, 'hevc-1080-alt.mp4');
+    run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=yellow:s=1920x1080:r=24:d=1',
+      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '1',
+      '-c:v', process.platform === 'darwin' ? 'hevc_videotoolbox' : 'libx265',
+      ...(process.platform === 'darwin' ? [] : ['-x265-params', 'log-level=error:pools=1:level-idc=41']),
+      '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', hevc1080Alt]);
     const landscapeSizes = [[1920, 1080], [1280, 720], [854, 480]];
     const reverseSizes = [...landscapeSizes].reverse();
     const verticalSizes = [[1080, 1920], [720, 1280], [480, 854]];
-    const h264Dynamic = await merge('h264-1080-720-480-copy', [h264[1080], h264[720], h264[480]], false, '', { tag: 'avc3', sizes: landscapeSizes, method: '无损快速合并' });
-    await merge('h264-reverse-copy', [h264[480], h264[720], h264[1080]], false, '', { tag: 'avc3', sizes: reverseSizes, method: '无损快速合并' });
-    await merge('vertical-1080-720-480-copy', [vertical[1080], vertical[720], vertical[480]], false, '', { tag: 'avc3', sizes: verticalSizes, method: '无损快速合并' });
+    const h264Dynamic = await merge('h264-1080-720-480-encode', [h264[1080], h264[720], h264[480]], false, '', { tag: 'avc3', sizes: landscapeSizes, method: '统一视频编码' });
+    await merge('h264-reverse-encode', [h264[480], h264[720], h264[1080]], false, '', { tag: 'avc3', sizes: reverseSizes, method: '统一视频编码' });
+    await merge('vertical-1080-720-480-encode', [vertical[1080], vertical[720], vertical[480]], false, '', { tag: 'avc3', sizes: verticalSizes, method: '统一视频编码' });
     await merge('same-size-1080-copy', [h264[1080], h264.copy], false, '', { sizes: [[1920, 1080], [1920, 1080]], method: '无损快速合并' });
     await merge('quality-1080-success', [h264[1080], h264.copy], false, '', { sizes: [[1920, 1080], [1920, 1080]], method: '无损快速合并' }, { require1080: true });
     await merge('odd-size-copy', [h264.odd, h264.oddCopy], false, '', { sizes: [[853, 479], [853, 479]], method: '无损快速合并' });
-    const hevcDynamic = await merge('hevc-dynamic-ts-copy', [hevc1080, hevc720], false, '', { codec: 'hevc', tag: 'hev1', sizes: [[1920, 1080], [1280, 720]], method: '无损统一封装' });
+    await merge('hevc-same-size-diff-sps-ts-copy', [hevc1080, hevc1080Alt], false, '', { codec: 'hevc', tag: 'hev1', sizes: [[1920, 1080], [1920, 1080]], method: '无损统一封装' });
+    const hevcDynamic = await merge('hevc-mixed-res-encode', [hevc1080, hevc720], false, '', { codec: 'h264', tag: 'avc3', sizes: [[1920, 1080], [1280, 720]], method: '统一视频编码' });
     await merge('mixed-codec-segment-sizes', [h264[1080], hevc720], false, '', { tag: 'avc3', sizes: [[1920, 1080], [1280, 720]], method: '统一视频编码' });
     await merge('mixed-codec-compatible', [h264[1080], hevc720], true, '', { tag: 'avc3', sizes: [[1920, 1080], [1280, 720]], method: '统一视频编码' });
     await merge('quality-1080-mixed-reject', [h264[1080], h264[720]], false, 'quality-reject', null, { require1080: true });
     await merge('quality-1080-probe-reject', [h264[1080], h264[720]], false, 'quality-probe-fail', null, { require1080: true });
-    await merge('cancel-hevc-ts', [hevc1080, hevc720], false, 'cancel-ts');
+    await merge('cancel-hevc-ts', [hevc1080, hevc1080Alt], false, 'cancel-ts');
     const orphan = path.join(root, '.merge-Ts1234');
     fs.mkdirSync(orphan); fs.writeFileSync(path.join(orphan, '.hongguo-merge-owner'), 'hongguo-merge-v1:fixture\n'); fs.writeFileSync(path.join(orphan, '0.ts'), '');
     const unmarked = path.join(root, '.merge-Old123');
@@ -198,14 +205,17 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
       fs.copyFileSync(hevcDynamic.path, path.join(process.env.MERGE_ARTIFACT_DIR, 'hevc-dynamic-1080-720.mp4'));
     }
     const dynamicPlan = buildMergePlan([h264[1080], h264[720], h264[480]].map(file => readMergeInfo(probe(file))));
-    assert.equal(dynamicPlan.videoMode, 'copy', 'different H.264 dimensions/SPS must keep lossless copy');
+    assert.equal(dynamicPlan.videoMode, 'encode', 'mixed H.264 dimensions must transcode safely');
     assert.equal(dynamicPlan.videoTag, 'avc3');
     const mixedPlan = buildMergePlan([h264[1080], hevc720].map(file => readMergeInfo(probe(file))));
     assert.equal(mixedPlan.videoMode, 'encode', 'mixed codecs must use the safe per-episode encoder path');
-    const hevcPlan = buildMergePlan([hevc1080, hevc720].map(file => readMergeInfo(probe(file))));
-    assert.equal(hevcPlan.videoMode, 'copy');
-    assert.equal(hevcPlan.videoContainer, 'mpegts', 'HEVC resolution changes must use lossless TS transport');
-    assert.equal(hevcPlan.videoTag, 'hev1');
+    const hevcMixedPlan = buildMergePlan([hevc1080, hevc720].map(file => readMergeInfo(probe(file))));
+    assert.equal(hevcMixedPlan.videoMode, 'encode', 'mixed HEVC dimensions must transcode safely');
+    assert.equal(hevcMixedPlan.videoTag, 'avc3');
+    const hevcSameResPlan = buildMergePlan([hevc1080, hevc1080Alt].map(file => readMergeInfo(probe(file))));
+    assert.equal(hevcSameResPlan.videoMode, 'copy');
+    assert.equal(hevcSameResPlan.videoContainer, 'mpegts', 'same-dimension HEVC parameter-set changes must use lossless TS transport');
+    assert.equal(hevcSameResPlan.videoTag, 'hev1');
     return;
   }
   if (process.argv.includes('--real')) files = process.argv.slice(process.argv.indexOf('--real') + 1);
