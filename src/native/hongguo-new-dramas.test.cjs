@@ -41,6 +41,15 @@ test('parseSecondaryMetrics extracts rating, favorite, like, heat, play count, r
   assert.equal(upcoming.expect_text, '2699万期待');
   assert.equal(upcoming.reservation_text, '532.1万人预约');
   assert.equal(upcoming.schedule_text, '预计1月15日上线');
+
+  // 内部 score / final_score_v2（常为 8.0–8.6）不是观众公开评分，不能当作 rating 展示
+  const internalOnly = parseSecondaryMetrics({
+    score: '8.1',
+    final_score_v2: '8.1',
+    play_cnt: 7346876,
+  });
+  assert.equal(internalOnly.rating, undefined);
+  assert.equal(internalOnly.play_count, 7346876);
 });
 
 test('parseAppTimestampMap handles JSON maps and raw numbers', () => {
@@ -79,7 +88,8 @@ test('fetchMultiDetailMap batches valid IDs and maps fields', async () => {
   });
   assert.equal(calls.length, 1);
   const item = map.get('7722582933554334744');
-  assert.equal(item.rating, 8.6);
+  // multi-detail 的 score 是内部基准分而非观众公开评分，不应映射为 rating
+  assert.equal(item.rating, undefined);
   assert.equal(item.play_count, 2916311);
   assert.equal(item.favorite_count, 439625);
   assert.equal(item.episode_count, 100);
@@ -102,7 +112,8 @@ test('fetchNewDramaRecommendations and fetchNewDramaReservations paginate and pr
           series_id: '7723634367473404952',
           title: '新剧测试',
           episode_cnt: 80,
-          score: '8.6',
+          score: '8.1',
+          secondary_info_list: [{ content: '评分9.1' }],
           play_cnt: 12000,
           content_type: 1,
           sub_title_list: [{ content: '今日上新' }, { content: '都市' }],
@@ -112,7 +123,7 @@ test('fetchNewDramaRecommendations and fetchNewDramaReservations paginate and pr
   });
   assert.equal(rec.success, true);
   assert.equal(rec.hasMore, true);
-  assert.equal(rec.items[0].rating, 8.6);
+  assert.equal(rec.items[0].rating, 9.1);
   assert.equal(rec.items[0].play_count, 12000);
   assert.equal(rec.items[0].released_today, true);
 

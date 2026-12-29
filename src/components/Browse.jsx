@@ -18,15 +18,39 @@ import {
   formatPlayCountText,
   formatEpisodeText,
   mergeSeriesMetrics,
+  patchCardPublicMetrics,
 } from './seriesMetrics.mjs';
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
 const PAGE_CACHE_KEY = 'hongguo.catalog.page.v1';
+const PAGE_CACHE_METRICS_VERSION = 2;
 const CATALOG_CHANNEL_KEY = 'hongguo.catalog.channel.v1';
 const PAGE_CACHE_MAX = 8;
 const PAGE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const isRankingCategory = slug => typeof slug === 'string' && (slug.startsWith('hot-') || slug === 'new-drama-rank');
+
+function sanitizeCachedEntry(entry) {
+  if (Number(entry.metricsVersion) >= PAGE_CACHE_METRICS_VERSION) return entry;
+  // 旧版缓存可能把 App 分类接口的内部 score 字段存成了 rating，读取时剥离以免首屏预览与详情评分冲突
+  let isLegacyAppCategory = false;
+  try {
+    const parsedKey = JSON.parse(entry.key);
+    if (Array.isArray(parsedKey) && parsedKey[0] === 'hongguo' && parsedKey[1] === 'app' && !isRankingCategory(parsedKey[2])) {
+      isLegacyAppCategory = true;
+    }
+  } catch (_) {}
+  if (!isLegacyAppCategory) return entry;
+  return {
+    ...entry,
+    results: entry.results.map(item => {
+      if (!item || typeof item !== 'object' || !Object.hasOwn(item, 'rating')) return item;
+      const copy = { ...item };
+      delete copy.rating;
+      return copy;
+    }),
+  };
+}
 
 function readPageCacheFile() {
   try {
@@ -35,7 +59,7 @@ function readPageCacheFile() {
     if (!Array.isArray(parsed)) return [];
     const cutoff = Date.now() - PAGE_CACHE_MAX_AGE_MS;
     return parsed.filter(entry => entry && typeof entry.key === 'string' && Array.isArray(entry.results)
-      && Number(entry.savedAt) >= cutoff).slice(0, PAGE_CACHE_MAX);
+      && Number(entry.savedAt) >= cutoff).slice(0, PAGE_CACHE_MAX).map(sanitizeCachedEntry);
   } catch (_) { return []; }
 }
 
@@ -47,7 +71,7 @@ function writePersistedPage(key, page) {
   try {
     if (typeof localStorage === 'undefined') return;
     const entries = readPageCacheFile().filter(entry => entry.key !== key);
-    entries.unshift({ key, ...page });
+    entries.unshift({ key, ...page, metricsVersion: PAGE_CACHE_METRICS_VERSION });
     localStorage.setItem(PAGE_CACHE_KEY, JSON.stringify(entries.slice(0, PAGE_CACHE_MAX)));
   } catch (_) { /* quota or disabled storage: memory cache still works */ }
 }
@@ -507,9 +531,31 @@ function Browse({ onNavigate, active = true }) {
       // 默认全选未下载的免费公开集（跳过海外会员付费集 account_locked，防手滑批量抓取封号）
       setSelectedIdx(new Set(episodes.filter((e) => !e.locked && !e.account_locked && e.status !== 'completed').map((e) => e.vid_index)));
       if (/^\d{6,30}$/.test(String(item.series_id)) && typeof window.electronAPI?.getPublicDetails === 'function') {
+        const targetId = String(item.series_id);
         window.electronAPI.getPublicDetails(item.series_id).then((pub) => {
           if (request !== detailRequest.current || !pub?.success) return;
-          setDetail(prev => (prev && String(prev.series_id) === String(item.series_id) ? mergeSeriesMetrics(prev, pub) : prev));
+          setDetail(prev => (prev && String(prev.series_id) === targetId ? mergeSeriesMetrics(prev, pub) : prev));
+          const patchList = (list) => {
+            let changed = false;
+            const next = list.map((row) => {
+              if (String(row?.series_id) !== targetId) return row;
+              const updated = patchCardPublicMetrics(row, pub);
+              if (updated !== row) changed = true;
+              return updated;
+            });
+            return changed ? next : list;
+          };
+          setResults(prev => patchList(prev));
+          for (const [cacheKey, entry] of pageCache.entries()) {
+            if (!Array.isArray(entry?.results)) continue;
+            const patched = patchList(entry.results);
+            if (patched !== entry.results) pageCache.set(cacheKey, { ...entry, results: patched });
+          }
+          for (const [queryKey, entry] of discoveryPages.entries()) {
+            if (!Array.isArray(entry?.results)) continue;
+            const patched = patchList(entry.results);
+            if (patched !== entry.results) discoveryPages.set(queryKey, { ...entry, results: patched });
+          }
         }).catch(() => {});
       }
     } catch (e) {

@@ -93,3 +93,27 @@ export function mergeSeriesMetrics(base = {}, incoming = {}) {
 
   return merged;
 }
+
+/**
+ * 将详情弹窗获取到的公开指标（评分、评分人数、热度、收藏/播放/点赞/集数）回填到列表卡片，
+ * 保证列表卡片与详情弹窗展示一致，且不改动卡片标题、封面等结构字段。
+ */
+export function patchCardPublicMetrics(card, pub) {
+  if (!card || typeof card !== 'object' || !pub || typeof pub !== 'object') return card;
+  const patch = {};
+  const rating = parsePositiveNumber(pub.rating);
+  if (rating > 0 && rating <= 10) {
+    const rounded = Math.round(rating * 10) / 10;
+    if (card.rating !== rounded) patch.rating = rounded;
+  }
+  for (const key of ['rating_count', 'favorite_count', 'play_count', 'like_count', 'episode_count']) {
+    const nextVal = parsePositiveNumber(pub[key]);
+    if (nextVal > 0) {
+      const rounded = Math.round(nextVal);
+      if (card[key] !== rounded) patch[key] = rounded;
+    }
+  }
+  const heat = typeof pub.heat === 'string' ? pub.heat.trim() : '';
+  if (heat && card.heat !== heat) patch.heat = heat;
+  return Object.keys(patch).length ? { ...card, ...patch } : card;
+}

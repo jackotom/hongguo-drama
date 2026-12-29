@@ -1186,6 +1186,49 @@ async function mount(file, api, props = {}, storage = null) {
     assert.equal(storage.value, legacy);
     ui.unmount();
   });
+  await test('browse syncs verified public rating onto list card and strips legacy persisted App category rating', async () => {
+    const key = 'hongguo.catalog.page.v1';
+    const sid = '7720108385269468184';
+    const legacy = JSON.stringify([{
+      key: JSON.stringify(['hongguo', 'app', 'real-drama', '', 1]),
+      results: [{ series_id: sid, series_title: '全球终考第四季', rating: 8.1, episode_count: 398, play_count: 7346876 }],
+      meta: { page: 1, total: 0, totalPages: 0, genres: [], hasMore: false },
+      savedAt: Date.now(),
+    }]);
+    const storage = { value: legacy, getItem(k) { return k === key ? this.value : null; }, setItem(k, value) { if (k === key) this.value = value; } };
+    const ui = await mount('Browse', {
+      getSeriesList: async () => [],
+      browseCategories: async () => [{ slug: 'real-drama', label: '真人剧' }],
+      browseList: async () => ({
+        success: true,
+        results: [{ series_id: sid, series_title: '全球终考第四季', episode_count: 398, play_count: 7346876 }],
+        total: 0, totalPages: 0, hasMore: false, genres: [],
+      }),
+      searchResolve: async () => ({
+        success: true,
+        data: { series_id: sid, series_title: '全球终考第四季', total: 398, episodes: [{ vid_index: 1, title: '第1集' }] },
+      }),
+      getSeriesEpisodes: async () => ({ success: true, data: { episodes: [] } }),
+      getPublicDetails: async () => ({
+        success: true,
+        series_id: sid,
+        rating: 9.1,
+        rating_count: 12114,
+        heat: '6088万热度',
+        favorite_count: 1082000,
+        play_count: 7346876,
+      }),
+    }, {}, storage);
+    await ui.flush();
+    assert.ok(!ui.text().includes('8.1分'), 'stale internal score from legacy cache must not appear on card');
+    ui.button('查看').props.onClick();
+    await ui.flush();
+    const cardMetric = ui.find(n => n.props.className === 'browse-metric-rating');
+    const drawerMetric = ui.find(n => n.props.className === 'series-metric-rating');
+    assert.ok(cardMetric && ui.text(cardMetric).includes('9.1分'), 'background card must sync verified 9.1分 from detail');
+    assert.ok(drawerMetric && ui.text(drawerMetric).includes('9.1分'), 'detail drawer must show verified 9.1分');
+    ui.unmount();
+  });
   await test('browse invalidation without a replacement request still clears the skeleton', async () => {
     const pending = deferred();
     const ui = await mount('Browse', { getSeriesList: async () => [], browseCategories: async () => [], browseList: () => pending.promise });

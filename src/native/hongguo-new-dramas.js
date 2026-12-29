@@ -132,11 +132,12 @@ function parseSecondaryMetrics(video) {
     }
   }
 
+  // App 列表接口里的 score / final_score_v2 是内部基准分（常年停留在 8.0–8.6），
+  // 与官网公开评分（seriesSocialInfo.rating）及榜单 secondary_info_list 的「评分X.X」不是同一口径；
+  // 仅当接口明确提供 audience rating 字段或 secondary_info_list「评分」文案时才展示评分。
   if (result.rating == null) {
-    for (const key of ['rating', 'score', 'series_score', 'book_score', 'final_score_v2']) {
-      const r = normalizeRating(video[key]);
-      if (r !== null) { result.rating = r; break; }
-    }
+    const r = normalizeRating(video.rating);
+    if (r !== null) result.rating = r;
   }
 
   const subEntries = [];
@@ -346,7 +347,8 @@ async function fetchMultiDetailMap(seriesIds, {
       if (!row || typeof row !== 'object') continue;
       const id = String(row.book_id ?? row.series_id ?? '').trim();
       if (!/^\d{6,30}$/.test(id)) continue;
-      const rating = normalizeRating(row.score ?? row.final_score_v2);
+      // multi-detail 的 score / final_score_v2 是内部基准分而非观众公开评分，避免覆盖或伪造公开评分
+      const rating = normalizeRating(row.rating);
       const playCount = parseSearchInteger(row.read_count ?? row.read_count_all) || 0;
       const favCount = parseSearchInteger(row.shelf_cnt_history ?? row.all_bookshelf_count ?? row.add_shelf_count_14d) || 0;
       const epCount = parseSearchInteger(row.drama_chapter_number ?? row.chapter_number ?? row.final_chapter_number) || 0;

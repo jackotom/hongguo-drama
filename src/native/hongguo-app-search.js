@@ -47,13 +47,31 @@ function appCover(value) {
 function ratingOf(...sources) {
   for (const src of sources) {
     if (!src || typeof src !== 'object') continue;
-    for (const key of ['rating', 'score', 'series_score', 'book_score', 'score_text']) {
-      const raw = src[key];
-      if (raw == null || raw === '') continue;
-      const match = String(raw).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
-      if (!match) continue;
-      const num = Number(match[1]);
-      if (Number.isFinite(num) && num > 0 && num <= 10) return Math.round(num * 10) / 10;
+    let reasonObj = null;
+    if (typeof src.recommend_reason_list === 'string') {
+      try { reasonObj = JSON.parse(src.recommend_reason_list); } catch { reasonObj = null; }
+    } else if (src.recommend_reason_list && typeof src.recommend_reason_list === 'object') {
+      reasonObj = src.recommend_reason_list;
+    }
+    const secondaryEntries = [
+      ...(Array.isArray(src.secondary_info_list) ? src.secondary_info_list : []),
+      ...(Array.isArray(reasonObj?.secondary_info_list) ? reasonObj.secondary_info_list : []),
+    ];
+    for (const entry of secondaryEntries) {
+      const text = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text);
+      const match = text.match(/评分\s*(\d+(?:\.\d+)?)/);
+      if (match) {
+        const num = Number(match[1]);
+        if (Number.isFinite(num) && num > 0 && num <= 10) return Math.round(num * 10) / 10;
+      }
+    }
+    // App 搜索里的 score 字段是内部基准分（与官网观众评分 seriesSocialInfo.rating 口径不同），不作为观众评分展示
+    if (src.rating != null && src.rating !== '') {
+      const match = String(src.rating).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
+      if (match) {
+        const num = Number(match[1]);
+        if (Number.isFinite(num) && num > 0 && num <= 10) return Math.round(num * 10) / 10;
+      }
     }
     if (Array.isArray(src.sub_title_list)) {
       for (const entry of src.sub_title_list) {

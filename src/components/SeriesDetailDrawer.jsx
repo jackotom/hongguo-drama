@@ -36,6 +36,7 @@ export default function SeriesDetailDrawer({
   onNavigate,
   onToast,
   onDownloaded,
+  onPublicDetails,
 }) {
   useLanguage();
   const mobile = window.electronAPI?.platform === 'android';
@@ -51,6 +52,8 @@ export default function SeriesDetailDrawer({
   const [actionNotice, setActionNotice] = useState('');
   const requestIdRef = useRef(0);
 
+  const onPublicDetailsRef = useRef(onPublicDetails);
+  onPublicDetailsRef.current = onPublicDetails;
   const open = Boolean(series?.series_id);
   const handleClose = useCallback(() => {
     requestIdRef.current++;
@@ -95,6 +98,7 @@ export default function SeriesDetailDrawer({
         window.electronAPI.getPublicDetails(seriesId).then((pub) => {
           if (request !== requestIdRef.current || !pub?.success) return;
           setDetail(prev => (prev && String(prev.series_id) === seriesId ? mergeSeriesMetrics(prev, pub) : prev));
+          onPublicDetailsRef.current?.(seriesId, pub);
         }).catch(() => {});
       };
       try {

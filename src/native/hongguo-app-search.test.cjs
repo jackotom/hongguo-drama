@@ -165,7 +165,7 @@ test('the final supported page does not advertise another page', async () => {
   assert.equal(result.nextPage, null);
 });
 
-test('App search extracts rating and heat from video_data and sub_title_list', () => {
+test('App search extracts audience rating from secondary_info_list/sub_title_list and ignores internal score', () => {
   const result = parseSearchPayload({
     code: 0,
     search_tabs: [{
@@ -177,8 +177,16 @@ test('App search extracts rating and heat from video_data and sub_title_list', (
           video_data: [{
             series_id: '7670427740574600999',
             title: '热门版短剧',
-            score: '9.4',
+            score: '8.1',
+            secondary_info_list: [{ content: '评分9.4' }],
             sub_title_list: [{ content: '甜宠' }, { content: '2340万热度' }],
+          }],
+        },
+        {
+          video_data: [{
+            series_id: '7720108385269468184',
+            title: '全球终考第四季',
+            score: '8.1',
           }],
         },
       ],
@@ -186,6 +194,7 @@ test('App search extracts rating and heat from video_data and sub_title_list', (
   });
   assert.equal(result.results[0].rating, 9.4);
   assert.equal(result.results[0].heat, '2340万热度');
+  assert.equal(result.results[1].rating, undefined);
 });
 
 test('App search includes live-action content_type=1 and lynx 系列剧 / 其他版本 cards', () => {
@@ -218,6 +227,7 @@ test('App search includes live-action content_type=1 and lynx 系列剧 / 其他
                   content_type: 1,
                   episode_cnt: 97,
                   score: '8.1',
+                  secondary_info_list: [{ content: '评分9.1' }],
                   rec_text: '4489万热度',
                 }],
               },
@@ -261,7 +271,7 @@ test('App search includes live-action content_type=1 and lynx 系列剧 / 其他
     ]
   );
   assert.equal(result.results[0].heat, '4420万热度');
-  assert.equal(result.results[1].rating, 8.1);
+  assert.equal(result.results[1].rating, 9.1);
 });
 
 test('fetchSeriesSeasons paginates /reading/bookapi/plan/v, skips reserve cards, and caches results', async () => {
@@ -355,10 +365,10 @@ test('multi-video cells do not bleed highlight titles or cell metrics and unsafe
       has_more: false,
       data: [{
         search_high_light: { title: { text: '高亮剧名一' } },
-        score: '9.5',
+        rating: '9.5',
         rec_text: '999万热度',
         video_data: [
-          { series_id: '7608051391952604185', title: '剧名一', content_type: 1004, episode_cnt: 50, score: '8.1' },
+          { series_id: '7608051391952604185', title: '剧名一', content_type: 1004, episode_cnt: 50, secondary_info_list: [{ content: '评分9.1' }] },
           { series_id: '7647123569717021720', title: '剧名二', content_type: 1004, episode_cnt: 60 },
           { series_id: 7671966197985856536, title: '精度丢失剧', content_type: 1004, episode_cnt: 70 },
         ],
@@ -366,7 +376,7 @@ test('multi-video cells do not bleed highlight titles or cell metrics and unsafe
     }],
   });
   assert.deepEqual(result.results.map(item => [item.series_id, item.series_title, item.rating ?? null, item.heat || '']), [
-    ['7608051391952604185', '剧名一', 8.1, ''],
+    ['7608051391952604185', '剧名一', 9.1, ''],
     ['7647123569717021720', '剧名二', null, ''],
   ]);
 });
@@ -614,7 +624,7 @@ test('fetchSeriesSeasons supplements missing upcoming season via single_col_same
   assert.equal(season5.preview_badge, '预告');
   assert.equal(season5.schedule_text, '预计1月9日上线');
   assert.equal(season5.heat, '587.8万人预约');
-  assert.equal(season5.rating, 8.2);
+  assert.equal(season5.rating, undefined);
 });
 
 test('fetchSeriesSeasons ignores single-season code 101116 on single_col_same_ip_series supplement', async () => {

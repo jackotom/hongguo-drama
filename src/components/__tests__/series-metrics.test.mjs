@@ -9,6 +9,7 @@ import {
   formatPlayCountText,
   formatEpisodeText,
   mergeSeriesMetrics,
+  patchCardPublicMetrics,
 } from '../seriesMetrics.mjs';
 
 test('formatCompactCountZh formats counts with 万 and 亿 and drops trailing .0', () => {
@@ -50,4 +51,30 @@ test('mergeSeriesMetrics preserves existing metrics when incoming values are emp
   assert.deepEqual(merged.tags, ['玄幻']);
   assert.deepEqual(merged.episodes, [{ vid_index: 1 }]);
   assert.equal(merged.completedCount, 0);
+});
+
+test('patchCardPublicMetrics syncs verified public metrics onto list cards without clobbering card fields', () => {
+  const card = { series_id: '7720108385269468184', series_title: '全球终考第四季', cover: 'https://example.com/a.jpg', play_count: 7346876 };
+  const patched = patchCardPublicMetrics(card, {
+    series_id: '7720108385269468184',
+    series_title: '不应覆盖',
+    cover: 'https://example.com/b.jpg',
+    rating: 9.1,
+    rating_count: 12114,
+    heat: '6088万热度',
+    favorite_count: 1082000,
+    play_count: 7346876,
+    episode_count: 398,
+  });
+  assert.notEqual(patched, card);
+  assert.equal(patched.series_title, '全球终考第四季');
+  assert.equal(patched.cover, 'https://example.com/a.jpg');
+  assert.equal(patched.rating, 9.1);
+  assert.equal(patched.rating_count, 12114);
+  assert.equal(patched.heat, '6088万热度');
+  assert.equal(patched.favorite_count, 1082000);
+  assert.equal(patched.episode_count, 398);
+
+  const unchanged = patchCardPublicMetrics(patched, { rating: 9.1, rating_count: 12114, heat: '6088万热度', favorite_count: 1082000, play_count: 7346876, episode_count: 398 });
+  assert.equal(unchanged, patched);
 });

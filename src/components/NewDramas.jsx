@@ -8,6 +8,7 @@ import {
   formatFavoriteText,
   formatPlayCountText,
   formatEpisodeText,
+  patchCardPublicMetrics,
 } from './seriesMetrics.mjs';
 import './Browse.css';
 import './NewDramas.css';
@@ -92,6 +93,36 @@ export default function NewDramas({ active = true, onNavigate }) {
 
   const showNotice = useCallback((text, type = 'info', showLogin = false) => {
     setNotice(text ? { text, type, showLogin } : null);
+  }, []);
+
+  const handlePublicDetails = useCallback((seriesId, pub) => {
+    const targetId = String(seriesId || '');
+    if (!targetId || !pub?.success) return;
+    const patchList = (list) => {
+      let changed = false;
+      const next = list.map((row) => {
+        if (String(row?.series_id) !== targetId) return row;
+        const updated = patchCardPublicMetrics(row, pub);
+        if (updated !== row) changed = true;
+        return updated;
+      });
+      return changed ? next : list;
+    };
+    setRecItems(prev => patchList(prev));
+    setResItems(prev => patchList(prev));
+    setCalUnscheduled(prev => patchList(prev));
+    setCalUndatedReleased(prev => patchList(prev));
+    setCalDays(prev => {
+      let changed = false;
+      const next = prev.map((day) => {
+        if (!Array.isArray(day?.items)) return day;
+        const patched = patchList(day.items);
+        if (patched === day.items) return day;
+        changed = true;
+        return { ...day, items: patched };
+      });
+      return changed ? next : prev;
+    });
   }, []);
 
   // 同步当前登录态与已预约集合
@@ -858,6 +889,7 @@ export default function NewDramas({ active = true, onNavigate }) {
         onClose={() => setDetailSeries(null)}
         onNavigate={onNavigate}
         onToast={(text, type) => showNotice(text, type === 'error' ? 'error' : 'info')}
+        onPublicDetails={handlePublicDetails}
       />
     </section>
   );
