@@ -386,10 +386,10 @@ export default function NewDramas({ active = true, onNavigate }) {
   const isBusy = tab === 'recommend' ? recLoading : tab === 'calendar' ? calLoading : resLoading;
 
   return (
-    <section className="new-dramas-page" aria-label={t('新剧')}>
+    <section className="new-dramas-page" aria-label={t('新剧查询')}>
       <header className="new-dramas-header">
         <div className="new-dramas-title-row">
-          <h2>{t('新剧')}</h2>
+          <h2>{t('新剧查询')}</h2>
           <div className="new-dramas-tabs" role="tablist" aria-label={t('新剧分区')}>
             {TABS.map(item => (
               <button

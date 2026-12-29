@@ -7,7 +7,7 @@ const PURE_WATCH_HIDDEN_SET = new Set(PURE_WATCH_HIDDEN_IDS);
 export const SIDEBAR_MODULE_ITEMS = [
   { id: 'browse', label: '发现短剧', group: 'main' },
   { id: 'feed', label: '热播推荐', group: 'main' },
-  { id: 'new-dramas', label: '新剧', group: 'main' },
+  { id: 'new-dramas', label: '新剧查询', group: 'main' },
   { id: 'immersive', label: '沉浸刷剧', group: 'main' },
   { id: 'download', label: '搜索短剧', group: 'main' },
   { id: 'player', label: '我的剧库', group: 'main' },

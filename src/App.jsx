@@ -36,7 +36,7 @@ const resolveInitialPage = (...args) => (typeof sidebarModules.resolveInitialPag
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
   { id: 'feed', label: '热播推荐', icon: Film },
-  { id: 'new-dramas', label: '新剧', icon: Calendar },
+  { id: 'new-dramas', label: '新剧查询', icon: Calendar },
   { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
   { id: 'download', label: '搜索短剧', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
