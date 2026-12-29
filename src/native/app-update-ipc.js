@@ -38,6 +38,9 @@ function registerAppUpdateIpc({
   bumpUpdateDownloadGeneration,
   getInstallBlocker,
 }) {
+  if (proc.platform === 'win32' && proc.env?.HG_UPDATE_BRIDGE_DIR) {
+    require('./win-portable-updater').cleanupPreviousBridge();
+  }
   let updateRequest = null;
 
   function isWinPortableSelfReplace() {
