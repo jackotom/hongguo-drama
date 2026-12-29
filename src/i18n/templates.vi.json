@@ -581,5 +581,9 @@
   "预计{0}月{1}日上线": "Dự kiến chiếu ngày {1} tháng {0}",
   "{0} 个文件": "{0} tệp",
   "已清理缓存，释放 {0}": "Đã xóa bộ nhớ đệm, giải phóng {0}",
-  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Đã xóa bộ nhớ đệm, giải phóng {0}; phần đang dùng sẽ được giải phóng sau khi khởi động lại"
+  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Đã xóa bộ nhớ đệm, giải phóng {0}; phần đang dùng sẽ được giải phóng sau khi khởi động lại",
+  "已加载 {0} 个日期 · 共 {1} 部": "Đã tải {0} ngày · Tổng {1} phim",
+  "暂无 {0} 的已加载排期": "Chưa có lịch đã tải cho {0}",
+  "展开全部（{0} 部）": "Xem tất cả ({0} phim)",
+  "近期已上线（暂无精确日期，{0} 部）": "Mới phát sóng gần đây (chưa rõ ngày, {0} phim)"
 }

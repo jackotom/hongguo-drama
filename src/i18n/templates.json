@@ -326,5 +326,9 @@
   "查看《{0}》详情": "View details for \"{0}\"",
   "{0} 个文件": "{0} files",
   "已清理缓存，释放 {0}": "Cache cleared, freed {0}",
-  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Cache cleared, freed {0}; remaining in-use cache will be released after restart"
+  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Cache cleared, freed {0}; remaining in-use cache will be released after restart",
+  "已加载 {0} 个日期 · 共 {1} 部": "{0} dates loaded · {1} titles total",
+  "暂无 {0} 的已加载排期": "No loaded schedules for {0}",
+  "展开全部（{0} 部）": "Show all ({0} titles)",
+  "近期已上线（暂无精确日期，{0} 部）": "Recently released (no exact date, {0} titles)"
 }

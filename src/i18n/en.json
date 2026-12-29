@@ -2563,5 +2563,14 @@
   "新剧预约榜加载失败": "Failed to load pre-order chart",
   "暂无按日期归档的上新排期": "No dated release schedule available",
   "按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。": "Organized by Beijing time; some titles have no announced release date yet.",
-  "当前环境暂不支持新剧预约": "Pre-orders are unavailable in this environment"
+  "当前环境暂不支持新剧预约": "Pre-orders are unavailable in this environment",
+  "部分数据加载失败：待上线排期获取失败，未来日期可能缺失，请重试。": "Some data failed to load: upcoming schedules could not be fetched, so future dates may be missing. Please retry.",
+  "部分数据加载失败：近期已上线剧集获取失败，请重试。": "Some data failed to load: recently released titles could not be fetched. Please retry.",
+  "部分数据加载失败：部分剧集上线时间获取失败，日期归档可能不完整，请重试。": "Some data failed to load: release times could not be fetched for some titles, so date buckets may be incomplete. Please retry.",
+  "部分数据加载失败，当前展示的剧集或日期可能不完整，请重试。": "Some data failed to load. Displayed titles or dates may be incomplete. Please retry.",
+  "部分数据加载失败，未能加载更多排期，请重试。": "Some data failed to load. Could not load more schedules. Please retry.",
+  "按日期查看": "Jump to date",
+  "回到今天": "Today",
+  "加载更多排期": "Load more schedules",
+  "继续加载更多排期": "Load more schedules"
 }
