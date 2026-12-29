@@ -1,9 +1,15 @@
-import { t, useLanguage } from '../i18n';
+import { t, translateMetric, useLanguage } from '../i18n';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { loadRandomPool, pickRandomDrama, playRecommendedDrama } from './randomDramaModel.mjs';
+import {
+  formatRatingText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+} from './seriesMetrics.mjs';
 import './RandomDrama.css';
 
 export function DramaPoster({ item, className = '' }) {
@@ -120,6 +126,14 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
         <DramaPoster item={selected} />
         <div className="random-drama-result-copy"><p className="drama-source-label">{sourceLabel(selected.source)}{t(" · 随机抽取")}</p>
           <h3>{selected.series_title}</h3>
+          {(formatRatingText(selected.rating) || formatHeatText(selected) || formatFavoriteText(selected.favorite_count) || formatPlayCountText(selected.play_count)) && (
+            <div className="series-metrics-bar">
+              {formatRatingText(selected.rating) && <span className="series-metric-rating"><strong>★ {translateMetric(formatRatingText(selected.rating))}</strong></span>}
+              {formatHeatText(selected) && <span className="series-metric-item series-metric-heat">🔥 {translateMetric(formatHeatText(selected))}</span>}
+              {formatFavoriteText(selected.favorite_count) && <span className="series-metric-item">{translateMetric(formatFavoriteText(selected.favorite_count))}</span>}
+              {formatPlayCountText(selected.play_count) && <span className="series-metric-item">{translateMetric(formatPlayCountText(selected.play_count))}</span>}
+            </div>
+          )}
           {selected.episode_count > 0 && <p>{t("共 ")}{t(selected.episode_count)}{t(" 集")}</p>}
           {selected.tags?.length > 0 && <p className="random-drama-tags">{selected.tags.join(' · ')}</p>}
           <div className="random-drama-actions">

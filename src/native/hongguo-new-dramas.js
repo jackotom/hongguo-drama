@@ -1,0 +1,754 @@
+/**
+ * 红果新剧专区（#317）与全站指标解析（#319）原生模块。
+ * - parseSecondaryMetrics: 统一提取评分、热度、收藏数、点赞数、播放量、预约数、预计上线时间、季数角标
+ * - parseAppTimestampMap: 解析 multi-detail 的地区/应用时间戳映射为毫秒时间戳
+ * - fetchMultiDetailMap: 批量拉取 /reading/bookapi/multi-detail/v1/
+ * - fetchNewDramaRecommendations: 新剧推荐（全部/男频/女频 × 剧种）
+ * - fetchNewDramaCalendar: 上新日历（近期已上线 + 待上线排期，按北京时间分桶）
+ * - fetchNewDramaReservations: 新剧预约榜（全部/真人剧/漫剧/AI剧，分页）
+ */
+const { signedMetadataRequest, signedAccountRequest, parseSearchInteger, requestJson } = require('./app-source');
+const { getPlaybackDevice } = require('./playback-device');
+const { cleanTitle, appCover } = require('./hongguo-app-search');
+const { normalizeCoverUrl } = require('./cover-url');
+
+const catalogCover = value => normalizeCoverUrl(value) || appCover(value);
+
+const SITE = 'https://hongguoduanju.com';
+const CATEGORY_API = '/reading/distribution/category/landpage/v/';
+const RANK_API = '/reading/bookapi/bookmall/cell/change/v';
+const MULTI_DETAIL_API = '/reading/bookapi/multi-detail/v1/';
+const MULTI_DETAIL_HOST = 'api5-normal-lq.fqnovel.com';
+const RANK_CELL_ID = '7470092475068071998';
+const CACHE_TTL_MS = 120 * 1000;
+const REQUEST_TIMEOUT_MS = 8000;
+const MULTI_DETAIL_BATCH_SIZE = 40;
+const MAX_SESSIONS = 24;
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+const GENRE_SCENES = {
+  short_play: 'default',
+  comic_series: 'comic_series',
+  ai_series: 'ai_series',
+};
+
+const SUBSCRIBE_RANKS = {
+  all: ['all', 'ranklist_subscribe'],
+  human: ['human', 'human_subscribe'],
+  comic: ['comic_series_rank', 'comic_series_subscribe'],
+  ai: ['ai_playlet', 'ai_playlet_subscribe'],
+};
+
+const recSessions = new Map();
+const resSessions = new Map();
+let calendarCache = null;
+
+function appError(message, code = 'APP_NETWORK') {
+  return Object.assign(new Error(message), { code });
+}
+
+function parseUnitCount(numStr, unit) {
+  const num = Number(numStr);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const factor = unit === '亿' ? 1e8 : unit === '万' ? 1e4 : 1;
+  return Math.round(num * factor);
+}
+
+function normalizeRating(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const match = String(raw).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
+  if (!match) return null;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num) || num <= 0 || num > 10) return null;
+  return Math.round(num * 10) / 10;
+}
+
+function parseJsonSafe(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function parseSecondaryMetrics(video) {
+  if (!video || typeof video !== 'object') return {};
+  const result = {};
+
+  const reasonObj = typeof video.recommend_reason_list === 'string'
+    ? parseJsonSafe(video.recommend_reason_list)
+    : (video.recommend_reason_list && typeof video.recommend_reason_list === 'object' ? video.recommend_reason_list : null);
+
+  const secondaryEntries = [];
+  if (Array.isArray(video.secondary_info_list)) secondaryEntries.push(...video.secondary_info_list);
+  if (Array.isArray(reasonObj?.secondary_info_list)) secondaryEntries.push(...reasonObj.secondary_info_list);
+
+  for (const entry of secondaryEntries) {
+    const content = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text || '');
+    if (!content) continue;
+    if (result.rating == null) {
+      const m = content.match(/评分\s*(\d+(?:\.\d+)?)/);
+      if (m) {
+        const r = normalizeRating(m[1]);
+        if (r !== null) result.rating = r;
+      }
+    }
+    if (!result.favorite_count) {
+      const m = content.match(/^([\d.]+)\s*(亿|万)?\s*收藏$/);
+      if (m) {
+        const c = parseUnitCount(m[1], m[2]);
+        if (c > 0) result.favorite_count = c;
+      }
+    }
+    if (!result.like_count) {
+      const m = content.match(/^([\d.]+)\s*(亿|万)?\s*次?点赞$/);
+      if (m) {
+        const c = parseUnitCount(m[1], m[2]);
+        if (c > 0) result.like_count = c;
+      }
+    }
+    if (!result.reservation_text) {
+      const m = content.match(/([\d.]+)\s*(亿|万)?\s*人预约/);
+      if (m) result.reservation_text = m[0].replace(/\s+/g, '');
+    }
+    if (!result.schedule_text) {
+      const m = content.match(/(?:预计.+?(?:上线|上架)|敬请期待)/);
+      if (m) result.schedule_text = cleanTitle(m[0]);
+    }
+  }
+
+  if (result.rating == null) {
+    for (const key of ['rating', 'score', 'series_score', 'book_score', 'final_score_v2']) {
+      const r = normalizeRating(video[key]);
+      if (r !== null) { result.rating = r; break; }
+    }
+  }
+
+  const subEntries = [];
+  if (Array.isArray(video.sub_title_list)) subEntries.push(...video.sub_title_list);
+  if (Array.isArray(reasonObj?.sub_title_list)) subEntries.push(...reasonObj.sub_title_list);
+
+  const recText = cleanTitle(video.rec_text_item?.RecommendText || reasonObj?.rec_text_item?.RecommendText || '');
+  if (recText) {
+    result.heat = recText;
+    if (/期待/.test(recText)) result.expect_text = recText;
+  }
+
+  for (const entry of subEntries) {
+    const content = cleanTitle(typeof entry === 'string' ? entry : entry?.content || entry?.text || '');
+    if (!content) continue;
+    if (!result.season_badge && /^第\s*\d+\s*[季部]$/.test(content)) {
+      result.season_badge = content.replace(/\s+/g, '');
+    }
+    if (!result.heat) {
+      const m = content.match(/^([\d.,]+)\s*([万亿])(?:\s*(热度|推荐|在看|播放))?$/);
+      if (m) result.heat = `${m[1]}${m[2]}${m[3] || '热度'}`;
+    }
+  }
+
+  const playCount = parseSearchInteger(video.play_cnt ?? video.play_count ?? video.read_count ?? video.read_count_all);
+  if (playCount !== null && playCount > 0) result.play_count = playCount;
+
+  const favRaw = parseSearchInteger(video.favorite_count ?? video.collect_count ?? video.shelf_cnt_history);
+  if (!result.favorite_count && favRaw !== null && favRaw > 0) result.favorite_count = favRaw;
+
+  const likeRaw = parseSearchInteger(video.like_count ?? video.digg_count ?? video.series_like_count);
+  if (!result.like_count && likeRaw !== null && likeRaw > 0) result.like_count = likeRaw;
+
+  return result;
+}
+
+function parseAppTimestampMap(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  let value = 0;
+  if (typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw.trim()))) {
+    value = Number(raw);
+  } else {
+    const obj = typeof raw === 'string' ? parseJsonSafe(raw) : (typeof raw === 'object' ? raw : null);
+    if (obj && typeof obj === 'object') {
+      const picked = obj['8662'] ?? obj['0'] ?? Object.values(obj).find(v => Number(v) > 0);
+      value = Number(picked) || 0;
+    }
+  }
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+}
+
+function cleanTagsFromVideo(video, { excludeBadges = true } = {}) {
+  const tags = [];
+  const add = (val) => {
+    const text = cleanTitle(val);
+    if (!text) return;
+    if (excludeBadges && (text === '新剧' || text === '今日上新')) return;
+    if (/^[\d.,]+\s*[万亿](?:\s*(?:热度|推荐|在看|播放))?$/.test(text)) return;
+    if (!tags.includes(text)) tags.push(text);
+  };
+  if (Array.isArray(video?.sub_title_list)) {
+    for (const item of video.sub_title_list) add(item?.content);
+  }
+  if (!tags.length && typeof video?.category_schema === 'string') {
+    const parsed = parseJsonSafe(video.category_schema);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) add(item?.name);
+    }
+  }
+  return tags.slice(0, 4);
+}
+
+function toRecommendationCard(video, fallbackGenre = 'short_play') {
+  if (!video || typeof video !== 'object') return null;
+  const id = String(video.series_id ?? '');
+  if (!/^\d{6,30}$/.test(id)) return null;
+  const title = cleanTitle(video.title || video.series_title || video.series_name);
+  if (!title) return null;
+  const metrics = parseSecondaryMetrics(video);
+  const subLabels = (Array.isArray(video.sub_title_list) ? video.sub_title_list : []).map(i => cleanTitle(i?.content));
+  const releasedToday = subLabels.includes('今日上新') || cleanTitle(video.tag_info?.text) === '今日上新';
+  const epCount = parseSearchInteger(video.episode_cnt) || 0;
+  const contentType = String(video.content_type || (fallbackGenre === 'short_play' ? '1' : '1004'));
+  return {
+    series_id: id,
+    series_title: title,
+    cover: catalogCover(video.cover),
+    episode_count: epCount,
+    ...(metrics.rating != null ? { rating: metrics.rating } : {}),
+    ...(metrics.heat ? { heat: metrics.heat } : {}),
+    ...(metrics.play_count > 0 ? { play_count: metrics.play_count } : {}),
+    ...(metrics.favorite_count > 0 ? { favorite_count: metrics.favorite_count } : {}),
+    ...(metrics.like_count > 0 ? { like_count: metrics.like_count } : {}),
+    ...(metrics.season_badge ? { season_badge: metrics.season_badge } : {}),
+    tags: cleanTagsFromVideo(video),
+    description: cleanTitle(video.video_desc || video.series_intro),
+    released_today: releasedToday,
+    new_release: true,
+    content_type: contentType,
+    source: 'hongguo',
+    url: `${SITE}/detail?series_id=${id}`,
+  };
+}
+
+function toReservationCard(video, rank) {
+  if (!video || typeof video !== 'object') return null;
+  const id = String(video.series_id ?? '');
+  if (!/^\d{6,30}$/.test(id)) return null;
+  const title = cleanTitle(video.title || video.series_title || video.series_name);
+  if (!title) return null;
+  const metrics = parseSecondaryMetrics(video);
+  const epCount = parseSearchInteger(video.episode_cnt) || 0;
+  return {
+    rank,
+    series_id: id,
+    series_title: title,
+    cover: catalogCover(video.cover),
+    episode_count: epCount,
+    description: cleanTitle(video.video_desc || video.series_intro),
+    tags: cleanTagsFromVideo(video, { excludeBadges: false }),
+    ...(metrics.rating != null ? { rating: metrics.rating } : {}),
+    ...(metrics.heat ? { heat: metrics.heat } : {}),
+    ...(metrics.schedule_text ? { schedule_text: metrics.schedule_text } : {}),
+    ...(metrics.reservation_text ? { reservation_text: metrics.reservation_text } : {}),
+    ...(metrics.expect_text ? { expect_text: metrics.expect_text } : {}),
+    content_type: String(video.content_type || '1007'),
+    upcoming: epCount === 0,
+    source: 'hongguo',
+    url: `${SITE}/detail?series_id=${id}`,
+  };
+}
+
+async function defaultMetadataRequest(signed, deadline) {
+  const remaining = Math.max(1, deadline - Date.now());
+  return requestJson(
+    signed.url,
+    {
+      method: signed.body ? 'POST' : 'GET',
+      headers: signed.headers,
+      ...(signed.body ? { data: signed.body } : {}),
+    },
+    deadline,
+    AbortSignal.timeout(remaining),
+  );
+}
+
+async function fetchMultiDetailMap(seriesIds, {
+  identityRequest = getPlaybackDevice,
+  accountRequest = requestJson,
+  timeoutMs = 6000,
+} = {}) {
+  const map = new Map();
+  const uniqueIds = [...new Set((Array.isArray(seriesIds) ? seriesIds : [])
+    .map(id => String(id ?? '').trim())
+    .filter(id => /^\d{6,30}$/.test(id)))];
+  if (!uniqueIds.length) return map;
+
+  const deadline = Date.now() + Math.max(1000, Number(timeoutMs) || 6000);
+  const identity = await identityRequest(accountRequest);
+  const chunks = [];
+  for (let i = 0; i < uniqueIds.length; i += MULTI_DETAIL_BATCH_SIZE) {
+    chunks.push(uniqueIds.slice(i, i + MULTI_DETAIL_BATCH_SIZE));
+  }
+
+  await Promise.allSettled(chunks.map(async (chunk) => {
+    const signed = signedAccountRequest(
+      MULTI_DETAIL_API,
+      { book_id: chunk.join(',') },
+      identity,
+      { host: MULTI_DETAIL_HOST },
+    );
+    const remaining = Math.max(500, deadline - Date.now());
+    const payload = await accountRequest(
+      signed.url,
+      {
+        method: 'GET',
+        headers: signed.headers,
+        preserveLargeIntegerFields: ['book_id', 'series_id'],
+      },
+      deadline,
+      AbortSignal.timeout(remaining),
+    );
+    const rows = Array.isArray(payload?.data) ? payload.data : [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const id = String(row.book_id ?? row.series_id ?? '').trim();
+      if (!/^\d{6,30}$/.test(id)) continue;
+      const rating = normalizeRating(row.score ?? row.final_score_v2);
+      const playCount = parseSearchInteger(row.read_count ?? row.read_count_all) || 0;
+      const favCount = parseSearchInteger(row.shelf_cnt_history ?? row.all_bookshelf_count ?? row.add_shelf_count_14d) || 0;
+      const epCount = parseSearchInteger(row.drama_chapter_number ?? row.chapter_number ?? row.final_chapter_number) || 0;
+      const scheduleTs = parseAppTimestampMap(row.schedule_publish_time);
+      const onlineTs = parseAppTimestampMap(row.first_online_time) || parseAppTimestampMap(row.first_visible_time);
+      const description = cleanTitle(row.book_abstract_v2 || row.abstract || '');
+      map.set(id, {
+        ...(rating !== null ? { rating } : {}),
+        ...(playCount > 0 ? { play_count: playCount } : {}),
+        ...(favCount > 0 ? { favorite_count: favCount } : {}),
+        ...(epCount > 0 ? { episode_count: epCount } : {}),
+        schedule_publish_time: scheduleTs,
+        first_online_time: onlineTs,
+        ...(description ? { description } : {}),
+        gender: String(row.gender ?? ''),
+      });
+    }
+  }));
+
+  return map;
+}
+
+function pruneMap(map, limit = MAX_SESSIONS) {
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
+
+async function fetchLandpageSlice(genre, { gender = 'all', sort = 'online_time', limit = 20, cursor = null, deadline, request }) {
+  const reqScene = GENRE_SCENES[genre] || 'default';
+  const offset = cursor?.offset || 0;
+  const sessionId = cursor?.sessionId || '';
+  const body = {
+    filter_ids: '',
+    req_scene: reqScene,
+    offset,
+    need_selector_panel: false,
+    limit,
+    select_items: {
+      genre: [genre],
+      sort: [sort],
+      category_dim_theme: [],
+      category_dim_role: [],
+      category_dim_epoch: [],
+      gender: gender === '1' || gender === '0' ? [gender] : [],
+      online_time: ['days_7'],
+      creation_status: [],
+    },
+    session_id: sessionId,
+    req_type: offset ? 'only_content' : 'default',
+    client_req_type: 3,
+  };
+  const signed = signedMetadataRequest(CATEGORY_API, {}, body);
+  const payload = await request(signed, deadline);
+  if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
+    throw appError('App 新剧推荐暂不可用', 'APP_BUSINESS');
+  }
+  const data = payload.data;
+  if (!data || !Array.isArray(data.video_data)) throw appError('App 新剧数据结构异常', 'APP_SCHEMA');
+  const hasMore = data.has_more === true;
+  const nextOffset = parseSearchInteger(data.next_offset);
+  const nextSession = String(data.session_id || '');
+  const nextCursor = hasMore && nextOffset !== null && nextOffset > offset && nextSession
+    ? { offset: nextOffset, sessionId: nextSession }
+    : null;
+  return { rows: data.video_data, nextCursor, hasMore: Boolean(nextCursor) };
+}
+
+async function fetchNewDramaRecommendations(options = {}) {
+  const {
+    gender = 'all',
+    genre = 'all',
+    page = 1,
+    forceRefresh = false,
+    request = defaultMetadataRequest,
+  } = options || {};
+  const pg = parseSearchInteger(page) || 1;
+  const normGender = gender === '1' || gender === '0' ? gender : 'all';
+  const normGenre = Object.hasOwn(GENRE_SCENES, genre) ? genre : 'all';
+  if (pg < 1 || pg > 20) return { success: false, error: '页码超出范围', items: [], page: pg, hasMore: false };
+
+  const key = `${normGender}\0${normGenre}`;
+  let state = recSessions.get(key);
+  if (forceRefresh && pg === 1) { recSessions.delete(key); state = null; }
+  if (state && state.expires <= Date.now()) { recSessions.delete(key); state = null; }
+  if (!state) {
+    if (pg !== 1) return { success: false, error: '分页已过期，请刷新后重试', items: [], page: pg, hasMore: false };
+    state = { expires: Date.now() + CACHE_TTL_MS, pages: new Map(), cursors: new Map([[1, {}]]) };
+    recSessions.set(key, state);
+    pruneMap(recSessions);
+  }
+  if (!forceRefresh && state.pages.has(pg)) return state.pages.get(pg);
+  const cursorMap = state.cursors.get(pg);
+  if (!cursorMap) return { success: false, error: '分页游标已失效，请从第 1 页重新浏览', items: [], page: pg, hasMore: false };
+
+  const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+  const genres = normGenre === 'all' ? Object.keys(GENRE_SCENES) : [normGenre];
+  const limit = normGenre === 'all' ? 12 : 24;
+
+  try {
+    const settled = await Promise.allSettled(genres.map(async (g) => {
+      if (pg > 1 && !cursorMap[g]) return { genre: g, rows: [], nextCursor: null, hasMore: false };
+      const res = await fetchLandpageSlice(g, {
+        gender: normGender,
+        sort: 'online_time',
+        limit,
+        cursor: cursorMap[g] || null,
+        deadline,
+        request,
+      });
+      return { genre: g, ...res };
+    }));
+
+    const seen = new Set();
+    const items = [];
+    const nextCursorMap = {};
+    let hasMore = false;
+    let firstError = null;
+    for (const entry of settled) {
+      if (entry.status !== 'fulfilled') {
+        firstError ||= entry.reason;
+        continue;
+      }
+      if (entry.value.nextCursor) {
+        nextCursorMap[entry.value.genre] = entry.value.nextCursor;
+        hasMore = true;
+      }
+      for (const row of entry.value.rows) {
+        const card = toRecommendationCard(row, entry.value.genre);
+        if (!card || seen.has(card.series_id)) continue;
+        seen.add(card.series_id);
+        items.push(card);
+      }
+    }
+    if (!items.length && firstError) throw firstError;
+    const response = { success: true, items, page: pg, hasMore: hasMore && pg < 20 };
+    state.pages.set(pg, response);
+    if (response.hasMore) state.cursors.set(pg + 1, nextCursorMap);
+    return response;
+  } catch (error) {
+    return { success: false, error: error?.message || '新剧推荐加载失败，请重试', items: [], page: pg, hasMore: false };
+  }
+}
+
+async function fetchSubscribeRankSlice(selected, subSelected, { limit = 20, offset = 0, sessionId = '', page = 1, deadline, request }) {
+  const values = {
+    tab_type: page === 1 ? '26' : '18',
+    client_req_type: '2',
+    client_template: '2',
+    background_selected_items: '',
+    category_id: '0',
+    limit: String(limit),
+    cell_sub_id: '0',
+    gender: '2',
+    cell_id: RANK_CELL_ID,
+    selected_items: selected,
+    sub_selected_items: subSelected,
+    panel_selected_items: '',
+    offset: String(offset),
+    session_id: sessionId,
+    filter_ids: '',
+    unlimited_selector_change_type: '0',
+  };
+  const signed = signedMetadataRequest(RANK_API, values, null);
+  const payload = await request(signed, deadline);
+  if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
+    throw appError('App 预约榜暂不可用', 'APP_BUSINESS');
+  }
+  const view = payload.data?.cell_view;
+  if (!view || !Array.isArray(view.cell_data)) throw appError('App 预约榜结构异常', 'APP_SCHEMA');
+  const rows = view.cell_data.flatMap(cell => Array.isArray(cell?.video_data) ? cell.video_data : cell?.video_data ? [cell.video_data] : []);
+  const hasMore = view.has_more === true;
+  const nextOffset = parseSearchInteger(view.next_offset);
+  const nextSession = String(view.session_id || '');
+  const nextCursor = hasMore && nextOffset !== null && nextOffset > offset && nextSession
+    ? { offset: nextOffset, sessionId: nextSession }
+    : null;
+  return { rows, nextCursor, hasMore: Boolean(nextCursor) };
+}
+
+async function fetchNewDramaReservations(options = {}) {
+  const {
+    category = 'all',
+    page = 1,
+    forceRefresh = false,
+    request = defaultMetadataRequest,
+  } = options || {};
+  const pg = parseSearchInteger(page) || 1;
+  const normCategory = Object.hasOwn(SUBSCRIBE_RANKS, category) ? category : 'all';
+  if (pg < 1 || pg > 20) return { success: false, error: '页码超出范围', items: [], page: pg, hasMore: false };
+
+  const key = normCategory;
+  let state = resSessions.get(key);
+  if (forceRefresh && pg === 1) { resSessions.delete(key); state = null; }
+  if (state && state.expires <= Date.now()) { resSessions.delete(key); state = null; }
+  if (!state) {
+    if (pg !== 1) return { success: false, error: '分页已过期，请刷新后重试', items: [], page: pg, hasMore: false };
+    state = { expires: Date.now() + CACHE_TTL_MS, pages: new Map(), cursors: new Map([[1, { offset: 0, sessionId: '' }]]), counts: new Map([[1, 0]]) };
+    resSessions.set(key, state);
+    pruneMap(resSessions);
+  }
+  if (!forceRefresh && state.pages.has(pg)) return state.pages.get(pg);
+  const cursor = state.cursors.get(pg);
+  if (!cursor) return { success: false, error: '分页游标已失效，请从第 1 页重新浏览', items: [], page: pg, hasMore: false };
+
+  const [selected, subSelected] = SUBSCRIBE_RANKS[normCategory];
+  const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+  try {
+    const res = await fetchSubscribeRankSlice(selected, subSelected, {
+      limit: 20,
+      offset: cursor.offset,
+      sessionId: cursor.sessionId,
+      page: pg,
+      deadline,
+      request,
+    });
+    const baseRank = state.counts.get(pg) || 0;
+    const seen = new Set();
+    const items = [];
+    for (const row of res.rows) {
+      const card = toReservationCard(row, baseRank + items.length + 1);
+      if (!card || seen.has(card.series_id)) continue;
+      seen.add(card.series_id);
+      items.push(card);
+    }
+    const response = { success: true, items, page: pg, hasMore: res.hasMore && pg < 20 };
+    state.pages.set(pg, response);
+    if (response.hasMore) {
+      state.cursors.set(pg + 1, res.nextCursor);
+      state.counts.set(pg + 1, baseRank + items.length);
+    }
+    return response;
+  } catch (error) {
+    return { success: false, error: error?.message || '预约榜加载失败，请重试', items: [], page: pg, hasMore: false };
+  }
+}
+
+function shanghaiParts(timestampMs) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    weekday: 'short',
+    hour12: false,
+  });
+  const parts = Object.fromEntries(formatter.formatToParts(new Date(timestampMs)).map(p => [p.type, p.value]));
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    md: `${parts.month}/${parts.day}`,
+    hm: `${hour}:${parts.minute}`,
+    weekday: WEEKDAYS[weekdayMap[parts.weekday] ?? 0] || '',
+  };
+}
+
+function shiftDateKey(dateKey, deltaDays) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function parseReservationSortNum(text) {
+  const m = String(text || '').match(/([\d.]+)\s*(亿|万)?/);
+  if (!m) return 0;
+  return parseUnitCount(m[1], m[2]);
+}
+
+async function fetchNewDramaCalendar(options = {}) {
+  const {
+    forceRefresh = false,
+    request = defaultMetadataRequest,
+    multiDetailLoader = fetchMultiDetailMap,
+    now = Date.now(),
+  } = options || {};
+
+  if (!forceRefresh && calendarCache && calendarCache.expires > Date.now()) {
+    return calendarCache.data;
+  }
+
+  const deadline = Date.now() + 10000;
+  try {
+    const landpageTasks = [
+      { genre: 'short_play', sort: 'online_time', limit: 30 },
+      { genre: 'short_play', sort: 'hot_score', limit: 40 },
+      { genre: 'comic_series', sort: 'online_time', limit: 20 },
+      { genre: 'ai_series', sort: 'online_time', limit: 20 },
+    ].map(async (cfg) => {
+      const res = await fetchLandpageSlice(cfg.genre, { sort: cfg.sort, limit: cfg.limit, deadline, request });
+      return res.rows.map(row => ({ kind: 'released', genre: cfg.genre, row }));
+    });
+
+    const subscribeTasks = [
+      ['all', 'ranklist_subscribe', 30],
+      ['human', 'human_subscribe', 20],
+      ['comic_series_rank', 'comic_series_subscribe', 20],
+      ['ai_playlet', 'ai_playlet_subscribe', 20],
+    ].map(async ([sel, sub, limit]) => {
+      const res = await fetchSubscribeRankSlice(sel, sub, { limit, page: 1, deadline, request });
+      return res.rows.map(row => ({ kind: 'upcoming', row }));
+    });
+
+    const settled = await Promise.allSettled([...landpageTasks, ...subscribeTasks]);
+    const byId = new Map();
+    let anySuccess = false;
+    let firstError = null;
+
+    for (const entry of settled) {
+      if (entry.status !== 'fulfilled') {
+        firstError ||= entry.reason;
+        continue;
+      }
+      anySuccess = true;
+      for (const record of entry.value) {
+        const row = record.row;
+        const id = String(row?.series_id ?? '');
+        if (!/^\d{6,30}$/.test(id)) continue;
+        const epCount = parseSearchInteger(row.episode_cnt) || 0;
+        const isUpcoming = record.kind === 'upcoming' && epCount === 0;
+        const existing = byId.get(id);
+        if (existing) {
+          if (existing.upcoming && !isUpcoming) {
+            const converted = toRecommendationCard(row, record.genre);
+            if (converted) byId.set(id, { ...existing, ...converted, upcoming: false });
+          }
+          continue;
+        }
+        if (isUpcoming) {
+          const card = toReservationCard(row, 0);
+          if (card) byId.set(id, { ...card, upcoming: true });
+        } else {
+          const card = toRecommendationCard(row, record.genre || 'short_play');
+          if (card) byId.set(id, { ...card, upcoming: false });
+        }
+      }
+    }
+
+    if (!anySuccess) throw firstError || appError('上新日历暂不可用');
+
+    const ids = [...byId.keys()];
+    let detailMap = new Map();
+    try {
+      detailMap = await multiDetailLoader(ids, { timeoutMs: Math.max(1500, deadline - Date.now()) });
+    } catch {
+      detailMap = new Map();
+    }
+
+    const todayParts = shanghaiParts(now);
+    const todayKey = todayParts.dateKey;
+    const tomorrowKey = shiftDateKey(todayKey, 1);
+    const minPastKey = shiftDateKey(todayKey, -7);
+
+    const dayBuckets = new Map();
+    const unscheduled = [];
+
+    for (const item of byId.values()) {
+      const detail = detailMap.get(item.series_id);
+      const merged = detail ? {
+        ...item,
+        ...(item.rating == null && detail.rating != null ? { rating: detail.rating } : {}),
+        ...(!item.play_count && detail.play_count > 0 ? { play_count: detail.play_count } : {}),
+        ...(!item.favorite_count && detail.favorite_count > 0 ? { favorite_count: detail.favorite_count } : {}),
+        ...(!item.episode_count && detail.episode_count > 0 ? { episode_count: detail.episode_count } : {}),
+        ...(!item.description && detail.description ? { description: detail.description } : {}),
+      } : { ...item };
+
+      const ts = merged.upcoming
+        ? (detail?.schedule_publish_time || 0)
+        : (detail?.first_online_time || detail?.schedule_publish_time || 0);
+
+      if (ts > 0) {
+        const parts = shanghaiParts(ts);
+        if (!merged.upcoming && parts.dateKey < minPastKey) continue;
+        if (merged.upcoming && parts.dateKey < todayKey) {
+          unscheduled.push(merged);
+          continue;
+        }
+        merged.publish_at = ts;
+        merged.publish_time_text = `${parts.md} ${parts.hm}`;
+        merged.date_key = parts.dateKey;
+        if (!dayBuckets.has(parts.dateKey)) {
+          dayBuckets.set(parts.dateKey, {
+            dateKey: parts.dateKey,
+            md: parts.md,
+            weekday: parts.weekday,
+            isToday: parts.dateKey === todayKey,
+            isTomorrow: parts.dateKey === tomorrowKey,
+            isFuture: parts.dateKey > todayKey,
+            items: [],
+          });
+        }
+        dayBuckets.get(parts.dateKey).items.push(merged);
+      } else if (merged.upcoming) {
+        unscheduled.push(merged);
+      }
+    }
+
+    const days = [...dayBuckets.values()]
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+      .map(day => {
+        day.items.sort((a, b) => {
+          if (Boolean(a.upcoming) !== Boolean(b.upcoming)) return a.upcoming ? -1 : 1;
+          if (a.upcoming && b.upcoming) {
+            return parseReservationSortNum(b.reservation_text) - parseReservationSortNum(a.reservation_text);
+          }
+          return (Number(b.publish_at) || 0) - (Number(a.publish_at) || 0);
+        });
+        day.count = day.items.length;
+        return day;
+      });
+
+    const data = { success: true, todayKey, days, unscheduled };
+    if (days.length > 0 || unscheduled.length > 0) {
+      calendarCache = { expires: Date.now() + CACHE_TTL_MS, data };
+    }
+    return data;
+  } catch (error) {
+    return { success: false, error: error?.message || '上新日历加载失败，请重试', todayKey: shanghaiParts(now).dateKey, days: [], unscheduled: [] };
+  }
+}
+
+function clearNewDramasCache() {
+  recSessions.clear();
+  resSessions.clear();
+  calendarCache = null;
+}
+
+module.exports = {
+  parseSecondaryMetrics,
+  parseAppTimestampMap,
+  fetchMultiDetailMap,
+  fetchNewDramaRecommendations,
+  fetchNewDramaCalendar,
+  fetchNewDramaReservations,
+  clearNewDramasCache,
+  shanghaiParts,
+};

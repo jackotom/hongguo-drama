@@ -1,9 +1,10 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw, Clock, Search, X } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
+import { formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
 
 const PREFERENCES_KEY = 'hongguo:watch-history-preferences';
 
@@ -326,6 +327,14 @@ export default function WatchHistory({ active = true, onNavigate }) {
         <span className="history-copy">
           <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
           <span className="history-progress">{t("看到第 ")}{t(row.vid_index)}{t(" 集 / 共 ")}{t(row.total)}{t(" 集 · ")}{t(Math.floor((row.currentTime || 0) / 60))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</span>
+          {(formatRatingText(row.rating) || formatHeatText(row) || formatFavoriteText(row.favorite_count) || formatPlayCountText(row.play_count)) && (
+            <span className="history-time">{[
+              formatRatingText(row.rating) ? `★ ${translateMetric(formatRatingText(row.rating))}` : '',
+              formatHeatText(row) ? translateMetric(formatHeatText(row)) : '',
+              formatFavoriteText(row.favorite_count) ? translateMetric(formatFavoriteText(row.favorite_count)) : '',
+              formatPlayCountText(row.play_count) ? translateMetric(formatPlayCountText(row.play_count)) : '',
+            ].filter(Boolean).join(' · ')}</span>
+          )}
           <span className="history-time">{t("最近观看 ")}{t(new Date(row.updatedAt).toLocaleString(getLanguage(), { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }))}{row.completed && <span className="history-completed">{t(" · 已看完")}</span>}</span>
           {t(decisions[row.series_id] === null ? <span className="history-group-state">{t("独立显示 · 手动")}</span> : group.length > 1 && group.some(item => Object.hasOwn(decisions, item.series_id)) && <span className="history-group-state">{t("手动分组")}</span>)}
           {row.unreadEpisodes > 0 && <span className="history-update">{t("新增 ")}{t(row.unreadEpisodes)}{t(" 集")}</span>}

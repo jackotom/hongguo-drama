@@ -1,4 +1,4 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import RandomDrama, { DramaPoster } from './RandomDrama';
@@ -6,6 +6,13 @@ import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
 import { loadRandomPool, playRecommendedDrama, waitForRequest } from './randomDramaModel.mjs';
+import {
+  formatRatingText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+  formatEpisodeText,
+} from './seriesMetrics.mjs';
 import './DramaFeed.css';
 
 const CATALOG_CHANNEL_KEY = 'hongguo.feed.catalog.channel.v1';
@@ -233,6 +240,14 @@ function DramaFeed({ active = true, onNavigate }) {
           <div className="drama-feed-copy">
             <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{t(ranking && selected.heat ? ` · ${selected.heat}` : '')}</p>
             <h3>{selected.series_title}</h3>
+            {(formatRatingText(selected.rating) || formatHeatText(selected) || formatFavoriteText(selected.favorite_count) || formatPlayCountText(selected.play_count)) && (
+              <div className="series-metrics-bar">
+                {formatRatingText(selected.rating) && <span className="series-metric-rating"><strong>★ {translateMetric(formatRatingText(selected.rating))}</strong></span>}
+                {formatHeatText(selected) && <span className="series-metric-item series-metric-heat">🔥 {translateMetric(formatHeatText(selected))}</span>}
+                {formatFavoriteText(selected.favorite_count) && <span className="series-metric-item">{translateMetric(formatFavoriteText(selected.favorite_count))}</span>}
+                {formatPlayCountText(selected.play_count) && <span className="series-metric-item">{translateMetric(formatPlayCountText(selected.play_count))}</span>}
+              </div>
+            )}
             <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || []).map(tag => t(tag))].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
             {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
             <p className="drama-feed-play-note">{t("在「我的剧库」选集、播放，接着上次继续看。")}</p>
@@ -249,9 +264,17 @@ function DramaFeed({ active = true, onNavigate }) {
           </div>
         </div>
         {upcoming.length > 0 ? <div className="drama-feed-upcoming"><h4>{t("接下来看看")}</h4><div className="drama-feed-upcoming-list">
-          {upcoming.map((item, offset) => <button key={item.series_id} className="drama-feed-next" disabled={resolving} onClick={() => selectItem(index + offset + 1)}>
-            <DramaPoster item={item} /><span><strong>{item.series_title}</strong><small>{t(ranking && item.rank > 0 ? `榜单第 ${item.rank} 名` : `片单第 ${index + offset + 2} 部`)}</small></span>
-          </button>)}
+          {upcoming.map((item, offset) => {
+            const subBits = [
+              ranking && item.rank > 0 ? t('榜单第 {0} 名', [item.rank]) : t('片单第 {0} 部', [index + offset + 2]),
+              formatRatingText(item.rating) ? `★ ${translateMetric(formatRatingText(item.rating))}` : '',
+              formatHeatText(item) ? translateMetric(formatHeatText(item)) : '',
+              formatEpisodeText(item) ? t(formatEpisodeText(item)) : '',
+            ].filter(Boolean);
+            return <button key={item.series_id} className="drama-feed-next" disabled={resolving} onClick={() => selectItem(index + offset + 1)}>
+              <DramaPoster item={item} /><span><strong>{item.series_title}</strong><small>{subBits.join(' · ')}</small></span>
+            </button>;
+          })}
         </div></div> : <p className="drama-feed-hint">{t("已到本次片单末尾，换个来源，或摇一摇发现新故事。")}</p>}
         <p className="drama-feed-source">{ranking ? t('榜单来自{0}，不是账号个性化推荐。', [t(catalogChannel === 'app' ? '红果 App 目录' : '红果官网公开页面')]) : t('片单来自{0}当前目录，不代表热播排名；播放以来源实际可用分集为准。', [sourceLabel])}</p>
       </>}

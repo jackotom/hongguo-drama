@@ -166,6 +166,9 @@ function parseSearchResponse(payload) {
     seen.add(seriesId);
     const rating = ratingOf(video, item);
     const heat = heatOf(video, item);
+    const playRaw = Number(video?.play_cnt ?? video?.play_count ?? item?.play_cnt ?? item?.play_count ?? 0);
+    const favRaw = Number(video?.favorite_count ?? video?.collect_count ?? item?.favorite_count ?? 0);
+    const likeRaw = Number(video?.like_count ?? video?.digg_count ?? item?.like_count ?? 0);
     results.push({
       series_id: seriesId,
       series_title: title,
@@ -175,6 +178,9 @@ function parseSearchResponse(payload) {
       description: cleanText(video?.series_intro || ''),
       ...(rating !== null ? { rating } : {}),
       ...(heat ? { heat } : {}),
+      ...(Number.isFinite(playRaw) && playRaw > 0 ? { play_count: Math.round(playRaw) } : {}),
+      ...(Number.isFinite(favRaw) && favRaw > 0 ? { favorite_count: Math.round(favRaw) } : {}),
+      ...(Number.isFinite(likeRaw) && likeRaw > 0 ? { like_count: Math.round(likeRaw) } : {}),
       url: `${SITE_ORIGIN}/detail?series_id=${seriesId}`,
     });
   }

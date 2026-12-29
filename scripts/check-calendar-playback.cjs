@@ -1,5 +1,5 @@
 // In-memory App -> real play-series IPC -> Player contract; no network or user files.
-const i18nStub = { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' };
+const i18nStub = { t: require('../src/i18n/translator.mjs').formatMessage, translateMetric: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' };
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -231,7 +231,7 @@ function mountHistoryNavigation() {
     acknowledgeWatchUpdates: async () => { calls.push(['ack']); return { success: true }; },
   };
   const module = { exports: {} };
-  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === 'react' ? react : {}, window: { electronAPI: api } });
+  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './seriesMetrics.mjs' ? require('../src/components/seriesMetrics.mjs') : name === 'react' ? react : {}, window: { electronAPI: api } });
   const render = (runPassive = true) => {
     cursor = 0; tree = module.exports.default(props);
     layoutEffects.splice(0).forEach(fn => fn());

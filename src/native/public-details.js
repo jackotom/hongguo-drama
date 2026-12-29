@@ -92,8 +92,18 @@ function parsePublicDetails(html, seriesId, vid = '', options = {}) {
   if (String(data.seriesDetail.series_id) !== seriesId) throw new Error('来源页面剧集不匹配');
   if (vid && String(data.vid) !== vid) throw new Error('来源页面分集不匹配');
   const social = data.seriesSocialInfo || {};
+  const heat = typeof social.hot_score_data?.text === 'string' ? social.hot_score_data.text.trim() : '';
+  const rankLabel = typeof social.rank_label === 'string' ? social.rank_label.trim() : '';
+  const episodeCount = count(data.seriesDetail.episode_cnt ?? data.seriesDetail.series_episode_info?.episode_cnt);
+  const tags = Array.isArray(data.seriesDetail.tags)
+    ? data.seriesDetail.tags.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim()).slice(0, 8)
+    : [];
   return { success: true, series_id: seriesId, episode_id: vid || null,
     ...publicMetadata(data.seriesDetail),
+    ...(episodeCount !== null ? { episode_count: episodeCount } : {}),
+    ...(tags.length ? { tags } : {}),
+    ...(heat ? { heat } : {}),
+    ...(rankLabel ? { rank_label: rankLabel } : {}),
     description: typeof data.seriesDetail.series_intro === 'string' ? data.seriesDetail.series_intro : '',
     cover: normalizeCoverUrl(data.seriesDetail.series_cover),
     rating: count(social.rating), rating_count: count(social.rating_count),
@@ -258,6 +268,24 @@ async function fetchPublicDetails(seriesId, vid = '', options = {}) {
           };
         }
       }
+      if (allowAppFallback && data && (data.play_count == null || data.rating == null || data.favorite_count == null)) {
+        const multiLoader = options.multiDetailLoader || (options.appTransport ? null : require('./hongguo-new-dramas').fetchMultiDetailMap);
+        if (typeof multiLoader === 'function') {
+          try {
+            const multiMap = await multiLoader([seriesId], { timeoutMs: 3500 });
+            const extra = multiMap?.get?.(seriesId);
+            if (extra) {
+              data = {
+                ...data,
+                ...(data.play_count == null && extra.play_count > 0 ? { play_count: extra.play_count } : {}),
+                ...(data.rating == null && extra.rating != null ? { rating: extra.rating } : {}),
+                ...(data.favorite_count == null && extra.favorite_count > 0 ? { favorite_count: extra.favorite_count } : {}),
+                ...(!data.episode_count && extra.episode_count > 0 ? { episode_count: extra.episode_count } : {}),
+              };
+            }
+          } catch (_) { /* silent fallback: never fail public details */ }
+        }
+      }
       cache.set(cacheKey, { expires: Date.now() + 30000, data });
       if (cache.size > 64) cache.delete(cache.keys().next().value);
       return data;
@@ -280,6 +308,10 @@ async function fetchPublicDetails(seriesId, vid = '', options = {}) {
             ...appData,
             description: appData.description || detailMeta?.description || appStats?.description || '',
             cover: appData.cover || detailMeta?.cover || appStats?.cover || '',
+            episode_count: appData.episode_count ?? detailMeta?.episode_count ?? undefined,
+            tags: (appData.tags?.length ? appData.tags : detailMeta?.tags) || undefined,
+            heat: appData.heat || detailMeta?.heat || undefined,
+            rank_label: appData.rank_label || detailMeta?.rank_label || undefined,
             rating: appData.rating ?? detailMeta?.rating ?? null,
             rating_count: appData.rating_count ?? detailMeta?.rating_count ?? null,
             like_count: appData.like_count ?? detailMeta?.like_count ?? appStats?.like_count ?? null,

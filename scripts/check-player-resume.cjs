@@ -1,5 +1,5 @@
 // Run: node scripts/check-player-resume.cjs [name-filter]. In-memory media only; no playback/network/files.
-const i18nStub = { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' };
+const i18nStub = { t: require('../src/i18n/translator.mjs').formatMessage, translateMetric: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' };
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -112,7 +112,7 @@ function mount({ local = false, localIndexes = [], localQuality, saved = null, t
   });
   const loadChildComponent = (code) => {
     const mod = { exports: {} };
-    vm.runInNewContext(code, { module: mod, exports: mod.exports, window, document, console, require: n => n === 'react' ? react : n === '../i18n' ? i18nStub : {} });
+    vm.runInNewContext(code, { module: mod, exports: mod.exports, window, document, console, require: n => n === 'react' ? react : n === '../i18n' ? i18nStub : n === './seriesMetrics.mjs' ? require('../src/components/seriesMetrics.mjs') : {} });
     const comp = mod.exports.default || mod.exports;
     if (typeof comp === 'function') expandedComponents.add(comp);
     return mod.exports;

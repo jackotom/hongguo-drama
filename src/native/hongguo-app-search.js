@@ -171,6 +171,9 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
   if (!title || !/^\d{1,30}$/.test(seriesId)) return null;
   const rating = cellScope ? ratingOf(album, video, detail, cellScope) : ratingOf(album, video, detail);
   const heat = cellScope ? heatOf(album, video, detail, cellScope) : heatOf(album, video, detail);
+  const playRaw = Number(video?.play_cnt ?? video?.play_count ?? album?.play_cnt ?? detail?.play_cnt ?? 0);
+  const favRaw = Number(video?.favorite_count ?? video?.collect_count ?? detail?.favorite_count ?? album?.favorite_count ?? 0);
+  const likeRaw = Number(video?.like_count ?? video?.digg_count ?? detail?.like_count ?? album?.like_count ?? 0);
   const tags = tagsFromVideo(video);
   return {
     series_id: seriesId,
@@ -181,6 +184,9 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
     description: cleanTitle(album.intro || video?.series_intro || video?.video_desc || detail.series_intro || cellScope?.series_intro || ''),
     ...(rating !== null ? { rating } : {}),
     ...(heat ? { heat } : {}),
+    ...(Number.isFinite(playRaw) && playRaw > 0 ? { play_count: Math.round(playRaw) } : {}),
+    ...(Number.isFinite(favRaw) && favRaw > 0 ? { favorite_count: Math.round(favRaw) } : {}),
+    ...(Number.isFinite(likeRaw) && likeRaw > 0 ? { like_count: Math.round(likeRaw) } : {}),
     content_type: contentType,
     source: 'hongguo',
     url: `https://hongguoduanju.com/detail?series_id=${seriesId}`,

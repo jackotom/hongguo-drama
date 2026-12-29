@@ -1,0 +1,399 @@
+.new-dramas-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.new-dramas-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+
+.new-dramas-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.new-dramas-title-row h2 {
+  margin: 0;
+}
+
+.new-dramas-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.new-dramas-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 10px 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 6px 6px 0 0;
+  transition: color .15s, border-color .15s, background-color .15s;
+}
+
+.new-dramas-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-inset);
+}
+
+.new-dramas-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+  font-weight: 700;
+}
+
+.new-dramas-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.new-dramas-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.new-dramas-pill {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+
+.new-dramas-pill:hover {
+  background: var(--bg-inset);
+  color: var(--text-primary);
+}
+
+.new-dramas-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.new-dramas-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.new-dramas-notice.is-error {
+  color: var(--danger);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+}
+
+.new-dramas-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 52px 20px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.new-dramas-state h3 {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+/* 新剧推荐网格 */
+.new-dramas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--poster-width) * var(--poster-scale))), 1fr));
+  gap: 24px 18px;
+}
+
+.new-drama-card-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.new-drama-card {
+  display: block;
+  text-align: left;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.new-drama-season-badge {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(20, 18, 16, 0.78);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  z-index: 2;
+}
+
+.new-drama-season-badge.is-today {
+  background: var(--accent);
+}
+
+/* 上新日历日期条 */
+.new-calendar-dates {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scrollbar-width: thin;
+}
+
+.new-calendar-date-btn {
+  flex: 0 0 auto;
+  min-width: 78px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, color .15s;
+}
+
+.new-calendar-date-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-inset);
+}
+
+.new-calendar-date-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.new-calendar-date-btn .day-week {
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+.new-calendar-date-btn .day-md {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.new-calendar-date-btn .day-count {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+/* 横排卡片列表（日历 + 预约榜共用） */
+.new-dramas-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.new-drama-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  transition: border-color .15s, background-color .15s;
+}
+
+.new-drama-row:hover {
+  border-color: var(--border-strong);
+}
+
+.new-drama-rank {
+  flex: 0 0 28px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.new-drama-rank.is-top {
+  color: #d97706;
+}
+
+[data-theme="dark"] .new-drama-rank.is-top {
+  color: #fbbf24;
+}
+
+.new-drama-row-cover {
+  position: relative;
+  flex: 0 0 68px;
+  width: 68px;
+  height: 92px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-inset);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.new-drama-row-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.new-drama-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.new-drama-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.new-drama-row-title button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.new-drama-row-title button:hover {
+  color: var(--accent);
+}
+
+.new-drama-row-tags {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.new-drama-row-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.new-drama-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.new-drama-schedule {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .new-drama-schedule {
+  color: #5eead4;
+}
+
+.new-drama-row-actions {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.new-drama-reserve-btn {
+  min-width: 96px;
+  justify-content: center;
+}
+
+.new-drama-reserve-btn.is-reserved {
+  background: var(--bg-inset);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.new-dramas-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 18px;
+}
+
+.new-dramas-unscheduled {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.new-dramas-unscheduled h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 720px) {
+  .new-drama-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .new-drama-row-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

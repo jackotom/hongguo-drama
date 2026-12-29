@@ -52,11 +52,13 @@
 .search-card { display: flex; text-align: left; align-items: center; gap: 14px; padding: 12px; border: 0; border-radius: 10px; background: var(--bg-canvas); }
 .search-card:hover { background: var(--bg-inset); }
 .search-card.picking { background: var(--accent-soft); }
-.search-cover { width: 61px; height: 82px; border-radius: 7px; overflow: hidden; flex-shrink: 0; }
+.search-cover { width: 61px; height: 82px; border-radius: 7px; overflow: hidden; flex-shrink: 0; position: relative; }
 .search-cover img { height: 100%; width: 100%; object-fit: cover; }
+.search-ep-badge { position: absolute; right: 3px; bottom: 3px; font-size: 10px; line-height: 1.3; padding: 1px 4px; border-radius: 4px; background: rgba(20, 18, 16, 0.78); color: #fff; font-variant-numeric: tabular-nums; }
 .search-card-body { min-width: 0; }
 .search-card-title { font-size: 14px; font-weight: 600; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.search-card-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.search-card-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 5px; }
+.badge-metric { font-size: 11px; line-height: 1.45; color: var(--text-secondary); background: var(--bg-inset); border-radius: 5px; padding: 1px 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .badge-rating { font-size: 11px; font-weight: 600; line-height: 1.45; color: #b45309; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.28); border-radius: 5px; padding: 1px 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .badge-heat { font-size: 11px; font-weight: 500; line-height: 1.45; color: #c2410c; background: rgba(249, 115, 22, 0.12); border: 1px solid rgba(249, 115, 22, 0.24); border-radius: 5px; padding: 1px 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 [data-theme="dark"] .badge-rating { color: #fbbf24; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.3); }

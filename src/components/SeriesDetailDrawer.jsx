@@ -1,11 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
 import useDialogKeyboard from './useDialogKeyboard';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { Film, RefreshCw, Download, Play, Check, X } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import SeriesQuickActions from './SeriesQuickActions';
+import {
+  formatRatingText,
+  formatRatingCountText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+  mergeSeriesMetrics,
+} from './seriesMetrics.mjs';
 import './Browse.css';
 
 function formatScheduleText(detail) {
@@ -82,10 +90,17 @@ export default function SeriesDetailDrawer({
     setActionNotice('');
 
     (async () => {
+      const fetchPublicMetrics = () => {
+        if (!/^\d{6,30}$/.test(seriesId) || typeof window.electronAPI?.getPublicDetails !== 'function') return;
+        window.electronAPI.getPublicDetails(seriesId).then((pub) => {
+          if (request !== requestIdRef.current || !pub?.success) return;
+          setDetail(prev => (prev && String(prev.series_id) === seriesId ? mergeSeriesMetrics(prev, pub) : prev));
+        }).catch(() => {});
+      };
       try {
         if (isMarkedUpcoming) {
           if (request !== requestIdRef.current) return;
-          setDetail({
+          setDetail(mergeSeriesMetrics(series, {
             series_id: seriesId,
             series_title: fallbackTitle,
             cover: fallbackCover,
@@ -96,14 +111,15 @@ export default function SeriesDetailDrawer({
             upcoming: true,
             schedule_text: series.schedule_text || series.note || '',
             schedule_publish_time: series.schedule_publish_time || series.publishAt || 0,
-          });
+          }));
           setLoading(false);
+          fetchPublicMetrics();
           return;
         }
         const res = await window.electronAPI.searchResolve(seriesId, { contentType: series.content_type });
         if (request !== requestIdRef.current) return;
         if (!res?.success || !res.data) {
-          setDetail({
+          setDetail(mergeSeriesMetrics(series, {
             series_id: seriesId,
             series_title: fallbackTitle,
             cover: fallbackCover,
@@ -114,8 +130,9 @@ export default function SeriesDetailDrawer({
             upcoming: true,
             schedule_text: series.schedule_text || series.note || '',
             schedule_publish_time: series.schedule_publish_time || series.publishAt || 0,
-          });
+          }));
           setLoadError(res?.error || '');
+          fetchPublicMetrics();
           return;
         }
         const data = res.data;
@@ -133,7 +150,7 @@ export default function SeriesDetailDrawer({
           fileUrl: statusMap[ep.vid_index] ? statusMap[ep.vid_index].fileUrl : null,
         }));
         const total = Number(data.total) || episodes.length;
-        setDetail({
+        setDetail(mergeSeriesMetrics(series, {
           ...data,
           series_id: seriesId,
           series_title: data.series_title || fallbackTitle,
@@ -144,11 +161,12 @@ export default function SeriesDetailDrawer({
           total,
           completedCount: episodes.filter(e => e.status === 'completed').length,
           upcoming: total === 0 || episodes.length === 0,
-        });
+        }));
         setSelectedIdx(new Set(episodes.filter(e => e.status !== 'completed' && !e.locked && !e.account_locked).map(e => e.vid_index)));
+        fetchPublicMetrics();
       } catch (error) {
         if (request !== requestIdRef.current) return;
-        setDetail({
+        setDetail(mergeSeriesMetrics(series, {
           series_id: seriesId,
           series_title: fallbackTitle,
           cover: fallbackCover,
@@ -157,8 +175,9 @@ export default function SeriesDetailDrawer({
           completedCount: 0,
           episodes: [],
           upcoming: true,
-        });
+        }));
         setLoadError(error?.message || '拉取剧集详情失败');
+        fetchPublicMetrics();
       } finally {
         if (request === requestIdRef.current) setLoading(false);
       }
@@ -294,6 +313,25 @@ export default function SeriesDetailDrawer({
                       ? <> · {t("待上线预告")}{scheduleText ? ` · ${scheduleText}` : ''}</>
                       : <>{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}</>}
                   </div>
+                  {(formatRatingText(detail.rating) || formatHeatText(detail) || formatFavoriteText(detail.favorite_count) || formatPlayCountText(detail.play_count) || detail.reservation_text) && (
+                    <div className="series-metrics-bar">
+                      {formatRatingText(detail.rating) && (
+                        <span className="series-metric-rating">
+                          <strong>★ {translateMetric(formatRatingText(detail.rating))}</strong>
+                          {formatRatingCountText(detail.rating_count) && <small>{translateMetric(formatRatingCountText(detail.rating_count))}</small>}
+                        </span>
+                      )}
+                      {formatHeatText(detail) && <span className="series-metric-item series-metric-heat">🔥 {translateMetric(formatHeatText(detail))}</span>}
+                      {formatFavoriteText(detail.favorite_count) && <span className="series-metric-item">{translateMetric(formatFavoriteText(detail.favorite_count))}</span>}
+                      {formatPlayCountText(detail.play_count) && <span className="series-metric-item">{translateMetric(formatPlayCountText(detail.play_count))}</span>}
+                      {detail.reservation_text && <span className="series-metric-item">{translateMetric(detail.reservation_text)}</span>}
+                    </div>
+                  )}
+                  {Array.isArray(detail.tags) && detail.tags.length > 0 && (
+                    <div className="series-metric-tags">
+                      {detail.tags.slice(0, 8).map(tag => <span key={tag} className="series-metric-tag">{translateMetric(tag)}</span>)}
+                    </div>
+                  )}
                   <SeriesQuickActions
                     seriesId={detail.series_id}
                     title={detail.series_title}

@@ -1,13 +1,14 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, Sparkles, Activity } from './components/icons';
+import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, Sparkles, Activity, Calendar } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
 import DiagnosticsSettings from './components/DiagnosticsSettings';
 import Player from './components/Player';
 import Browse from './components/Browse';
+import NewDramas from './components/NewDramas';
 import PageMenu from './components/PageMenu';
 import WatchHistory from './components/WatchHistory';
 import { initializeTheme, setThemePreference } from './theme';
@@ -35,6 +36,7 @@ const resolveInitialPage = (...args) => (typeof sidebarModules.resolveInitialPag
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
   { id: 'feed', label: '热播推荐', icon: Film },
+  { id: 'new-dramas', label: '新剧', icon: Calendar },
   { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
   { id: 'download', label: '搜索短剧', icon: Search },
   { id: 'player', label: '我的剧库', icon: Play },
@@ -310,6 +312,8 @@ export default function App({ platformPages = {} }) {
         return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
+      case 'new-dramas':
+        return <NewDramas active={page === id} onNavigate={navigate} />;
       case 'immersive':
         return <ImmersiveFeed active={page === id} target={playerTarget} onNavigate={navigate}
           onStageChange={setImmersiveStage}

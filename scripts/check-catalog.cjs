@@ -65,7 +65,7 @@ async function checkBrowseBudget() {
     getCurrentSettings: () => ({}), resolveProxyConfig: () => ({ mode }),
     setTimeout: fn => setTimeout(fn, 0),
     require: () => ({ browseList: async options => { calls++; lastOptions = options; return { success: false, error: '目录加载超时，请重试' }; } }) };
-  vm.runInNewContext(main.slice(main.indexOf("ipcMain.handle('browse-list'"), main.indexOf('const normalizeSearchTitle')), context);
+  vm.runInNewContext(main.slice(main.indexOf("ipcMain.handle('browse-list'"), main.indexOf("ipcMain.handle('new-dramas-recommend'")), context);
   assert.equal((await handler({}, { catalogChannel: 'web' })).success, false);
   assert.equal(calls, 1, 'a full catalog timeout must not start another 10-second operation');
   assert.equal(lastOptions.allowTrustedDns, true);

@@ -1,6 +1,7 @@
 import React from 'react';
-import { t, useLanguage } from '../i18n';
+import { t, translateMetric, useLanguage } from '../i18n';
 import { Film, X, Trash2, Zap } from './icons';
+import { formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
 
 function SeriesPicker({
   seriesList,
@@ -79,7 +80,13 @@ function SeriesPicker({
                 <div className="series-row-body">
                   <div className="series-row-title">{s.series_title}</div>
                   <div className="series-row-sub">
-                    {t(dl && dl.completed > 0 ? `已下载 ${dl.completed}/${dl.total} 集` : `共 ${(s.episodes || []).length} 集 · 未下载`)}
+                    {[
+                      t(dl && dl.completed > 0 ? `已下载 ${dl.completed}/${dl.total} 集` : `共 ${(s.episodes || []).length} 集 · 未下载`),
+                      formatRatingText(s.rating) ? `★ ${translateMetric(formatRatingText(s.rating))}` : '',
+                      formatHeatText(s) ? translateMetric(formatHeatText(s)) : '',
+                      formatFavoriteText(s.favorite_count) ? translateMetric(formatFavoriteText(s.favorite_count)) : '',
+                      formatPlayCountText(s.play_count) ? translateMetric(formatPlayCountText(s.play_count)) : '',
+                    ].filter(Boolean).join(' · ')}
                   </div>
                 </div>
                 {isActive && <span className="series-row-cur">{t("当前")}</span>}

@@ -1,8 +1,9 @@
-import { t, useLanguage } from '../i18n';
+import { t, translateMetric, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import OfficialFavorites from './OfficialFavorites';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
+import { formatEpisodeText, formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
 import './ReleaseCalendar.css';
 
 export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, opening = '', active = true, embedded = false }) {
@@ -82,9 +83,18 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
     }
   };
 
-  const row = item => <li key={item.id} className="release-row">
+  const row = item => {
+    const metaBits = [
+      t(item.date ? `首次公开 ${item.date}` : '暂无首次公开时间'),
+      formatEpisodeText(item) ? t(formatEpisodeText(item)) : '',
+      formatRatingText(item.rating) ? `★ ${translateMetric(formatRatingText(item.rating))}` : '',
+      formatHeatText(item) ? translateMetric(formatHeatText(item)) : '',
+      formatFavoriteText(item.favorite_count) ? translateMetric(formatFavoriteText(item.favorite_count)) : '',
+      formatPlayCountText(item.play_count) ? translateMetric(formatPlayCountText(item.play_count)) : '',
+    ].filter(Boolean);
+    return <li key={item.id} className="release-row">
     <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
-    <div className="release-title"><strong>{item.title}</strong><span>{t(item.date ? `首次公开 ${item.date}` : '暂无首次公开时间')}</span></div>
+    <div className="release-title"><strong>{item.title}</strong><span>{metaBits.join(' · ')}</span></div>
     <div className="release-row-actions">
       {/^\d{6,30}$/.test(String(item.id)) && window.electronAPI?.setSeriesReservation && (
         <button type="button" className="btn btn-sm btn-outline" disabled={reserveBusyId === String(item.id)} aria-pressed={reservedIds.has(String(item.id))}
@@ -96,6 +106,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
       <button type="button" className="btn btn-sm btn-outline" disabled={!active} aria-label={t(`查看《${item.title}》详情`)} onClick={() => openDetail({ series_id: item.id, series_title: item.title, cover: item.cover || '' })}>{t("详情")}</button>
     </div>
   </li>;
+  };
 
   return <section className={`release-calendar${embedded ? ' is-embedded' : ''}`}>
     {!embedded && <header><h2>{t("收藏与上新")}</h2><p className="page-description">{t("按已浏览剧集的首播日期整理；也可查看本机收藏与红果账号的官方收藏。")}</p></header>}

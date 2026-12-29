@@ -11,7 +11,7 @@ const context = {
   getCurrentSettings: () => ({}), resolveProxyConfig: () => ({ mode }),
   require: name => ({ browseList: async options => { calls.push({ name, options }); return { success: true, results: [] }; } }),
 };
-vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('browse-list'"), source.indexOf('const normalizeSearchTitle')), context);
+vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('browse-list'"), source.indexOf("ipcMain.handle('new-dramas-recommend'")), context);
 (async () => {
   await handler({}, { source: 'hongguo', category: 'hot-ai-drama' });
   assert.equal(calls.at(-1).name, './src/native/hongguo-app-catalog', 'Hongguo defaults to the fast App catalog');

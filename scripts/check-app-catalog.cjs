@@ -42,6 +42,7 @@ function fixture(respond = () => categoryPayload()) {
       };
       if (name === './hongguo-app-search') return require(path.join(nativeDir, 'hongguo-app-search'));
       if (name === './cover-url') return require(path.join(nativeDir, 'cover-url'));
+      if (name === './hongguo-new-dramas') return { parseSecondaryMetrics: require(path.join(nativeDir, 'hongguo-new-dramas')).parseSecondaryMetrics };
       throw new Error(`Unexpected dependency: ${name}`);
     },
   };

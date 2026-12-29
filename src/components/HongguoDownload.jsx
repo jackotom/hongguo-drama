@@ -1,5 +1,5 @@
 import { DOWNLOAD_QUALITY_OPTIONS, normalizeSavedDownloadQuality, downloadQualityLabel } from './qualityModel.mjs';
-import { t, useLanguage } from '../i18n';
+import { t, translateMetric, useLanguage } from '../i18n';
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
 import { Film, Download, CheckSquare, Square, RefreshCw, Folder, Link2, Search, Play, Pause, Check, X } from './icons';
@@ -9,6 +9,14 @@ import SeriesQuickActions from './SeriesQuickActions';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
+import {
+  formatRatingText,
+  formatRatingCountText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+  mergeSeriesMetrics,
+} from './seriesMetrics.mjs';
 
 
 function HongguoDownload({ onNavigate, active = true }) {
@@ -54,14 +62,26 @@ function HongguoDownload({ onNavigate, active = true }) {
   useEffect(() => {
     setIntroExpanded(false);
     setPublicIntro(null);
-    if (!seriesData || seriesDescription || !/^\d{6,30}$/.test(String(seriesData.series_id))) return;
+    const hasMetrics = Boolean(
+      formatRatingText(seriesData?.rating)
+      && formatHeatText(seriesData)
+      && formatFavoriteText(seriesData?.favorite_count)
+      && formatPlayCountText(seriesData?.play_count)
+    );
+    if (!seriesData || (seriesDescription && hasMetrics) || !/^\d{6,30}$/.test(String(seriesData.series_id)) || typeof window.electronAPI?.getPublicDetails !== 'function') return;
     let cancelled = false;
     const seriesId = seriesData.series_id;
-    setPublicIntro({ seriesId, loading: true });
+    setPublicIntro({ seriesId, loading: !seriesDescription });
     Promise.resolve().then(() => window.electronAPI.getPublicDetails(seriesId)).then(data => {
       if (cancelled) return;
       const intro = data?.success && String(data.series_id) === String(seriesId) && typeof data.description === 'string' ? data.description.trim() : '';
-      setPublicIntro({ seriesId, description: intro, loading: false, failed: !data?.success });
+      setPublicIntro({
+        seriesId,
+        description: intro,
+        meta: data?.success && String(data.series_id) === String(seriesId) ? data : null,
+        loading: false,
+        failed: !data?.success,
+      });
     }).catch(() => {
       if (!cancelled) setPublicIntro({ seriesId, loading: false, failed: true });
     });
@@ -552,7 +572,16 @@ function HongguoDownload({ onNavigate, active = true }) {
       )}
 
       {/* 剧集列表与选择控制 */}
-      {seriesData && (
+      {seriesData && (() => {
+        const displaySeries = publicIntro?.seriesId === seriesData.series_id && publicIntro?.meta
+          ? mergeSeriesMetrics(seriesData, publicIntro.meta)
+          : seriesData;
+        const ratingText = formatRatingText(displaySeries.rating);
+        const ratingCountText = formatRatingCountText(displaySeries.rating_count);
+        const heatText = formatHeatText(displaySeries);
+        const favText = formatFavoriteText(displaySeries.favorite_count);
+        const playText = formatPlayCountText(displaySeries.play_count);
+        return (
         <div className="hongguo-card episode-section">
           {/* 短剧元信息 */}
           <div className="series-header">
@@ -580,6 +609,19 @@ function HongguoDownload({ onNavigate, active = true }) {
                     </>
                   )}
                 </div>
+                {(ratingText || heatText || favText || playText) && (
+                  <div className="series-metrics-bar">
+                    {ratingText && (
+                      <span className="series-metric-rating">
+                        <strong>★ {translateMetric(ratingText)}</strong>
+                        {ratingCountText && <small>{translateMetric(ratingCountText)}</small>}
+                      </span>
+                    )}
+                    {heatText && <span className="series-metric-item series-metric-heat">🔥 {translateMetric(heatText)}</span>}
+                    {favText && <span className="series-metric-item">{translateMetric(favText)}</span>}
+                    {playText && <span className="series-metric-item">{translateMetric(playText)}</span>}
+                  </div>
+                )}
                 <SeriesQuickActions
                   seriesId={seriesData.series_id}
                   title={seriesData.series_title}
@@ -834,7 +876,8 @@ function HongguoDownload({ onNavigate, active = true }) {
             </>
           )}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

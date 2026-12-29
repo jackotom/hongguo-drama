@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { formatMessage } from '../../i18n/translator.mjs';
-const i18n = { t: formatMessage, useLanguage: () => 'zh-CN:zh-CN', getLanguage: () => 'zh-CN' };
+const i18n = { t: formatMessage, translateMetric: formatMessage, useLanguage: () => 'zh-CN:zh-CN', getLanguage: () => 'zh-CN' };
 import { transformSync } from 'esbuild';
 import { rankSearchResults, formatSearchRating, formatSearchHeat } from '../searchRanking.mjs';
 import { applyTasteFilter } from '../tasteFilter.mjs';
 import { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize } from '../browseGridColumns.mjs';
+import * as seriesMetrics from '../seriesMetrics.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
@@ -70,6 +71,7 @@ function mount(file, props, api) {
     './qualityModel.mjs': qualityModel,
     './tasteFilter.mjs': { applyTasteFilter },
     './browseGridColumns.mjs': { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize },
+    './seriesMetrics.mjs': seriesMetrics,
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
@@ -138,7 +140,8 @@ test('search details preserve real metadata, fold long intros, and ignore stale 
   };
   const paragraph = () => detail.find(node => node.props.id === 'series-description-text');
   const toggle = () => detail.find(node => node.type === 'button' && node.props['aria-controls'] === 'series-description-text');
-  open(selected);
+  const completeSelected = { ...selected, rating: 8.6, heat: '5000万热度', favorite_count: 10000, play_count: 50000 };
+  open(completeSelected);
   await tick(); detail.render();
   assert.equal(requests.length, 0, 'provided intros need no extra request');
   assert.equal(paragraph().children[0], `${intro.slice(0, 120)}…`);
@@ -150,7 +153,7 @@ test('search details preserve real metadata, fold long intros, and ignore stale 
   toggle().props.onClick(); detail.render();
   assert.equal(toggle().props['aria-expanded'], false);
   toggle().props.onClick(); detail.render();
-  open({ ...selected, series_id: '12345679' });
+  open({ ...completeSelected, series_id: '12345679' });
   assert.equal(toggle().props['aria-expanded'], false, 'another series starts collapsed');
 
   open({ ...selected, series_id: '12345680', description: '' });

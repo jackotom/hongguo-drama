@@ -3,6 +3,7 @@
 const { signedMetadataRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { cleanTitle } = require('./hongguo-app-search');
 const { catalogCover } = require('./hongguo-app-catalog');
+const { parseSecondaryMetrics } = require('./hongguo-new-dramas');
 
 const CATEGORY_API = '/reading/distribution/category/landpage/v/';
 const REQUEST_TIMEOUT_MS = 8000;
@@ -46,15 +47,8 @@ function newReleaseFromRow(row) {
   addLabel(row.tag_info?.text);
   for (const item of Array.isArray(row.sub_title_list) ? row.sub_title_list : []) addLabel(item?.content);
   const releasedToday = labels.includes('今日上新');
-  let rating = null;
-  for (const key of ['rating', 'score', 'series_score', 'book_score']) {
-    const raw = row[key];
-    if (raw == null || raw === '') continue;
-    const m = String(raw).trim().match(/^(\d+(?:\.\d+)?)\s*分?$/);
-    const n = m ? Number(m[1]) : NaN;
-    if (Number.isFinite(n) && n > 0 && n <= 10) { rating = Math.round(n * 10) / 10; break; }
-  }
-  const heatText = labels.find(label => /[\d.,]+\s*[万亿]?\s*(?:热度|在看|播放|人看)/.test(label)) || '';
+  const metrics = parseSecondaryMetrics(row);
+  const heatText = metrics.heat || labels.find(label => /[\d.,]+\s*[万亿]?\s*(?:热度|在看|播放|人看)/.test(label)) || '';
   return {
     series_id: id,
     series_title: title,
@@ -62,8 +56,12 @@ function newReleaseFromRow(row) {
     episode_count: parseSearchInteger(row.episode_cnt) || 0,
     description: cleanTitle(row.video_desc || row.series_intro),
     tags: labels.filter(label => label !== '新剧' && label !== '今日上新').slice(0, 4),
-    ...(rating !== null ? { rating } : {}),
+    ...(metrics.rating != null ? { rating: metrics.rating } : {}),
     ...(heatText ? { heat: heatText } : {}),
+    ...(metrics.play_count > 0 ? { play_count: metrics.play_count } : {}),
+    ...(metrics.favorite_count > 0 ? { favorite_count: metrics.favorite_count } : {}),
+    ...(metrics.like_count > 0 ? { like_count: metrics.like_count } : {}),
+    ...(metrics.season_badge ? { season_badge: metrics.season_badge } : {}),
     new_release: true,
     ...(releasedToday ? { released_today: true } : {}),
     source: 'hongguo',
@@ -84,6 +82,12 @@ function collectRows(rows) {
     if (!existing.cover) existing.cover = item.cover;
     if (!existing.description) existing.description = item.description;
     if (!existing.episode_count) existing.episode_count = item.episode_count;
+    if (existing.rating == null && item.rating != null) existing.rating = item.rating;
+    if (!existing.heat && item.heat) existing.heat = item.heat;
+    if (!existing.play_count && item.play_count > 0) existing.play_count = item.play_count;
+    if (!existing.favorite_count && item.favorite_count > 0) existing.favorite_count = item.favorite_count;
+    if (!existing.like_count && item.like_count > 0) existing.like_count = item.like_count;
+    if (!existing.season_badge && item.season_badge) existing.season_badge = item.season_badge;
   }
   return [...seen.values()];
 }
