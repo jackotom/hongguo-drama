@@ -682,9 +682,11 @@ function classifyInstallPrepError(err, phase) {
     ? '解压更新包'
     : phase === 'backup'
       ? '准备备份目录'
-      : phase === 'script'
-        ? '写入替换脚本'
-        : '准备安装';
+      : phase === 'bridge'
+        ? '准备更新中转环境'
+        : phase === 'script'
+          ? '写入替换脚本'
+          : '准备安装';
   const detail = code ? `（${phaseLabel}，错误码：${code}）` : `（${phaseLabel}）`;
   if (code === 'ENOSPC') {
     return `便携版所在磁盘空间不足${detail}，请清理空间后重试，或查看程序目录 ${UPDATE_LOG_FILENAME}。`;
@@ -1456,14 +1458,38 @@ async function removePortableBridge(dir) {
   await fs.promises.rmdir(dir).catch(() => {});
 }
 
-function cleanupPreviousBridge() {
-  const name = process.env.HG_UPDATE_BRIDGE_DIR;
-  delete process.env.HG_UPDATE_BRIDGE_DIR;
-  if (!/^hongguo-bridge-[a-zA-Z0-9]{6}$/.test(name || '')) return;
-  const dir = path.join(os.tmpdir(), name);
-  for (const delay of [2000, 15000]) {
-    setTimeout(() => { void removePortableBridge(dir); }, delay).unref();
+async function sweepStaleBridges(tempDir, staleMs, excludeName = '') {
+  const entries = await fs.promises.readdir(tempDir).catch(() => []);
+  const now = Date.now();
+  for (const name of entries) {
+    if (name === excludeName || !/^hongguo-bridge-[a-zA-Z0-9]{6}$/.test(name)) continue;
+    const fullPath = path.join(tempDir, name);
+    const stat = await fs.promises.lstat(fullPath).catch(() => null);
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) continue;
+    if (now - stat.mtimeMs >= staleMs) {
+      await removePortableBridge(fullPath);
+    }
   }
+}
+
+function cleanupPreviousBridge({
+  env = process.env,
+  tempDir = os.tmpdir(),
+  delays = [2000, 15000],
+  sweepDelayMs = 15000,
+  staleMs = 10 * 60 * 1000,
+} = {}) {
+  const name = env?.HG_UPDATE_BRIDGE_DIR;
+  if (env && 'HG_UPDATE_BRIDGE_DIR' in env) {
+    delete env.HG_UPDATE_BRIDGE_DIR;
+  }
+  if (/^hongguo-bridge-[a-zA-Z0-9]{6}$/.test(name || '')) {
+    const dir = path.join(tempDir, name);
+    for (const delay of delays) {
+      setTimeout(() => { void removePortableBridge(dir); }, delay).unref();
+    }
+  }
+  setTimeout(() => { void sweepStaleBridges(tempDir, staleMs, name || ''); }, sweepDelayMs).unref();
 }
 
 async function preparePortableBridge(execPath, tempDir) {
@@ -1481,7 +1507,15 @@ async function preparePortableBridge(execPath, tempDir) {
       return spawn(path.join(dir, 'bridge.exe'), [path.join(dir, 'bridge.cjs'), command, ...args],
         { ...opts, env, detached: true, windowsHide: true, stdio: 'ignore' });
     };
-    return { launch, dispose: () => removePortableBridge(dir) };
+    return {
+      launch,
+      dispose: async () => {
+        await removePortableBridge(dir);
+        if (fs.existsSync(dir)) {
+          setTimeout(() => { void removePortableBridge(dir); }, 2000).unref();
+        }
+      },
+    };
   } catch (error) {
     await removePortableBridge(dir);
     throw error;
@@ -1891,10 +1925,20 @@ function createWinPortableUpdater({
       timeoutTimer = setTimeout(() => {
         checkReady();
         if (!settled) {
+          if (platform === 'win32' && !spawnProcess && Number.isInteger(child?.pid) && child.pid > 0) {
+            try {
+              const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore',
+              });
+              killer.once('error', () => {});
+              killer.unref?.();
+            } catch {}
+          }
           try { child.kill?.(); } catch {}
           finish({ ok: false, reason: 'handshake_timeout' });
         }
-      }, Math.max(50, Number(readyTimeoutMs) || 3500));
+      }, Math.max(50, Number(readyTimeoutMs) || 10000));
       timeoutTimer.unref?.();
       checkReady();
     });
@@ -2044,6 +2088,7 @@ function createWinPortableUpdater({
           readyFilePath,
         );
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
+          await bridge?.dispose();
           if (isDirMode) {
             cleanupFile(extractFsDir);
             cleanupFile(backupFsDir);
@@ -2069,6 +2114,7 @@ function createWinPortableUpdater({
           readyFilePath,
         );
         if (installGeneration !== generation || !isEnabled() || state.status !== 'installing') {
+          await bridge?.dispose();
           if (isDirMode) {
             cleanupFile(extractFsDir);
             cleanupFile(backupFsDir);

@@ -38,8 +38,8 @@ function registerAppUpdateIpc({
   bumpUpdateDownloadGeneration,
   getInstallBlocker,
 }) {
-  if (proc.platform === 'win32' && proc.env?.HG_UPDATE_BRIDGE_DIR) {
-    require('./win-portable-updater').cleanupPreviousBridge();
+  if (proc.platform === 'win32') {
+    require('./win-portable-updater').cleanupPreviousBridge({ env: proc.env });
   }
   let updateRequest = null;
 
