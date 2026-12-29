@@ -672,7 +672,7 @@ function renderTasks() {
     details.append(element('p', `${task.type === 'merge' ? '合并' : '下载'} · ${statusNames[task.status] || task.status}${task.status === 'running' ? ` · ${Math.round(progress)}%` : ''}`, `task-meta status ${Object.hasOwn(statusNames, task.status) ? task.status : ''}`));
     if (task.type === 'merge' && task.mergeMethod) {
       const encoder = task.mergeEncoder === 'h264_vaapi'
-        ? (task.mergeDecoder === 'vaapi' ? 'Intel 核显硬解+编码' : task.mergeDecoder === 'software' ? 'Intel 核显编码（软解）' : 'Intel 核显编码')
+        ? (task.mergeDecoder === 'vaapi' ? 'VA-API 硬件解码+编码' : task.mergeDecoder === 'software' ? 'VA-API 硬件编码（软解）' : 'VA-API 硬件编码')
         : ({
           libx264: 'CPU 编码',
           copy: '无需视频转码',

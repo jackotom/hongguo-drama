@@ -200,3 +200,107 @@ test('media.merge does not poison hardware encoder cache on bad single input and
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('VA-API 8-bit direct hwdecode skips scale_vaapi with CQP default, 10-bit uses scale_vaapi, and 3-tier fallback works cleanly', async t => {
+  const { runMerge, buildMergeVideoEncoderArgs } = require('../src/native/merge-runner');
+  const { canUseHardwareFrames } = require('../src/native/merge-plan');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-vaapi-merge-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const executable = path.join(dir, 'fake-ffmpeg');
+  const log = path.join(dir, 'calls.jsonl');
+  fs.writeFileSync(executable, `#!/usr/bin/env node\nconst fs=require('fs'); const a=process.argv.slice(2); fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n'); if(a.includes('h264_vaapi')) process.exit(1); const p=a.indexOf('-progress'); fs.writeFileSync(a[p-1], 'ok');\n`, { mode: 0o755 });
+  const video8 = { codec_name: 'hevc', width: 320, height: 240, r_frame_rate: '25/1', time_base: '1/90000', pix_fmt: 'yuv420p' };
+  const info8 = { codec: 'hevc', w: 320, h: 240, duration: 2, audio: false, video: video8, videoSignature: 'one', videoBitrate: 500000 };
+  const task8 = { id: 'vaapi-8bit', output: path.join(dir, 'result8.mp4'), startTime: Date.now(), totalBytes: 100 };
+  await runMerge({ task: task8, ordered: [{ path: '/input-a', vid_index: 1 }, { path: '/input-b', vid_index: 2 }], outDir: dir, ffmpegPath: executable, precheckedInfos: [info8, info8], compatible: true, pickEncoder: async () => 'h264_vaapi', update() {} });
+
+  const calls8 = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  const hwFull = calls8.find(args => args.includes('-hwaccel') && args.includes('vaapi'));
+  assert.ok(hwFull, 'should attempt VA-API hwdecode + hwencode first');
+  assert.equal(hwFull.some(arg => arg.includes('scale_vaapi')), false, '8-bit yuv420p must skip scale_vaapi for free iHD compatibility');
+  assert.equal(hwFull[hwFull.indexOf('-quality') + 1], '4');
+  assert.equal(hwFull[hwFull.indexOf('-rc_mode') + 1], 'CQP');
+  assert.equal(hwFull[hwFull.indexOf('-qp') + 1], '22');
+  assert.equal(hwFull.includes('-b:v'), false, 'CQP mode must not pass conflicting -b:v');
+  const hwSwDecode = calls8.find(args => args.includes('-vaapi_device'));
+  assert.ok(hwSwDecode && hwSwDecode.some(arg => arg.includes('format=nv12,hwupload')));
+  assert.equal(task8.encoder, 'libx264');
+  assert.match(task8.codecWarning, /硬件编码不可用/);
+
+  const hw10Args = buildMergeVideoEncoderArgs('h264_vaapi', { fps: 30, videoBitrate: 4000000 }, true, { needsVaapiScale: true });
+  assert.match(hw10Args[hw10Args.indexOf('-vf') + 1], /scale_vaapi=format=nv12:mode=hq$/);
+  const video10 = { ...video8, pix_fmt: 'yuv420p10le' };
+  assert.equal(canUseHardwareFrames([{ ...info8, video: video10 }], 'h264_vaapi'), true);
+
+  const prevMode = process.env.HONGGUO_VAAPI_RC_MODE;
+  try {
+    process.env.HONGGUO_VAAPI_RC_MODE = 'VBR';
+    const vbrArgs = buildMergeVideoEncoderArgs('h264_vaapi', { fps: 30, videoBitrate: 4000000 }, true);
+    assert.equal(vbrArgs[vbrArgs.indexOf('-rc_mode') + 1], 'VBR');
+    assert.equal(vbrArgs[vbrArgs.indexOf('-b:v') + 1], '4000000');
+  } finally {
+    if (prevMode === undefined) delete process.env.HONGGUO_VAAPI_RC_MODE;
+    else process.env.HONGGUO_VAAPI_RC_MODE = prevMode;
+  }
+});
+
+test('media.merge skips per-episode ffmpeg decode precheck and runs final decode verify once', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-precheck-fast-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ffmpegDecodes = [], ffprobeFiles = [];
+  const probePayload = (duration) => JSON.stringify({
+    format: { duration: String(duration), size: '100000' },
+    streams: [
+      { codec_type: 'video', codec_name: 'hevc', width: 1080, height: 1920, r_frame_rate: '30/1', time_base: '1/90000', pix_fmt: 'yuv420p' },
+      { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, channel_layout: 'stereo', time_base: '1/48000', extradata_hash: 'aa' },
+    ],
+  });
+  const file = path.resolve(__dirname, 'media.cjs');
+  const req = createRequire(file);
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', fs.readFileSync(file, 'utf8'))(name => {
+    if (name === 'node:child_process') {
+      return {
+        execFile: (_exe, args, _opts, cb) => {
+          if (args.includes('-show_streams')) {
+            const target = String(args.at(-1));
+            ffprobeFiles.push(path.basename(target));
+            cb(null, probePayload(target.endsWith('merged.mp4') ? 30 : 10), '');
+          } else {
+            ffmpegDecodes.push(path.basename(args[args.indexOf('-i') + 1]));
+            cb(null, '', '');
+          }
+        },
+      };
+    }
+    if (name === '../src/native/merge-runner') {
+      const actual = req(name);
+      return {
+        ...actual,
+        runMerge: async ({ task: job }) => {
+          job.method = '无损快速合并';
+          job.encoder = 'copy';
+          fs.writeFileSync(job.output, 'merged-mp4');
+        },
+      };
+    }
+    return req(name);
+  }, mod, mod.exports);
+
+  const eps = [1, 2, 3].map(idx => {
+    const epPath = path.join(dir, `ep${idx}.mp4`);
+    fs.writeFileSync(epPath, `ep${idx}`);
+    return { id: `${idx}${idx}${idx}${idx}${idx}${idx}${idx}${idx}-1111-1111-1111-111111111111`, type: 'download', status: 'completed', seriesId: '1', episodeIndex: idx, quality: '1080p', epPath };
+  });
+  const byId = new Map(eps.map(e => [e.id, e]));
+  const store = {
+    get: id => byId.get(id),
+    directory: () => dir,
+    output: item => byId.get(item.id)?.epPath || path.join(dir, 'merged.mp4'),
+  };
+  const mergeTask = { id: '99999999-9999-9999-9999-999999999999', type: 'merge', seriesId: '1', status: 'running', taskIds: eps.map(e => e.id), compatible: false };
+  await mod.exports.merge(mergeTask, store, new AbortController().signal, () => {});
+  assert.deepEqual(ffmpegDecodes, ['merged.mp4'], 'only final merged output should run ffmpeg decode verify');
+  assert.equal(ffprobeFiles.length, 4, '3 episodes + 1 final output probed via ffprobe');
+});

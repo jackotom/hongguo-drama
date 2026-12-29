@@ -29,7 +29,7 @@ const ENCODER_FAMILY_LABELS = {
 
 function hardwareEncoderInputArgs(encoder) {
   if (encoder === 'h264_vaapi' || encoder === 'hevc_vaapi') {
-    return ['-vaapi_device', '/dev/dri/renderD128'];
+    return ['-vaapi_device', process.env?.HONGGUO_VAAPI_DEVICE || '/dev/dri/renderD128'];
   }
   return [];
 }
@@ -114,8 +114,8 @@ async function pickHardwareEncoder({ executable, inputArgs, input, contentKey, p
   if (!(encrypted || inputArgs.length === 2) || inputArgs[offset] !== '-i'
     || typeof inputArgs[offset + 1] !== 'string' || !path.isAbsolute(inputArgs[offset + 1])) throw inputError();
   const options = { signal, cancelToken };
-  const bound = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(12000, timeoutMs)) : 12000;
-  const listed = await runProbe(executable, ['-hide_banner', '-encoders'], options, Math.min(bound, 3000));
+  const bound = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(20000, timeoutMs)) : 12000;
+  const listed = await runProbe(executable, ['-hide_banner', '-encoders'], options, Math.min(bound, 8000));
   if (!listed.ok) return null;
   const available = new Set(listed.stdout.split(/\r?\n/)
     .map(line => line.trim().split(/\s+/)[1]).filter(Boolean));
