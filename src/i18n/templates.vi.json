@@ -578,5 +578,8 @@
   "《{0}》暂未上线，可先收藏、追更或预约": "\"{0}\" chưa chiếu, bạn có thể yêu thích, theo dõi hoặc đặt trước",
   "提交失败: {0}": "Không gửi được: {0}",
   "分块返回字节数超出预期（预期 {0}，已收到 {1}）": "Phần tải trả về nhiều dữ liệu hơn dự kiến (dự kiến {0}, đã nhận {1})",
-  "预计{0}月{1}日上线": "Dự kiến chiếu ngày {1} tháng {0}"
+  "预计{0}月{1}日上线": "Dự kiến chiếu ngày {1} tháng {0}",
+  "{0} 个文件": "{0} tệp",
+  "已清理缓存，释放 {0}": "Đã xóa bộ nhớ đệm, giải phóng {0}",
+  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Đã xóa bộ nhớ đệm, giải phóng {0}; phần đang dùng sẽ được giải phóng sau khi khởi động lại"
 }

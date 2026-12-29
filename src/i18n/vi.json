@@ -3838,5 +3838,22 @@
   "荒年生存": "Sinh tồn năm đói",
   "天赋成长": "Phát triển thiên phú",
   "天下无敌": "Vô địch thiên hạ",
-  "契约恋爱": "Hợp đồng tình yêu"
+  "契约恋爱": "Hợp đồng tình yêu",
+  "缓存管理": "Quản lý bộ nhớ đệm",
+  "当前缓存占用": "Dung lượng bộ nhớ đệm hiện tại",
+  "正在统计…": "Đang tính toán…",
+  "清理全部缓存": "Xóa toàn bộ bộ nhớ đệm",
+  "清理中…": "Đang xóa…",
+  "清理": "Xóa",
+  "浏览器与界面缓存": "Bộ nhớ đệm trình duyệt & giao diện",
+  "Cache、Code Cache、GPUCache 等目录": "Thư mục Cache, Code Cache, GPUCache và các thư mục liên quan",
+  "播放兼容转码缓存": "Bộ nhớ đệm chuyển mã tương thích",
+  "compat-cache 转码视频缓存": "Bộ nhớ đệm video chuyển mã trong compat-cache",
+  "在线播放临时缓存": "Bộ nhớ đệm tạm khi phát trực tuyến",
+  "在线播放预缓存与流媒体临时缓存": "Bộ nhớ đệm tải trước khi phát trực tuyến và phát luồng tạm thời",
+  "清理缓存不会删除已下载视频、观看记录、账号登录态或软件设置；部分运行中的浏览器缓存文件将在重启后完全释放。": "Xóa bộ nhớ đệm không xóa video đã tải, lịch sử xem, phiên đăng nhập hoặc cài đặt. Một số tệp bộ nhớ đệm trình duyệt đang dùng sẽ được giải phóng hoàn toàn sau khi khởi động lại.",
+  "当前缓存正在使用中，重启应用后将完全释放": "Các tệp bộ nhớ đệm hiện đang được sử dụng và sẽ được giải phóng hoàn toàn sau khi khởi động lại ứng dụng.",
+  "暂无可清理的缓存": "Không có bộ nhớ đệm cần xóa.",
+  "缓存统计失败，请重试": "Không thể tính dung lượng bộ nhớ đệm. Vui lòng thử lại.",
+  "缓存清理失败，请重试": "Không thể xóa bộ nhớ đệm. Vui lòng thử lại."
 }

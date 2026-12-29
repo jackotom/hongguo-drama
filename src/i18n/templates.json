@@ -323,5 +323,8 @@
   "失败 {0} 部": "{0} failed",
   "自动按剧目分组，依次将每部已选短剧的已下载分集合并为一个独立 mp4（共已选 {0} / {1} 部）。": "Automatically group by drama and merge each selected title into a separate MP4 in turn ({0} / {1} selected).",
   "跳过 {0} 部云端已收藏": "skipped {0} already in cloud favorites",
-  "查看《{0}》详情": "View details for \"{0}\""
+  "查看《{0}》详情": "View details for \"{0}\"",
+  "{0} 个文件": "{0} files",
+  "已清理缓存，释放 {0}": "Cache cleared, freed {0}",
+  "已清理缓存，释放 {0}；其余运行中缓存将在重启后释放": "Cache cleared, freed {0}; remaining in-use cache will be released after restart"
 }

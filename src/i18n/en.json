@@ -2522,5 +2522,22 @@
   "取消批量合并失败": "Failed to cancel batch merge",
   "已发送取消请求，正在停止批量合并队列。": "Cancellation requested; stopping the batch merge queue.",
   "人预约": " reservations",
-  "人在看": " watching"
+  "人在看": " watching",
+  "缓存管理": "Cache Management",
+  "当前缓存占用": "Current cache usage",
+  "正在统计…": "Calculating…",
+  "清理全部缓存": "Clear All Cache",
+  "清理中…": "Clearing…",
+  "清理": "Clear",
+  "浏览器与界面缓存": "Browser & UI Cache",
+  "Cache、Code Cache、GPUCache 等目录": "Cache, Code Cache, GPUCache, and related folders",
+  "播放兼容转码缓存": "Compatibility Transcode Cache",
+  "compat-cache 转码视频缓存": "Transcoded video cache in compat-cache",
+  "在线播放临时缓存": "Online Playback Temp Cache",
+  "在线播放预缓存与流媒体临时缓存": "Preloaded online playback and streaming temporary cache",
+  "清理缓存不会删除已下载视频、观看记录、账号登录态或软件设置；部分运行中的浏览器缓存文件将在重启后完全释放。": "Clearing cache does not delete downloaded videos, watch history, sign-in sessions, or settings. Some in-use browser cache files will be fully released after restart.",
+  "当前缓存正在使用中，重启应用后将完全释放": "Cache files are currently in use and will be fully released after restarting the app.",
+  "暂无可清理的缓存": "No cache to clear.",
+  "缓存统计失败，请重试": "Failed to calculate cache size. Please try again.",
+  "缓存清理失败，请重试": "Failed to clear cache. Please try again."
 }

@@ -304,3 +304,143 @@ test('media.merge skips per-episode ffmpeg decode precheck and runs final decode
   assert.deepEqual(ffmpegDecodes, ['merged.mp4'], 'only final merged output should run ffmpeg decode verify');
   assert.equal(ffprobeFiles.length, 4, '3 episodes + 1 final output probed via ffprobe');
 });
+
+test('media.merge respects FFMPEG_PATH over /usr/bin/ffmpeg, cools down VA-API probe failures, and stops concurrent precheck early', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-merge-fixes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.resolve(__dirname, 'media.cjs');
+  const req = createRequire(file);
+
+  const probePayload = (w = 1080, h = 1920, duration = 10) => JSON.stringify({
+    format: { duration: String(duration), size: '100000' },
+    streams: [
+      { codec_type: 'video', codec_name: 'hevc', width: w, height: h, r_frame_rate: '30/1', time_base: '1/90000', pix_fmt: 'yuv420p' },
+      { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, channel_layout: 'stereo', time_base: '1/48000', extradata_hash: 'aa' },
+    ],
+  });
+
+  // 1) FFMPEG_PATH takes precedence over /usr/bin/ffmpeg when MERGE_FFMPEG_PATH is unset.
+  const prevMergeFfmpeg = process.env.MERGE_FFMPEG_PATH;
+  const prevFfmpeg = process.env.FFMPEG_PATH;
+  const prevVaapiDevice = process.env.HONGGUO_VAAPI_DEVICE;
+  const fakeFfmpeg = path.join(dir, 'custom-ffmpeg');
+  const fakeVaapi = path.join(dir, 'renderD128');
+  fs.writeFileSync(fakeFfmpeg, '');
+  fs.writeFileSync(fakeVaapi, '');
+  let usedFfmpeg = '';
+  let probeCalls = 0;
+
+  try {
+    delete process.env.MERGE_FFMPEG_PATH;
+    process.env.FFMPEG_PATH = fakeFfmpeg;
+    process.env.HONGGUO_VAAPI_DEVICE = fakeVaapi;
+
+    const mod = { exports: {} };
+    new Function('require', 'module', 'exports', fs.readFileSync(file, 'utf8'))(name => {
+      if (name === 'node:child_process') {
+        return {
+          execFile: (_exe, args, _opts, cb) => {
+            if (args.includes('-show_streams')) {
+              const target = String(args.at(-1));
+              cb(null, probePayload(1080, 1920, target.includes('merged') ? 20 : 10), '');
+            } else {
+              cb(null, '', '');
+            }
+          },
+        };
+      }
+      if (name === '../src/native/hardware-encoder') {
+        return {
+          pickHardwareEncoder: async () => {
+            probeCalls += 1;
+            return null;
+          },
+        };
+      }
+      if (name === '../src/native/merge-runner') {
+        const actual = req(name);
+        return {
+          ...actual,
+          runMerge: async ({ task: job, ffmpegPath, pickEncoder }) => {
+            usedFfmpeg = ffmpegPath;
+            await pickEncoder(ffmpegPath);
+            job.method = '统一视频编码';
+            job.encoder = 'libx264';
+            fs.writeFileSync(job.output, 'merged-mp4');
+          },
+        };
+      }
+      return req(name);
+    }, mod, mod.exports);
+
+    const eps = [1, 2].map(idx => {
+      const epPath = path.join(dir, `p${idx}.mp4`);
+      fs.writeFileSync(epPath, `p${idx}`);
+      return { id: `1000000${idx}-1111-1111-1111-111111111111`, type: 'download', status: 'completed', seriesId: '1', episodeIndex: idx, quality: '1080p', epPath };
+    });
+    const byId = new Map(eps.map(e => [e.id, e]));
+    let outIndex = 0;
+    const store = {
+      get: id => byId.get(id),
+      directory: () => dir,
+      output: item => byId.get(item.id)?.epPath || path.join(dir, `merged-${outIndex}.mp4`),
+    };
+    await mod.exports.merge({ id: 'aaaaaaaa-1111-1111-1111-111111111111', type: 'merge', seriesId: '1', status: 'running', taskIds: eps.map(e => e.id), compatible: true }, store, new AbortController().signal, () => {});
+    assert.equal(usedFfmpeg, fakeFfmpeg, 'FFMPEG_PATH must win over /usr/bin/ffmpeg');
+    assert.equal(probeCalls, 1);
+
+    // 2) Second merge within cooldown window must reuse cached libx264 without re-probing VA-API.
+    outIndex += 1;
+    await mod.exports.merge({ id: 'bbbbbbbb-1111-1111-1111-111111111111', type: 'merge', seriesId: '1', status: 'running', taskIds: eps.map(e => e.id), compatible: true }, store, new AbortController().signal, () => {});
+    assert.equal(probeCalls, 1, 'VA-API probe failure should be cooled down to avoid repeating 15s waits');
+
+    // 3) Early-stop concurrent precheck when an episode fails quality check.
+    const probed = [];
+    const failMod = { exports: {} };
+    new Function('require', 'module', 'exports', fs.readFileSync(file, 'utf8'))(name => {
+      if (name === 'node:child_process') {
+        return {
+          execFile: (_exe, args, opts, cb) => {
+            const target = path.basename(String(args.at(-1)));
+            probed.push(target);
+            if (target === 'q1.mp4') {
+              setImmediate(() => cb(null, probePayload(480, 854, 10), ''));
+              return;
+            }
+            const timer = setTimeout(() => cb(null, probePayload(1080, 1920, 10), ''), 200);
+            opts?.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              cb(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }), '', '');
+            }, { once: true });
+          },
+        };
+      }
+      return req(name);
+    }, failMod, failMod.exports);
+
+    const many = Array.from({ length: 12 }, (_, i) => {
+      const idx = i + 1;
+      const epPath = path.join(dir, `q${idx}.mp4`);
+      fs.writeFileSync(epPath, `q${idx}`);
+      return { id: `${String(idx).padStart(8, '0')}-2222-2222-2222-222222222222`, type: 'download', status: 'completed', seriesId: '1', episodeIndex: idx, quality: '1080p', epPath };
+    });
+    const manyById = new Map(many.map(e => [e.id, e]));
+    const manyStore = {
+      get: id => manyById.get(id),
+      directory: () => dir,
+      output: item => manyById.get(item.id)?.epPath || path.join(dir, 'should-not-exist.mp4'),
+    };
+    await assert.rejects(
+      failMod.exports.merge({ id: 'cccccccc-2222-2222-2222-222222222222', type: 'merge', seriesId: '1', status: 'running', taskIds: many.map(e => e.id), compatible: false }, manyStore, new AbortController().signal, () => {}),
+      /不满足 1080p/
+    );
+    assert.ok(probed.length <= 4, `expected early stop within initial batch of 4, got ${probed.length}: ${probed.join(',')}`);
+  } finally {
+    if (prevMergeFfmpeg === undefined) delete process.env.MERGE_FFMPEG_PATH;
+    else process.env.MERGE_FFMPEG_PATH = prevMergeFfmpeg;
+    if (prevFfmpeg === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = prevFfmpeg;
+    if (prevVaapiDevice === undefined) delete process.env.HONGGUO_VAAPI_DEVICE;
+    else process.env.HONGGUO_VAAPI_DEVICE = prevVaapiDevice;
+  }
+});

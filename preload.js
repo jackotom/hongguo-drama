@@ -212,6 +212,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelTranscodeForPlayback: (payload) => ipcRenderer.invoke('cancel-transcode-for-playback', payload),
   compatCacheStatus: () => ipcRenderer.invoke('compat-cache-status'),
   clearCompatCache: () => ipcRenderer.invoke('clear-compat-cache'),
+  appCacheStatus: () => ipcRenderer.invoke('app-cache-status'),
+  clearAppCache: (target = 'all') => ipcRenderer.invoke('clear-app-cache', target),
   decodeCapability: () => ipcRenderer.invoke('decode-capability'),
   onTranscodeProgress: (cb) => {
     const listener = (_e, data) => cb(data);

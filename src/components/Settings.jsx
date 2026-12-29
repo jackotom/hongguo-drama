@@ -19,7 +19,43 @@ import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
 import BuiltinSources from './BuiltinSources';
 import AnnouncementSettings from './AnnouncementSettings';
-import { Settings, Folder, Check, Globe, X, RefreshCw, AlertCircle } from './icons';
+import { Settings, Folder, Check, Globe, X, RefreshCw, AlertCircle, Trash2 } from './icons';
+
+const CACHE_CATEGORY_META = [
+  { id: 'browser', label: '浏览器与界面缓存', desc: 'Cache、Code Cache、GPUCache 等目录' },
+  { id: 'compat', label: '播放兼容转码缓存', desc: 'compat-cache 转码视频缓存' },
+  { id: 'online', label: '在线播放临时缓存', desc: '在线播放预缓存与流媒体临时缓存' },
+];
+
+function formatCacheBytes(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = n / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(value >= 10 ? 1 : 2)} ${units[i]}`;
+}
+
+function normalizeCacheStatus(res) {
+  const incoming = Array.isArray(res?.categories) ? res.categories : [];
+  const categories = CACHE_CATEGORY_META.map(meta => {
+    const found = incoming.find(item => item && item.id === meta.id);
+    return {
+      id: meta.id,
+      bytes: Math.max(0, Number(found?.bytes) || 0),
+      files: Math.max(0, Number(found?.files) || 0),
+    };
+  });
+  const computedTotal = categories.reduce((sum, item) => sum + item.bytes, 0);
+  const totalBytes = Number.isFinite(Number(res?.totalBytes)) ? Math.max(0, Number(res.totalBytes)) : computedTotal;
+  const computedFiles = categories.reduce((sum, item) => sum + item.files, 0);
+  const totalFiles = Number.isFinite(Number(res?.totalFiles)) ? Math.max(0, Number(res.totalFiles)) : computedFiles;
+  return { totalBytes, totalFiles, categories };
+}
 
 
 const FORMAT_PRESETS = [
@@ -135,6 +171,69 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
   const [hwDetectResult, setHwDetectResult] = useState(null);
   const [hwDetectError, setHwDetectError] = useState('');
   const [lastGpuEncoder, setLastGpuEncoder] = useState('auto');
+  const [cacheStatus, setCacheStatus] = useState(() => normalizeCacheStatus(null));
+  const [cacheLoading, setCacheLoading] = useState(false);
+  const [cacheClearing, setCacheClearing] = useState('');
+  const [cacheNotice, setCacheNotice] = useState('');
+  const [cacheError, setCacheError] = useState('');
+  const cacheRequestVersion = useRef(0);
+
+  const loadCacheStatus = async () => {
+    if (typeof window.electronAPI?.appCacheStatus !== 'function') return;
+    const version = ++cacheRequestVersion.current;
+    setCacheLoading(true);
+    setCacheError('');
+    try {
+      const res = await window.electronAPI.appCacheStatus();
+      if (version !== cacheRequestVersion.current) return;
+      if (res && res.success === false) {
+        setCacheError(res.error || '缓存统计失败，请重试');
+        return;
+      }
+      setCacheStatus(normalizeCacheStatus(res));
+    } catch (error) {
+      if (version === cacheRequestVersion.current) {
+        setCacheError(error?.message || '缓存统计失败，请重试');
+      }
+    } finally {
+      if (version === cacheRequestVersion.current) setCacheLoading(false);
+    }
+  };
+
+  const handleClearCache = async (target = 'all') => {
+    if (cacheClearing || typeof window.electronAPI?.clearAppCache !== 'function') return;
+    const version = ++cacheRequestVersion.current;
+    setCacheClearing(target);
+    setCacheNotice('');
+    setCacheError('');
+    try {
+      const res = await window.electronAPI.clearAppCache(target);
+      if (version !== cacheRequestVersion.current) return;
+      if (res?.status) setCacheStatus(normalizeCacheStatus(res.status));
+      if (res && res.success === false) {
+        setCacheError(res.error || '缓存清理失败，请重试');
+        return;
+      }
+      const freed = Math.max(0, Number(res?.freed) || 0);
+      const remaining = Math.max(0, Number(res?.remainingBytes) || 0);
+      if (freed > 0 && remaining > 0) {
+        setCacheNotice(t('已清理缓存，释放 {0}；其余运行中缓存将在重启后释放', [formatCacheBytes(freed)]));
+      } else if (freed > 0) {
+        setCacheNotice(t('已清理缓存，释放 {0}', [formatCacheBytes(freed)]));
+      } else if (remaining > 0) {
+        setCacheNotice(t('当前缓存正在使用中，重启应用后将完全释放'));
+      } else {
+        setCacheNotice(t('暂无可清理的缓存'));
+      }
+      if (!res?.status) void loadCacheStatus();
+    } catch (error) {
+      if (version === cacheRequestVersion.current) {
+        setCacheError(error?.message || '缓存清理失败，请重试');
+      }
+    } finally {
+      if (version === cacheRequestVersion.current) setCacheClearing('');
+    }
+  };
 
   const saveDownloadEncoderNow = async (nextEncoder) => {
     if (!VALID_DOWNLOAD_ENCODERS.includes(nextEncoder) || instantSwitchPending.current.has('download_encoder')) return;
@@ -249,6 +348,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       return;
     }
     void refreshSettings();
+    void loadCacheStatus();
   }, [active]);
 
   const update = (key, value) => {
@@ -933,6 +1033,67 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             : <p className="settings-hint">{t(appInfo?.configMode === 'portable'
               ? '便携版：设置、下载记录与界面数据保存在程序目录的 data 文件夹；从旧版本切换时，原系统目录里的搜索历史不会自动带入。移动或备份程序时请连同该文件夹一起保留。'
               : '设置、下载记录与界面数据保存在系统用户目录；更换电脑时可复制这个文件夹。')}</p>}
+        </div>
+
+        <div className="settings-group">
+          <span className="settings-label">{t("缓存管理")}</span>
+          <div className="cache-summary-row">
+            <div className="cache-summary-main">
+              <span className="cache-summary-label">{t("当前缓存占用")}</span>
+              <strong className="cache-summary-size">{cacheLoading ? t("正在统计…") : formatCacheBytes(cacheStatus.totalBytes)}</strong>
+            </div>
+            <div className="cache-summary-actions">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={cacheLoading || !!cacheClearing}
+                onClick={loadCacheStatus}
+              >
+                <RefreshCw size={14} className={cacheLoading ? 'spin' : ''} />
+                {t("刷新")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={cacheLoading || !!cacheClearing || cacheStatus.totalBytes === 0}
+                onClick={() => handleClearCache('all')}
+              >
+                <Trash2 size={14} />
+                {t(cacheClearing === 'all' ? '清理中…' : '清理全部缓存')}
+              </button>
+            </div>
+          </div>
+          <div className="cache-category-list">
+            {CACHE_CATEGORY_META.map(meta => {
+              const item = cacheStatus.categories.find(entry => entry.id === meta.id) || { id: meta.id, bytes: 0, files: 0 };
+              const clearingThis = cacheClearing === meta.id;
+              return (
+                <div className="cache-category-item" key={meta.id}>
+                  <div className="cache-category-info">
+                    <span className="cache-category-title">{t(meta.label)}</span>
+                    <span className="settings-hint">{t(meta.desc)}</span>
+                  </div>
+                  <div className="cache-category-meta">
+                    <span className="cache-category-size">
+                      {formatCacheBytes(item.bytes)}
+                      {item.files > 0 ? ` · ${t('{0} 个文件', [item.files])}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={cacheLoading || !!cacheClearing || item.bytes === 0}
+                      onClick={() => handleClearCache(meta.id)}
+                    >
+                      {t(clearingThis ? '清理中…' : '清理')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="settings-hint">{t("清理缓存不会删除已下载视频、观看记录、账号登录态或软件设置；部分运行中的浏览器缓存文件将在重启后完全释放。")}</p>
+          {cacheNotice && <p className="settings-hint cache-status-ok" role="status">{cacheNotice}</p>}
+          {cacheError && <p className="alert alert-error" role="alert">{t(cacheError)}</p>}
         </div>
 
         {preview ? <>
