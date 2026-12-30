@@ -595,5 +595,16 @@
   "无法启动便携版替换脚本{0}，当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Cannot start the portable replacement script{0}. The current version still works. Retry, or update manually from the release page (details in {1} in the app folder).",
   "（今日 {0}）": " (Today {0})",
   "第{0}季": "Season {0}",
-  "第{0}部": "Part {0}"
+  "第{0}部": "Part {0}",
+  "预计{0}月{1}日上架": "Expected on {0}/{1}",
+  "共{0}集": "{0} episodes",
+  "全{0}集": "All {0} episodes",
+  "更新至{0}集": "Updated to {0} episodes",
+  "更新至第{0}集": "Updated to episode {0}",
+  "实际视频不满足 {0}，未自动降级": "The actual video does not meet {0}. Not downgraded automatically",
+  "{0}，错误码：{1}": "{0}, error code: {1}",
+  "便携版所在磁盘空间不足（{0}），请清理空间后重试，或查看程序目录 {1}。": "Not enough space on the portable app's disk ({0}). Free some space and retry, or see {1} in the app folder.",
+  "便携版目录路径过长（{0}），请移到较短路径（如 {1}）后重试，或查看程序目录 {2}。": "The portable app folder path is too long ({0}). Move it to a shorter path (such as {1}) and retry, or see {2} in the app folder.",
+  "便携版安装准备受阻，目录权限不足或文件被安全软件临时占用（{0}），当前版本仍可使用，请放行后重试或查看程序目录 {1}。": "Preparing the portable install was blocked: missing folder permissions, or security software is holding a file ({0}). The current version still works. Allow it and retry, or see {1} in the app folder.",
+  "无法启动便携版替换脚本（{0}），当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Cannot start the portable replacement script ({0}). The current version still works. Retry, or update manually from the release page (details in {1} in the app folder)."
 }
