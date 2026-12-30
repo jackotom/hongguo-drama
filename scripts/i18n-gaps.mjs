@@ -19,7 +19,7 @@
 //   - prompts sent to the AI model (strategy-diagnose.js, local-agent-bridge.js) and the
 //     share text copied for other people (discovery-extras.js)
 //   - menu and tray labels that are already chosen by language in code
-//   - weekday, updater and other strings translated only as part of a longer message
+//   - fragments that only appear inside a longer message which already translates
 //   - nativeText() Chinese arguments (the English one is passed next to them), developer logs
 // One (a) entry is also intentional: "{0}（耗时 {1}ms）" is so generic that in English it would
 // rewrite unknown proxy errors, which must stay unchanged.
