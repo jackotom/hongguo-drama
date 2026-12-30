@@ -588,5 +588,10 @@
   "近期已上线（暂无精确日期，{0} 部）": "Mới phát sóng gần đây (chưa rõ ngày, {0} phim)",
   "预计 {0} 上线": "Dự kiến chiếu {0}",
   "待定档预约新剧（{0} 部）": "Phim đặt trước chưa có lịch ({0} phim)",
-  "已预约 {0} 部": "Đã đặt trước {0} phim"
+  "已预约 {0} 部": "Đã đặt trước {0} phim",
+  "（{0}，错误码：{1}）": " ({0}, mã lỗi: {1})",
+  "便携版所在磁盘空间不足{0}，请清理空间后重试，或查看程序目录 {1}。": "Ổ đĩa chứa bản portable không đủ dung lượng{0}. Hãy giải phóng dung lượng rồi thử lại, hoặc xem {1} trong thư mục ứng dụng.",
+  "便携版目录路径过长{0}，请移到较短路径（如 D:\\Hongguo）后重试，或查看程序目录 {1}。": "Đường dẫn thư mục bản portable quá dài{0}. Hãy chuyển sang đường dẫn ngắn hơn (ví dụ D:\\Hongguo) rồi thử lại, hoặc xem {1} trong thư mục ứng dụng.",
+  "便携版安装准备受阻，目录权限不足或文件被安全软件临时占用{0}，当前版本仍可使用，请放行后重试或查看程序目录 {1}。": "Không chuẩn bị được bản cài portable: thiếu quyền thư mục hoặc phần mềm bảo mật đang giữ tệp{0}. Bản hiện tại vẫn dùng được; hãy cho phép rồi thử lại, hoặc xem {1} trong thư mục ứng dụng.",
+  "无法启动便携版替换脚本{0}，当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Không khởi động được tập lệnh thay thế bản portable{0}. Bản hiện tại vẫn dùng được; hãy thử lại hoặc cập nhật thủ công từ trang phát hành (chi tiết ở {1} trong thư mục ứng dụng)."
 }

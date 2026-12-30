@@ -587,5 +587,10 @@
   "预计{0}月{1}日上线": "Expected to go online on {0}/{1}",
   "预计 {0} 上线": "Expected online {0}",
   "待定档预约新剧（{0} 部）": "Pre-order dramas without a date ({0})",
-  "已预约 {0} 部": "{0} dramas pre-ordered"
+  "已预约 {0} 部": "{0} dramas pre-ordered",
+  "（{0}，错误码：{1}）": " ({0}, error code: {1})",
+  "便携版所在磁盘空间不足{0}，请清理空间后重试，或查看程序目录 {1}。": "Not enough space on the portable app's disk{0}. Free some space and retry, or see {1} in the app folder.",
+  "便携版目录路径过长{0}，请移到较短路径（如 D:\\Hongguo）后重试，或查看程序目录 {1}。": "The portable app folder path is too long{0}. Move it to a shorter path (such as D:\\Hongguo) and retry, or see {1} in the app folder.",
+  "便携版安装准备受阻，目录权限不足或文件被安全软件临时占用{0}，当前版本仍可使用，请放行后重试或查看程序目录 {1}。": "Preparing the portable install was blocked: missing folder permissions, or security software is holding a file{0}. The current version still works. Allow it and retry, or see {1} in the app folder.",
+  "无法启动便携版替换脚本{0}，当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Cannot start the portable replacement script{0}. The current version still works. Retry, or update manually from the release page (details in {1} in the app folder)."
 }
