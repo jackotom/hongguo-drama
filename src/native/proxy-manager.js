@@ -34,11 +34,10 @@ function createProxyManager({
     const key = JSON.stringify([proxy, authDigest]);
     await Promise.all(sessions.filter(Boolean).map(async currentSession => {
       if (expectedVersion !== version) throw new Error('代理设置已被更新');
-      const hadPriorConfig = sessionProxyConfigs.has(currentSession);
       if (sessionProxyConfigs.get(currentSession) !== key) {
         await currentSession.setProxy(proxy);
-        if (hadPriorConfig && expectedVersion === version) await currentSession.clearAuthCache?.();
-        if (hadPriorConfig && expectedVersion === version) await currentSession.closeAllConnections?.();
+        if (expectedVersion === version) await currentSession.clearAuthCache?.();
+        if (expectedVersion === version) await currentSession.closeAllConnections?.();
       }
       if (expectedVersion !== version) {
         sessionProxyConfigs.delete(currentSession);
@@ -76,13 +75,7 @@ function createProxyManager({
   async function startup(settings) {
     try {
       config.validateDraft(settings);
-      const resolved = config.resolve(settings);
-      if (resolved.mode === 'direct') {
-        config.applyToEnv(resolved);
-        await withTimeout(settings, 5000);
-      } else {
-        await withTimeout(settings, 15000);
-      }
+      await withTimeout(settings, 15000);
       return { fallback: false, reason: '', fallbackError: '' };
     } catch (error) {
       let fallbackError = '';

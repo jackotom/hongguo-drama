@@ -63,15 +63,20 @@ if (hasSingleInstanceLock && !IS_PREVIEW && app.commandLine.hasSwitch?.('user-da
 }
 const fs = require('fs');
 const fsp = require('fs/promises');
+function bindLazyMember(target, prop) {
+  const val = target[prop];
+  if (typeof val !== 'function') return val;
+  if (typeof prop === 'string' && /^[A-Z]/.test(prop)) return val;
+  if (Object.keys(val).length > 0) return val;
+  return val.bind(target);
+}
 function lazyModule(specifier) {
   let mod = null;
   const load = () => (mod || (mod = require(specifier)));
   return new Proxy({}, {
-    get(_target, prop) {
-      const target = load();
-      const val = target[prop];
-      return typeof val === 'function' ? val.bind(target) : val;
-    },
+    get(_target, prop) { return bindLazyMember(load(), prop); },
+    set(_target, prop, value) { load()[prop] = value; return true; },
+    deleteProperty(_target, prop) { return delete load()[prop]; },
     has(_target, prop) { return prop in load(); },
   });
 }
@@ -80,11 +85,10 @@ function lazyCallableModule(specifier) {
   const load = () => (mod || (mod = require(specifier)));
   return new Proxy(function lazyFn() {}, {
     apply(_target, thisArg, args) { return Reflect.apply(load(), thisArg, args); },
-    get(_target, prop) {
-      const target = load();
-      const val = target[prop];
-      return typeof val === 'function' ? val.bind(target) : val;
-    },
+    get(_target, prop) { return bindLazyMember(load(), prop); },
+    set(_target, prop, value) { load()[prop] = value; return true; },
+    deleteProperty(_target, prop) { return delete load()[prop]; },
+    has(_target, prop) { return prop in load(); },
   });
 }
 function lazyFn(specifier, name) {
@@ -181,6 +185,13 @@ const normalizeTagList = lazyFn('./src/native/discovery-extras', 'normalizeTagLi
 
 let castingService = null;
 const getCasting = () => (castingService || (castingService = require('./src/native/casting').createCastingService()));
+const casting = new Proxy({}, {
+  get(_target, prop) {
+    const target = getCasting();
+    const val = target[prop];
+    return typeof val === 'function' ? val.bind(target) : val;
+  },
+});
 const castFileRefs = new Map();
 const localFileReaders = new Map();
 let castBusy = false;
@@ -5216,11 +5227,11 @@ ipcMain.handle('clear-series-playback-cache', async (_event, seriesId) => {
 });
 
 ipcMain.handle('discover-cast-devices', async () => {
-  try { return { success: true, devices: await getCasting().discover() }; }
+  try { return { success: true, devices: await casting.discover() }; }
   catch { return { success: false, error: '搜索电视失败，请检查局域网连接和防火墙' }; }
 });
 ipcMain.handle('start-casting', async (_event, payload = {}) => {
-  if (castBusy) return { success: false, error: '正在连接电视，请稍候', ...getCasting().status() };
+  if (castBusy) return { success: false, error: '正在连接电视，请稍候', ...casting.status() };
   castBusy = true;
   let pinned, pinnedFile, released = false;
   const release = () => {
@@ -5250,17 +5261,17 @@ ipcMain.handle('start-casting', async (_event, payload = {}) => {
     }
     pinnedFile = media.filePath;
     if (pinnedFile) castFileRefs.set(pinnedFile, (castFileRefs.get(pinnedFile) || 0) + 1);
-    const result = await getCasting().start(String(payload.deviceId), { ...media, title: String(payload.title || '').slice(0,150), release });
-    return { success: true, ...result, ...getCasting().status() };
+    const result = await casting.start(String(payload.deviceId), { ...media, title: String(payload.title || '').slice(0,150), release });
+    return { success: true, ...result, ...casting.status() };
   } catch (error) {
     release();
-    return { success: false, error: '连接电视失败，请确认电视可用并重试', ...getCasting().status() };
+    return { success: false, error: '连接电视失败，请确认电视可用并重试', ...casting.status() };
   } finally { castBusy = false; }
 });
 ipcMain.handle('control-casting', async (_event, action) => {
-  if (castBusy && action !== 'Stop') return { success: false, error: '正在连接电视，请稍候', ...getCasting().status() };
-  try { await getCasting().control(action); return { success: true, ...getCasting().status() }; }
-  catch { return { success: false, error: '电视控制失败，请重新连接', ...getCasting().status() }; }
+  if (castBusy && action !== 'Stop') return { success: false, error: '正在连接电视，请稍候', ...casting.status() };
+  try { await casting.control(action); return { success: true, ...casting.status() }; }
+  catch { return { success: false, error: '电视控制失败，请重新连接', ...casting.status() }; }
 });
 
 ipcMain.handle('clear-online-cache', async () => {
@@ -8538,7 +8549,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     stageMs.window = Date.now() - tMark;
     console.log(`[Startup] window ready in ${Date.now() - startupT0}ms (store=${stageMs.store}ms sqlite=${stageMs.sqlite}ms tasks=${stageMs.tasks}ms proxy=${stageMs.proxy}ms window=${stageMs.window}ms)`);
 
-    setImmediate(() => {
+    const scheduleDeferred = typeof setImmediate === 'function'
+      ? setImmediate
+      : (fn => Promise.resolve().then(fn));
+    scheduleDeferred(() => {
       try { setDeviceIdentityFile(path.join(app.getPath('userData'), 'danmaku-client.json')); } catch (_) {}
       try { getCompatDir(); } catch (_) {}
       void cleanupMergeTempsDeferred();
