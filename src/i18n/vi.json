@@ -3888,5 +3888,13 @@
   "按日期查看": "Xem theo ngày",
   "回到今天": "Về hôm nay",
   "加载更多排期": "Tải thêm lịch chiếu",
-  "继续加载更多排期": "Tiếp tục tải thêm lịch"
+  "继续加载更多排期": "Tiếp tục tải thêm lịch",
+  "新剧推荐加载失败，请重试": "Không tải được đề xuất phim mới, vui lòng thử lại",
+  "上新日历加载失败，请重试": "Không tải được lịch phát hành, vui lòng thử lại",
+  "新剧预约榜加载失败，请重试": "Không tải được bảng đặt trước, vui lòng thử lại",
+  "请先登录红果账号后再预约新剧": "Hãy đăng nhập tài khoản Hồng Quả trước khi đặt trước phim mới",
+  "拉取分集失败，请重试": "Không lấy được danh sách tập, vui lòng thử lại",
+  "选择上新日期": "Chọn ngày phát hành",
+  "可切换到「新剧推荐」或「新剧预约」查看最新剧集。": "Chuyển sang \"Đề xuất phim mới\" hoặc \"Đặt trước phim mới\" để xem phim mới nhất.",
+  "今日": "Hôm nay"
 }

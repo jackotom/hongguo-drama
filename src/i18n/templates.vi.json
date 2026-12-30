@@ -585,5 +585,8 @@
   "已加载 {0} 个日期 · 共 {1} 部": "Đã tải {0} ngày · Tổng {1} phim",
   "暂无 {0} 的已加载排期": "Chưa có lịch đã tải cho {0}",
   "展开全部（{0} 部）": "Xem tất cả ({0} phim)",
-  "近期已上线（暂无精确日期，{0} 部）": "Mới phát sóng gần đây (chưa rõ ngày, {0} phim)"
+  "近期已上线（暂无精确日期，{0} 部）": "Mới phát sóng gần đây (chưa rõ ngày, {0} phim)",
+  "预计 {0} 上线": "Dự kiến chiếu {0}",
+  "待定档预约新剧（{0} 部）": "Phim đặt trước chưa có lịch ({0} phim)",
+  "已预约 {0} 部": "Đã đặt trước {0} phim"
 }

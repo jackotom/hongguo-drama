@@ -3888,5 +3888,13 @@
   "荒年生存": "Famine survival",
   "天赋成长": "Talent growth",
   "天下无敌": "Unrivaled",
-  "契约恋爱": "Contract romance"
+  "契约恋爱": "Contract romance",
+  "新剧推荐加载失败，请重试": "Failed to load new drama picks. Please retry",
+  "上新日历加载失败，请重试": "Failed to load the release calendar. Please retry",
+  "新剧预约榜加载失败，请重试": "Failed to load the pre-order chart. Please retry",
+  "请先登录红果账号后再预约新剧": "Sign in to your Hongguo account before pre-ordering new dramas",
+  "拉取分集失败，请重试": "Failed to fetch episodes. Please retry",
+  "选择上新日期": "Choose a release date",
+  "可切换到「新剧推荐」或「新剧预约」查看最新剧集。": "Switch to \"New drama picks\" or \"Pre-orders\" to see the latest dramas.",
+  "今日": "Today"
 }

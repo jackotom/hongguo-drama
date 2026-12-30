@@ -584,5 +584,8 @@
   "已开始按剧目批量合并，共 {0} 部短剧将依次生成独立视频；成功后删除已合并分集": "Batch merge by drama started. {0} dramas will each produce a separate video in turn; merged episodes are deleted after success",
   "批量合并异常: {0}": "Batch merge error: {0}",
   "提交失败: {0}": "Submission failed: {0}",
-  "预计{0}月{1}日上线": "Expected to go online on {0}/{1}"
+  "预计{0}月{1}日上线": "Expected to go online on {0}/{1}",
+  "预计 {0} 上线": "Expected online {0}",
+  "待定档预约新剧（{0} 部）": "Pre-order dramas without a date ({0})",
+  "已预约 {0} 部": "{0} dramas pre-ordered"
 }
