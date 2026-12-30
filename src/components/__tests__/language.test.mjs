@@ -163,10 +163,16 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.translateMetric('9.4分'), '9,4 điểm');
   assert.equal(language.translateMetric('1.8万人预约'), '18 nghìn lượt đặt trước');
   assert.equal(language.t('预计1月1日上线'), 'Dự kiến chiếu ngày 1 tháng 1');
+  assert.equal(language.translateMetric('734.7万播放'), '7,3 triệu lượt xem');
+  assert.equal(language.translateMetric('12万在看'), '120 nghìn người đang xem');
+  assert.equal(language.formatMonthDay('1/5 12:00'), '5/1 12:00');
+  assert.equal(language.t('第二季'), 'Phần 2');
+  assert.equal(language.t('共7集'), 'Tổng 7 tập');
   assert.equal(language.translateMetric('爱情'), 'Tình yêu');
   window.electronAPI.setInterfaceLanguage = () => { throw new Error('sync failure'); };
   language.setLanguagePreference('zh-CN');
   assert.equal(language.translateMetric('5837万'), '5837万');
+  assert.equal(language.formatMonthDay('1/5 12:00'), '1/5 12:00');
   assert.equal(language.t('第 {0} 页', [1]), '第 1 页');
   assert.equal(document.title, '红果短剧');
 });
