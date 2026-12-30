@@ -33,7 +33,7 @@ export function formatCompactCount(value) {
 }
 // Sources report metrics as text with Chinese units, such as "5837万热度" or "1.2亿赞".
 export function translateMetric(text) {
-  const match = /^(?:热度\s*)?(\d+(?:\.\d+)?)\s*(亿|万)?\s*(热度|赞|收藏|分|人预约|人在看|播放|次播放|人评分|期待|推荐)?$/.exec(String(text ?? '').trim());
+  const match = /^(?:热度\s*)?(\d+(?:\.\d+)?)\s*(亿|万)?\s*(热度|赞|收藏|分|人预约|人在看|在看|播放|次播放|人评分|期待|推荐)?$/.exec(String(text ?? '').trim());
   const count = match && formatCompactCount(Number(match[1]) * ({ 亿: 1e8, 万: 1e4 }[match[2]] || 1));
   if (!count) return t(text);
   return count + ({
@@ -42,12 +42,23 @@ export function translateMetric(text) {
     分: t('分'),
     人预约: t('人预约'),
     人在看: t('人在看'),
-    播放: t('播放'),
+    在看: t('人在看'),
+    播放: t('次播放'),
     次播放: t('次播放'),
     人评分: t('人评分'),
     期待: t('期待'),
-    推荐: t('推荐'),
+    推荐: t('人推荐'),
   }[match[3]] || '');
+}
+// Calendar data uses month/day; Vietnamese reads 1/5 as 1 May, so swap to day/month.
+export function formatMonthDay(text) {
+  const value = String(text ?? '');
+  return language === 'vi' ? value.replace(/^(\d{1,2})\/(\d{1,2})(?!\/)/, '$2/$1') : value;
+}
+// Only translate explicit season/part labels such as "第2季" or "第二部"; leave drama subtitles untouched.
+export function translateSeasonLabel(text) {
+  const value = String(text ?? '').trim();
+  return /^第\s*(?:\d+|[一二三四五六七八九十]+)\s*[季部]$/.test(value) ? t(value) : value;
 }
 export function getLanguagePreference() { return preference; }
 export function getLanguage() { return language; }

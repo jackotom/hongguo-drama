@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { t, useLanguage } from '../i18n';
+import { t, translateSeasonLabel, useLanguage } from '../i18n';
 import './SeasonSwitcher.css';
 
 const SUPPORTS_SEASON_RE = /^(?:\d{6,30}|xifan:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+|hema:\d+)$/;
@@ -87,7 +87,7 @@ export default function SeasonSwitcher({
           const itemId = String(item.series_id);
           const isCurrent = itemId === sid;
           const isSwitching = String(switchingId) === itemId;
-          const label = item.season_label ? item.season_label : t("第 {0} 季", [item.season]);
+          const label = (item.season_label ? translateSeasonLabel(item.season_label) : '') || t("第 {0} 季", [item.season]);
           return (
             <button
               key={itemId}

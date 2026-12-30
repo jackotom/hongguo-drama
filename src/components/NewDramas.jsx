@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { t, translateMetric, useLanguage } from '../i18n';
+import { formatMonthDay, t, translateMetric, translateSeasonLabel, useLanguage } from '../i18n';
 import { Calendar, Film, Play, RefreshCw } from './icons';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
 import {
@@ -413,11 +413,11 @@ export default function NewDramas({ active = true, onNavigate }) {
     const scheduleLabel = isUpcoming
       ? [
           t('待上线'),
-          item.publish_time_text ? t('预计 {0} 上线', [item.publish_time_text]) : (item.schedule_text ? t(item.schedule_text) : ''),
+          item.publish_time_text ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)]) : (item.schedule_text ? t(item.schedule_text) : ''),
         ].filter(Boolean).join(' · ')
       : [
           t('已上线'),
-          item.publish_time_text ? `${item.publish_time_text}` : '',
+          formatMonthDay(item.publish_time_text),
         ].filter(Boolean).join(' · ');
 
     return (
@@ -581,7 +581,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                   const favText = formatFavoriteText(item.favorite_count);
                   const epText = formatEpisodeText(item);
                   const coverMetric = heatText || playText;
-                  const topBadge = item.season_badge || (item.released_today ? t('今日上新') : '');
+                  const topBadge = (item.season_badge ? translateSeasonLabel(item.season_badge) : '') || (item.released_today ? t('今日上新') : '');
                   return (
                     <div className="new-drama-card-item" key={item.series_id}>
                       <button type="button" className="new-drama-card" onClick={() => setDetailSeries(item)} title={item.series_title}>
@@ -746,7 +746,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                           }}
                         >
                           <span className="day-week">{label}</span>
-                          <span className="day-md">{day.md}</span>
+                          <span className="day-md">{formatMonthDay(day.md)}</span>
                           <span className="day-count">{t('{0} 部', [day.count])}</span>
                         </button>
                       );
@@ -818,7 +818,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                   )}
                 </section>
               )}
-              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? `（${t('今日')} ${calTodayKey}）` : ''}</p>
+              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? t('（今日 {0}）', [calTodayKey]) : ''}</p>
             </>
           )}
         </>
