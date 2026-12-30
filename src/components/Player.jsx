@@ -91,7 +91,7 @@ function sameMediaUrl(a, b) {
   try { return new URL(a).href === new URL(b).href; } catch { return false; }
 }
 
-function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
+function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
   useLanguage();
   const mobile = window.electronAPI.platform === 'android';
   const playbackGpu = usePlaybackGpuState();
@@ -2441,6 +2441,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (fill && element && !fullscreenScrollRef.current) fullscreenScrollRef.current = { element, top: element.scrollTop };
     setWindowFill(fill);
   }, []);
+
+  useEffect(() => { onWindowFillChange?.(windowFill); }, [onWindowFillChange, windowFill]);
+  useEffect(() => () => onWindowFillChange?.(false), [onWindowFillChange]);
 
   useEffect(() => {
     if (windowFill) return;

@@ -123,6 +123,7 @@ export default function App({ platformPages = {} }) {
   const layoutLock = useRef(false);
   const [page, setPage] = useState(() => resolveInitialPage(getEffectiveHiddenSidebarItems(readHiddenSidebarItems(), readPureWatchMode())));
   const [immersiveStage, setImmersiveStage] = useState(false);
+  const [playerWindowFill, setPlayerWindowFill] = useState(false);
   const pageRef = useRef(page);
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
@@ -309,7 +310,7 @@ export default function App({ platformPages = {} }) {
       case 'browse':
         return <Browse active={page === id} onNavigate={navigate} />;
       case 'player':
-        return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
+        return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onWindowFillChange={setPlayerWindowFill} onNavigate={navigate} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'feed':
         return page === 'feed' ? <DramaFeed onNavigate={navigate} /> : null;
       case 'new-dramas':
@@ -377,13 +378,17 @@ export default function App({ platformPages = {} }) {
   };
 
   const isMac = appInfo?.platform === 'darwin' || (!appInfo?.platform && /Mac/.test(navigator.platform));
+  const hideWindowButtons = !stealthMode && (
+    (page === 'immersive' && immersiveStage)
+    || (page === 'player' && layout !== 'portrait' && playerWindowFill)
+  );
   useEffect(() => {
     if (!isMac || typeof window.electronAPI.setWindowButtonsVisible !== 'function') return undefined;
-    window.electronAPI.setWindowButtonsVisible(!(page === 'immersive' && immersiveStage)).catch(() => {});
+    window.electronAPI.setWindowButtonsVisible(!hideWindowButtons).catch(() => {});
     return () => {
-      if (page === 'immersive' && immersiveStage) window.electronAPI.setWindowButtonsVisible(true).catch(() => {});
+      if (hideWindowButtons) window.electronAPI.setWindowButtonsVisible(true).catch(() => {});
     };
-  }, [immersiveStage, isMac, page]);
+  }, [hideWindowButtons, isMac]);
   const currentPage = MENU.find((item) => item.id === page);
 
   return (
