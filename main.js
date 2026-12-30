@@ -24,7 +24,7 @@ let nativeLanguage = '';
 function nativeText(zhCN, vi, en) {
   const language = nativeLanguage || app.getLocale?.() || '';
   if (/^vi\b/i.test(language)) return vi;
-  return language && !/^zh\b/i.test(language) ? en : zhCN;
+  return language && !/^zh\b/i.test(language) ? (en ?? zhCN) : zhCN;
 }
 function extractProtocolUrl(argv) {
   if (!Array.isArray(argv)) return '';
