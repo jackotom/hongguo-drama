@@ -14,7 +14,7 @@ let preference;
 try { preference = readPreference(storage()); } catch { preference = 'system'; }
 let language = resolveLanguage(preference, locale);
 const listeners = new Set();
-const translateEnglish = createTranslator(english, templates);
+const translateEnglish = createTranslator(english, templates, { nested: true });
 const translateTraditionalChinese = createTranslator(traditionalChinese, templatesTraditionalChinese);
 const translateVietnamese = createTranslator(vietnamese, templatesVietnamese, { nested: true });
 
