@@ -8,6 +8,24 @@ export function formatMessage(message, values) {
     : message;
 }
 
+// Slots that carry a drama title, user-chosen name, search term or path. They are shown as written,
+// because titles keep the source text (see LanguageSettings). Slots inside 《》 or “” are detected.
+// A new template with such a slot belongs in this list.
+const VERBATIM_SLOTS = new Map([
+  ...[
+    '继续观看 {0} 第{1}集', '继续观看 {0} 第{1}集{2}', '继续观看 {0} 第{1}集，有更新，新增{2}集', '{0} 第{1}集', '{0} · 第 {1} 集',
+    '{0} 等共 {1} 集', '{0} 有更新', '详情与下载：{0}', '播放：{0}', '剧集 {0}', '收藏 {0}', '确认删除{0}', '选择 {0}', '选择剧集 {0}',
+    '永久移除 {0} 的剧库记录', '打开收藏的 {0}', '{0}海报', '删除搜索历史：{0}', '（页面标题：{0}）', '回复 @{0}…', '导入预览：{0}',
+    '收藏夹 {0} 读取超时', '收藏夹 {0} 分页数据无效，无法确认完整收藏', '收藏夹 {0} 读取未完成',
+    '合并完成：{0}', '高清截图已保存：{0}', '复制失败，请手动选择复制邮箱：{0}', '复制失败，请手动选择复制命令：{0}',
+  ].map(key => [key, ['{0}']]),
+  ['{0}：没有完整剧名匹配，已用「{1}」补搜。', ['{1}']],
+  ['已导出 {0} 个来源至 {1}。文件含完整接口地址，分享前请留意是否包含私密参数。', ['{1}']],
+  ['新增 {0} 集下载，复用 {1} 集。保存目录：{2}', ['{2}']],
+]);
+// Splitting a path or file name on 、：； would translate parts of it.
+const FILE_LIKE = /[\\/]|\.(?:mp4|mkv|json|txt|png|jpg)\b/i;
+
 // `nested` also translates messages captured inside templates and lists joined with "；".
 export function createTranslator(messages, templates, { nested = false } = {}) {
 const normalize = text => text.replace(/\s+/g, ' ').trim();
@@ -20,7 +38,8 @@ const patterns = Object.entries(templates).map(([key, value]) => {
     if (/^\{\d+\}$/.test(part)) { ids.push(part); return '(.*?)'; }
     return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }).join('');
-  return { regex: new RegExp(`^${expression}$`), ids, value, weight: key.replace(/\{\d+\}/g, '').length };
+  const verbatim = ids.filter(id => key.includes(`《${id}》`) || key.includes(`“${id}”`) || VERBATIM_SLOTS.get(key)?.includes(id));
+  return { regex: new RegExp(`^${expression}$`), ids, verbatim, value, weight: key.replace(/\{\d+\}/g, '').length };
 }).sort((a, b) => b.weight - a.weight);
 
 function translate(value, values) {
@@ -35,9 +54,14 @@ function translate(value, values) {
 }
 
 function translateTemplate(key) {
-  for (const { regex, ids, value: translation } of patterns) {
+  for (const { regex, ids, verbatim, value: translation } of patterns) {
+    // Many-slot patterns backtrack badly on long repetitive text.
+    if (ids.length > 3 && key.length > 500) continue;
     const match = key.match(regex);
-    if (match) return translation.replace(/\{\d+\}/g, id => translateNested(match[ids.indexOf(id) + 1]) ?? id);
+    if (match) return translation.replace(/\{\d+\}/g, id => {
+        const captured = match[ids.indexOf(id) + 1];
+        return (verbatim.includes(id) ? captured : translateNested(captured)) ?? id;
+      });
   }
   return undefined;
 }
@@ -66,6 +90,7 @@ function translateNested(text) {
     const translated = fragments.map(part => translate(part));
     if (translated.every((part, index) => part !== fragments[index])) return translated.join('');
   }
+  if (FILE_LIKE.test(text)) return text;
   for (const [separator, joiner] of [['；', '; '], ['、', ', '], ['：', ': ']]) {
     const translated = text.includes(separator) ? translateParts(text, separator, joiner) : null;
     if (translated) return translated;

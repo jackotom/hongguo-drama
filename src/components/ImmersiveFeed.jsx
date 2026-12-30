@@ -1068,7 +1068,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
               </div>
               {!!selected.tags?.length && (
                 <div className="immersive-detail-tags">
-                  {selected.tags.slice(0, 6).map(tag => <span key={tag}>{tag}</span>)}
+                  {selected.tags.slice(0, 6).map(tag => <span key={tag}>{t(tag)}</span>)}
                 </div>
               )}
             </div>

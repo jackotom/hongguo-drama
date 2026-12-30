@@ -551,7 +551,7 @@ function createStrategyHubController({
       try {
         const win = getMainWindow?.();
         const picked = await dialog.showOpenDialog(win || undefined, {
-          title: nativeText('选择策略 JSON 文件', 'Chọn tệp JSON cấu hình'),
+          title: nativeText('选择策略 JSON 文件', 'Chọn tệp JSON cấu hình', 'Select a strategy JSON file'),
           properties: ['openFile'],
           filters: [{ name: 'JSON', extensions: ['json'] }],
         });

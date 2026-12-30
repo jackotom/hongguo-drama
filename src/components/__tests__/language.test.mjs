@@ -281,3 +281,16 @@ test('named placeholders interpolate safely across Simplified Chinese, Tradition
   assert.equal(translateTw('当前 v{version}，已是最新版本', { version: '10.1' }), '目前 v10.1，已是最新版本');
   assert.equal(formatMessage('safe {toString} {missing}', { version: '10.1' }), 'safe {toString} {missing}');
 });
+
+test('nested translation keeps titles, search terms, names and paths as written', () => {
+  const nested = createTranslator(dictionary, templates, { nested: true });
+  for (const [input, expected] of [
+    ['《系统》第1集', '系统'], ['收藏《重生》', '重生'], ['继续观看 重生 第1集', '重生'], ['选择剧集 重生', '重生'],
+    ['永久移除 系统 的剧库记录', '系统'], ['打开收藏的 美食', '美食'], ['闪婚海报', '闪婚'], ['选择 系统', '系统'],
+    ['删除搜索历史：空间', '空间'], ['（页面标题：系统）', '系统'], ['红果短剧：没有完整剧名匹配，已用「霸总」补搜。', '霸总'],
+    ['合并完成：重生、系统_合集.mp4', '重生、系统_合集.mp4'], ['打开失败: /Users/x/短剧/系统、重生', '/Users/x/短剧/系统、重生'],
+    ['确定将《重生》移动到“美食”吗？', '美食'],
+  ]) assert.ok(nested(input).includes(expected), `${input} => ${nested(input)}`);
+  assert.doesNotMatch(nested('红果短剧：没有完整剧名匹配，已用「霸总」补搜。').replace('霸总', ''), /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(nested('搜索失败：请求超时'), /[\u4e00-\u9fff]/);
+});
