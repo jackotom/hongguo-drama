@@ -482,11 +482,17 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
 // Catalogue cursors belong to one anonymous identity; keep it in memory for this process only.
 const metadataDevice = { ...DEVICE, version_code: '73532', version_name: '7.3.5.32', manifest_version_code: '73532',
     update_version_code: '73532', pv_player: '73532', iid: localId(), device_id: localId() };
-function signedMetadataRequest(apiPath, values = {}, payload = null) {
+const METADATA_API_HOSTS = [
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-lq.fqnovel.com',
+];
+function signedMetadataRequest(apiPath, values = {}, payload = null, { host } = {}) {
     if (!['/reading/distribution/category/landpage/v/', '/reading/bookapi/bookmall/cell/change/v',
         '/novel/player/album_detail/v1/', '/reading/bookapi/plan/v'].includes(apiPath)) {
         throw new Error('不支持的 App 目录接口');
     }
+    const targetHost = host && METADATA_API_HOSTS.includes(host) ? host : 'api5-normal-sinfonlineb.fqnovel.com';
     const device = apiPath === '/novel/player/album_detail/v1/'
         ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice;
     const body = payload === null ? null : Buffer.from(JSON.stringify(payload));
@@ -495,7 +501,7 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = pythonUrlEncode({ ...values, ...device, ts: String(khronos), _rticket: String(requestTicket) });
-        url = `https://api5-normal-sinfonlineb.fqnovel.com${apiPath}?${query}`;
+        url = `https://${targetHost}${apiPath}?${query}`;
         if (branchOf(url, body, khronos) === 0) break;
         if (n === 127) throw new Error('无法生成 App 目录请求签名');
     }
@@ -521,6 +527,7 @@ const ACCOUNT_API_ALLOWLIST = [
     '/reading/bookapi/read_progress/list/v1/',
     '/reading/bookapi/read_progress/upload/v1/',
     '/reading/bookapi/multi-detail/v1/',
+    '/reading/bookapi/bookmall/cell/change/v',
     '/reading/bookapi/bookshelf/video/info/v1/',
     '/reading/bookapi/bookshelf/video/info/v',
     '/reading/bookapi/bookshelf/video/list/v1/',

@@ -9,9 +9,12 @@ on:
         type: string
         default: ''
       arm64_runner:
-        description: macOS arm64 runner label (e.g. macos-15 or macos-26)
-        type: string
+        description: macOS arm64 runner label
+        type: choice
         default: 'macos-15'
+        options:
+          - 'macos-15'
+          - 'macos-26'
 
 permissions:
   contents: read

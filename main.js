@@ -63,22 +63,49 @@ if (hasSingleInstanceLock && !IS_PREVIEW && app.commandLine.hasSwitch?.('user-da
 }
 const fs = require('fs');
 const fsp = require('fs/promises');
-const axios = require('axios');
+function lazyModule(specifier) {
+  let mod = null;
+  const load = () => (mod || (mod = require(specifier)));
+  return new Proxy({}, {
+    get(_target, prop) {
+      const target = load();
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+    has(_target, prop) { return prop in load(); },
+  });
+}
+function lazyCallableModule(specifier) {
+  let mod = null;
+  const load = () => (mod || (mod = require(specifier)));
+  return new Proxy(function lazyFn() {}, {
+    apply(_target, thisArg, args) { return Reflect.apply(load(), thisArg, args); },
+    get(_target, prop) {
+      const target = load();
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+}
+function lazyFn(specifier, name) {
+  return (...args) => require(specifier)[name](...args);
+}
+const axios = lazyCallableModule('axios');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { randomUUID, createHash } = require('node:crypto');
 
-const hongguo = require('./src/native/hongguo');
+const hongguo = lazyModule('./src/native/hongguo');
 const QUALITY_OPTIONS = require('./src/native/quality-options.json');
 const DOWNLOAD_QUALITY_OPTIONS = QUALITY_OPTIONS.filter(value => value !== 'compat');
 const { boundedSignal, throwIfAborted } = require('./src/native/request-signal');
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./src/native/download-quality');
 const downloadCodec = require('./src/native/download-codec');
 const { normalizeDownloadCodec, normalizeDownloadEncoder, downloadCodecMatches, downloadCodecLabel } = downloadCodec;
-const { decryptInWorker } = require('./src/native/decrypt-worker.cjs');
-const { convertBytevc2 } = require('./src/native/bytevc2');
+const decryptInWorker = lazyFn('./src/native/decrypt-worker.cjs', 'decryptInWorker');
+const convertBytevc2 = lazyFn('./src/native/bytevc2', 'convertBytevc2');
 const { createCompatQueue } = require('./src/native/compat-queue');
-const hardwareEncoding = require('./src/native/hardware-encoder');
+const hardwareEncoding = lazyModule('./src/native/hardware-encoder');
 const { createDownloadTemporary, downloadTemporaryOwner, inspectDownloadTemporary, cleanupDownloadTemporary } = require('./src/native/download-temporary');
 const { readFileIdentity, readFileIdentityAsync, sameFileObject } = require('./src/native/file-identity');
 const { localMediaEnv } = require('./src/native/child-env');
@@ -86,9 +113,15 @@ const { safeErrorText, sanitizeLogValue, sanitizeIpcValue } = require('./src/nat
 const { createIpcBoundary } = require('./src/native/ipc-boundary');
 const { createMediaStreamCache, parseByteRange } = require('./src/native/media-stream-cache');
 const { getAppCacheStatus, clearAppCache } = require('./src/native/app-cache');
-const { hasOfflineExtras, loadOfflineExtras, relinkDownloadTasks, summarizeMergeCoverage, mergeDanmakuSidecars } = require('./src/native/offline-extras');
+const hasOfflineExtras = lazyFn('./src/native/offline-extras', 'hasOfflineExtras');
+const loadOfflineExtras = lazyFn('./src/native/offline-extras', 'loadOfflineExtras');
+const relinkDownloadTasks = lazyFn('./src/native/offline-extras', 'relinkDownloadTasks');
+const summarizeMergeCoverage = lazyFn('./src/native/offline-extras', 'summarizeMergeCoverage');
+const mergeDanmakuSidecars = lazyFn('./src/native/offline-extras', 'mergeDanmakuSidecars');
 const { createSqliteStore } = require('./src/native/sqlite-store');
-const { diagnoseLocalPlay, fixLoopbackProxy, openFirewallSettings } = require('./src/native/diagnostics');
+const diagnoseLocalPlay = lazyFn('./src/native/diagnostics', 'diagnoseLocalPlay');
+const fixLoopbackProxy = lazyFn('./src/native/diagnostics', 'fixLoopbackProxy');
+const openFirewallSettings = lazyFn('./src/native/diagnostics', 'openFirewallSettings');
 const mediaStreamCache = createMediaStreamCache();
 let sqliteStore = null;
 const { downloadTaskView, pathConflicts } = require('./src/native/download-task-view');
@@ -101,24 +134,29 @@ const { createAccountController } = require('./src/native/account-controller');
 const { createSiteAuthManager } = require('./src/native/site-auth');
 const { episodeDisplayTitle } = require('./src/native/xifan');
 const store = require('./src/store');
-const watchHistory = require('./src/native/watch-history');
+const watchHistory = lazyModule('./src/native/watch-history');
 const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
-const seriesSearch = require('./src/native/series-search');
+const seriesSearch = lazyModule('./src/native/series-search');
 const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./src/native/hongguo-search');
 const { DEFAULT_INITIAL_WIDTH, DEFAULT_INITIAL_HEIGHT, fitInitialWindowBounds, fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { availableRelease } = require('./src/native/app-update');
 const { normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
 const { createAnnouncementService } = require('./src/native/app-announcements');
-const { createSourcePackService } = require('./src/native/source-pack');
 const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
 const playbackSourceOrder = require('./src/native/source-order');
-const { fetchPublicDetails } = require('./src/native/public-details');
-const { fetchEpisodeComments } = require('./src/native/episode-comments');
-const { fetchDanmaku, setDeviceIdentityFile } = require('./src/native/danmaku');
-const { exportSeriesText } = require('./src/native/text-export');
-const { prepareNasExport, inspectNasEpisode, copyNasEpisode, nasEpisodeFilename, checkNasDirectory, nasDirectoryIdentityCurrent } = require('./src/native/nas-export');
+const fetchPublicDetails = lazyFn('./src/native/public-details', 'fetchPublicDetails');
+const fetchEpisodeComments = lazyFn('./src/native/episode-comments', 'fetchEpisodeComments');
+const fetchDanmaku = lazyFn('./src/native/danmaku', 'fetchDanmaku');
+const setDeviceIdentityFile = lazyFn('./src/native/danmaku', 'setDeviceIdentityFile');
+const exportSeriesText = lazyFn('./src/native/text-export', 'exportSeriesText');
+const prepareNasExport = lazyFn('./src/native/nas-export', 'prepareNasExport');
+const inspectNasEpisode = lazyFn('./src/native/nas-export', 'inspectNasEpisode');
+const copyNasEpisode = lazyFn('./src/native/nas-export', 'copyNasEpisode');
+const nasEpisodeFilename = lazyFn('./src/native/nas-export', 'nasEpisodeFilename');
+const checkNasDirectory = lazyFn('./src/native/nas-export', 'checkNasDirectory');
+const nasDirectoryIdentityCurrent = lazyFn('./src/native/nas-export', 'nasDirectoryIdentityCurrent');
 const mediaAccess = require('./src/native/media-access').createMediaAccess(process.env.VITE_DEV_SERVER_URL);
 const rendererSecurity = require('./src/native/renderer-security').createRendererSecurity(
   path.join(__dirname, 'dist-react', 'index.html'), process.env.VITE_DEV_SERVER_URL);
@@ -136,9 +174,13 @@ const { createStealthController } = require('./src/native/stealth-window');
 const { DEFAULT_STEALTH_WAKE_REGION, validateStealthWakeRegion, normalizeStealthWakeRegion } = require('./src/native/stealth-region');
 const { createBossKeyController } = require('./src/native/boss-key');
 const { createDesktopUxController } = require('./src/native/desktop-ux');
-const { fetchSearchSuggest, resolveShareLink, generateShareLink, normalizeTagList } = require('./src/native/discovery-extras');
+const fetchSearchSuggest = lazyFn('./src/native/discovery-extras', 'fetchSearchSuggest');
+const resolveShareLink = lazyFn('./src/native/discovery-extras', 'resolveShareLink');
+const generateShareLink = lazyFn('./src/native/discovery-extras', 'generateShareLink');
+const normalizeTagList = lazyFn('./src/native/discovery-extras', 'normalizeTagList');
 
-const casting = require('./src/native/casting').createCastingService();
+let castingService = null;
+const getCasting = () => (castingService || (castingService = require('./src/native/casting').createCastingService()));
 const castFileRefs = new Map();
 const localFileReaders = new Map();
 let castBusy = false;
@@ -517,6 +559,7 @@ function renderName(format, seriesTitle, vidIndex, epTitle) {
 }
 
 // ===== 加载/保存下载任务 =====
+let deferredIdentityMigrationStarted = false;
 function loadDownloadTasks() {
   const saved = store.getTasks() || [];
   saved.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
@@ -529,16 +572,26 @@ function loadDownloadTasks() {
       qualityNotice: task.status === 'completed' ? task.qualityNotice || '' : '',
     };
   });
+}
+
+async function migrateDownloadTaskIdentitiesDeferred() {
+  if (deferredIdentityMigrationStarted) return;
+  deferredIdentityMigrationStarted = true;
   let migrated = false;
-  for (const task of downloadTasks) {
+  const snapshot = [...downloadTasks];
+  for (const task of snapshot) {
     if (task.status !== 'completed' || !task.savePath) continue;
+    if (task.fileIdentity && task.fileIdentity.contentHash) continue;
     try {
       if (!task.fileIdentity) {
         if (!legacyFileMatches(task, task.savePath)) continue;
-        task.fileIdentity = readFileIdentity(task.savePath);
-        migrated = true;
+        const identity = await readFileIdentityAsync(task.savePath);
+        if (identity) {
+          task.fileIdentity = identity;
+          migrated = true;
+        }
       } else if (!task.fileIdentity.contentHash) {
-        const current = readFileIdentity(task.savePath);
+        const current = await readFileIdentityAsync(task.savePath);
         if (!sameFileObject(task.fileIdentity, current)) continue;
         task.fileIdentity = { ...task.fileIdentity, contentHash: current.contentHash };
         migrated = true;
@@ -546,7 +599,7 @@ function loadDownloadTasks() {
     } catch (_) {}
   }
   if (migrated) {
-    try { saveDownloadTasks(); } catch (_) { /* The next user-approved save will retry the migration. */ }
+    try { saveDownloadTasks({ notify: false }); } catch (_) { /* The next user-approved save will retry the migration. */ }
   }
 }
 
@@ -4076,15 +4129,21 @@ function saveMergeTasks() {
   catch (error) { console.error('[Merge] 保存任务失败:', error.message); return false; }
 }
 
-function loadMergeTasks() {
+function cleanupMergeTempsDeferred() {
+  if (mergeTempCleanup) return mergeTempCleanup;
+  const directories = [...new Set(mergeTasks.filter(task => typeof task.output === 'string' && path.isAbsolute(task.output)).map(task => path.dirname(task.output)))];
+  if (!directories.length) return Promise.resolve();
+  mergeTempCleanup = require('./src/native/merge-runner').cleanupMergeTemps(directories)
+    .catch(() => console.warn('[Merge] 部分遗留临时文件未能清理'))
+    .finally(() => { mergeTempCleanup = null; });
+  return mergeTempCleanup;
+}
+function loadMergeTasks({ deferCleanup = false } = {}) {
   try {
     mergeTasks = (store.getMergeTasks() || []).map(t => t.status === 'running'
       ? { ...t, status: 'stopped', stage: 'stopped', stageText: '已中断', error: '应用关闭时中断', endTime: Date.now() } : t);
   } catch (_) { mergeTasks = []; }
-  const directories = [...new Set(mergeTasks.filter(task => typeof task.output === 'string' && path.isAbsolute(task.output)).map(task => path.dirname(task.output)))];
-  mergeTempCleanup = require('./src/native/merge-runner').cleanupMergeTemps(directories)
-    .catch(() => console.warn('[Merge] 部分遗留临时文件未能清理'))
-    .finally(() => { mergeTempCleanup = null; });
+  if (!deferCleanup) void cleanupMergeTempsDeferred();
 }
 
 /**
@@ -5157,11 +5216,11 @@ ipcMain.handle('clear-series-playback-cache', async (_event, seriesId) => {
 });
 
 ipcMain.handle('discover-cast-devices', async () => {
-  try { return { success: true, devices: await casting.discover() }; }
+  try { return { success: true, devices: await getCasting().discover() }; }
   catch { return { success: false, error: '搜索电视失败，请检查局域网连接和防火墙' }; }
 });
 ipcMain.handle('start-casting', async (_event, payload = {}) => {
-  if (castBusy) return { success: false, error: '正在连接电视，请稍候', ...casting.status() };
+  if (castBusy) return { success: false, error: '正在连接电视，请稍候', ...getCasting().status() };
   castBusy = true;
   let pinned, pinnedFile, released = false;
   const release = () => {
@@ -5191,17 +5250,17 @@ ipcMain.handle('start-casting', async (_event, payload = {}) => {
     }
     pinnedFile = media.filePath;
     if (pinnedFile) castFileRefs.set(pinnedFile, (castFileRefs.get(pinnedFile) || 0) + 1);
-    const result = await casting.start(String(payload.deviceId), { ...media, title: String(payload.title || '').slice(0,150), release });
-    return { success: true, ...result, ...casting.status() };
+    const result = await getCasting().start(String(payload.deviceId), { ...media, title: String(payload.title || '').slice(0,150), release });
+    return { success: true, ...result, ...getCasting().status() };
   } catch (error) {
     release();
-    return { success: false, error: '连接电视失败，请确认电视可用并重试', ...casting.status() };
+    return { success: false, error: '连接电视失败，请确认电视可用并重试', ...getCasting().status() };
   } finally { castBusy = false; }
 });
 ipcMain.handle('control-casting', async (_event, action) => {
-  if (castBusy && action !== 'Stop') return { success: false, error: '正在连接电视，请稍候', ...casting.status() };
-  try { await casting.control(action); return { success: true, ...casting.status() }; }
-  catch { return { success: false, error: '电视控制失败，请重新连接', ...casting.status() }; }
+  if (castBusy && action !== 'Stop') return { success: false, error: '正在连接电视，请稍候', ...getCasting().status() };
+  try { await getCasting().control(action); return { success: true, ...getCasting().status() }; }
+  catch { return { success: false, error: '电视控制失败，请重新连接', ...getCasting().status() }; }
 });
 
 ipcMain.handle('clear-online-cache', async () => {
@@ -8407,34 +8466,39 @@ function ensureBackgroundSchedules() {
 
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   let startupStage = '读取本地数据';
+  const startupT0 = Date.now();
+  const stageMs = {};
   try {
+    let tMark = Date.now();
     const dataFile = path.join(app.getPath('userData'), 'data.json');
     store.init(dataFile, { safeStorage });
+    stageMs.store = Date.now() - tMark;
+    tMark = Date.now();
     try {
       sqliteStore = createSqliteStore(app.getPath('userData'));
       sqliteStore.importLegacyJsonIfEmpty();
     } catch (error) {
       console.warn('[SQLite] 初始化失败，已回退 JSON 存储:', safeErrorText(error?.message || ''));
     }
-    setDeviceIdentityFile(path.join(app.getPath('userData'), 'danmaku-client.json'));
+    stageMs.sqlite = Date.now() - tMark;
+    tMark = Date.now();
     loadDownloadTasks();
     loadSeriesRegistry();
     try { rebuildSeriesRegistryFromTasks(); } catch (_) { /* storage-error reports the failed write when the window opens. */ }
     // 外置盘或网络盘可能阻塞同步扫描；分集访问按需查找，下载管理保留手动补登记。
-    loadMergeTasks();
-    getCompatDir();
+    loadMergeTasks({ deferCleanup: true });
     registerStreamProtocol();
     registerLocalProtocol();
     const settings = getCurrentSettings();
     playbackSourceOrder.setSourceOrder(playbackSourceOrder.normalizeUserSourceOrder(settings.playback_source_order));
     playbackSourceOrder.setDisabledSources(settings.playback_disabled_sources);
-
-    bossKey.start();
-    desktopUx.start();
+    stageMs.tasks = Date.now() - tMark;
 
     // 代理必须在创建窗口、发起任何请求之前生效
     startupStage = '初始化网络';
+    tMark = Date.now();
     const proxyStartup = await applyProxyForStartup(settings);
+    stageMs.proxy = Date.now() - tMark;
     proxyStartupFallback = proxyStartup.fallback;
     if (proxyStartup.fallback) console.warn('[Proxy] 启动代理不可用，已临时直连:', proxyStartup.reason);
     else {
@@ -8446,34 +8510,6 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
         console.log(`[Queue] 启动自动续跑 ${resumed} 个等待中任务，并发 ${MAX_CONCURRENT_DOWNLOADS}`);
         pumpQueue();
       }
-    }
-
-    try {
-      const bundledPath = path.join(__dirname, 'source-packs', 'hongguo-playback.pack.json');
-      const bundledEnvelope = JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
-      appSourcePacks = createSourcePackService({
-        filePath: path.join(app.getPath('userData'), 'source-packs.json'),
-        bundledEnvelope,
-        request: (url, options) => axios.get(url, options),
-      });
-    } catch (error) {
-      console.warn('[SourcePack] 内置动态取源包不可用:', error.message);
-    }
-    strategyHub?.restoreSavedOverride?.();
-
-    if (typeof app.setAsDefaultProtocolClient === 'function' && !IS_PREVIEW) {
-      try {
-        if (process.defaultApp && process.argv.length >= 2) {
-          app.setAsDefaultProtocolClient('hongguo-drama', process.execPath, [path.resolve(process.argv[1])]);
-        } else {
-          app.setAsDefaultProtocolClient('hongguo-drama');
-        }
-      } catch (_) {}
-    }
-    const launchProtocolUrl = pendingProtocolUrl || extractProtocolUrl(process.argv);
-    if (launchProtocolUrl) {
-      pendingProtocolUrl = '';
-      void strategyHub?.handleProtocolUrl?.(launchProtocolUrl);
     }
 
     app.on('activate', () => {
@@ -8497,7 +8533,48 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       try { require('./src/native/web-media-guard').warmOfficialDns?.(); } catch (_) {}
     }
     startupStage = '创建主窗口';
+    tMark = Date.now();
     createWindow();
+    stageMs.window = Date.now() - tMark;
+    console.log(`[Startup] window ready in ${Date.now() - startupT0}ms (store=${stageMs.store}ms sqlite=${stageMs.sqlite}ms tasks=${stageMs.tasks}ms proxy=${stageMs.proxy}ms window=${stageMs.window}ms)`);
+
+    setImmediate(() => {
+      try { setDeviceIdentityFile(path.join(app.getPath('userData'), 'danmaku-client.json')); } catch (_) {}
+      try { getCompatDir(); } catch (_) {}
+      void cleanupMergeTempsDeferred();
+      try { bossKey.start(); } catch (_) {}
+      try { desktopUx.start(); } catch (_) {}
+      try {
+        const { createSourcePackService } = require('./src/native/source-pack');
+        const bundledPath = path.join(__dirname, 'source-packs', 'hongguo-playback.pack.json');
+        const bundledEnvelope = JSON.parse(fs.readFileSync(bundledPath, 'utf8'));
+        appSourcePacks = createSourcePackService({
+          filePath: path.join(app.getPath('userData'), 'source-packs.json'),
+          bundledEnvelope,
+          request: (url, options) => axios.get(url, options),
+        });
+      } catch (error) {
+        console.warn('[SourcePack] 内置动态取源包不可用:', error.message);
+      }
+      try { strategyHub?.restoreSavedOverride?.(); } catch (_) {}
+      if (typeof app.setAsDefaultProtocolClient === 'function' && !IS_PREVIEW) {
+        try {
+          if (process.defaultApp && process.argv.length >= 2) {
+            app.setAsDefaultProtocolClient('hongguo-drama', process.execPath, [path.resolve(process.argv[1])]);
+          } else {
+            app.setAsDefaultProtocolClient('hongguo-drama');
+          }
+        } catch (_) {}
+      }
+      const launchProtocolUrl = pendingProtocolUrl || extractProtocolUrl(process.argv);
+      if (launchProtocolUrl) {
+        pendingProtocolUrl = '';
+        void strategyHub?.handleProtocolUrl?.(launchProtocolUrl);
+      }
+      if (!proxyStartup.fallback) ensureBackgroundSchedules();
+    });
+    setTimeout(() => { void migrateDownloadTaskIdentitiesDeferred(); }, 1500).unref();
+
     if (proxyStartup.fallback) {
       // 只停自动任务；窗口仍打开，用户可在设置中修复代理或明确关闭代理。
       setTimeout(() => {
@@ -8515,8 +8592,6 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
           }).catch(() => {});
         } catch (_) { /* 无窗口环境忽略 */ }
       }, 500);
-    } else {
-      ensureBackgroundSchedules();
     }
   } catch (error) {
     console.error(`[Startup] ${startupStage}失败:`, safeErrorText(error?.message || String(error || '')));
@@ -8532,7 +8607,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', event => {
   strategyHub?.dispose?.();
-  casting.close();
+  castingService?.close();
   if (quitCleanup) { event.preventDefault(); return; }
   const jobs = [...compatPreparing.values()];
   const onlineJobs = [...onlineWork, ...onlinePreparing.values()];

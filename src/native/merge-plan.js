@@ -17,9 +17,10 @@ function readMergeInfo(data) {
 function buildMergePlan(infos, { compatible = false } = {}) {
   if (!infos.length || infos.some(info => !info || !(info.duration > 0) || !(info.w > 0) || !(info.h > 0))) throw new Error('分集缺少有效时长或画面尺寸');
   const first = infos[0], totalDuration = infos.reduce((sum, info) => sum + info.duration, 0);
-  const sameCodec = ['h264', 'hevc'].includes(first.codec) && infos.every(info => info.codec === first.codec
-    && info.w === first.w && info.h === first.h && info.video.pix_fmt === first.video.pix_fmt);
-  const videoMode = sameCodec && !(compatible && first.codec !== 'h264') ? 'copy' : 'encode';
+  const sameCodec = ['h264', 'hevc'].includes(first.codec)
+    && infos.every(info => info.codec === first.codec && info.video.pix_fmt === first.video.pix_fmt);
+  const sameDimensions = infos.every(info => info.w === first.w && info.h === first.h);
+  const videoMode = sameCodec && !(compatible && (first.codec !== 'h264' || !sameDimensions)) ? 'copy' : 'encode';
   const dynamicVideo = infos.some(info => info.videoSignature !== first.videoSignature);
   const videoContainer = videoMode === 'copy' && first.codec === 'hevc' && dynamicVideo ? 'mpegts' : 'mp4';
   const videoTag = videoContainer === 'mpegts' ? 'hev1' : videoMode === 'encode' ? (dynamicVideo ? 'avc3' : null) : first.codec === 'h264' && dynamicVideo ? 'avc3' : null;

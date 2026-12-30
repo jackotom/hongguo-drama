@@ -59,10 +59,10 @@ function openDatabaseWithSelfHeal(dbPath) {
   const openAndVerify = () => {
     const db = new DatabaseSync(dbPath);
     try {
-      const check = db.prepare('PRAGMA integrity_check(1)').get();
+      const check = db.prepare('PRAGMA quick_check(1)').get();
       const result = check ? Object.values(check)[0] : '';
       if (String(result).toLowerCase() !== 'ok') {
-        throw new Error(`SQLite integrity_check failed: ${result}`);
+        throw new Error(`SQLite quick_check failed: ${result}`);
       }
       db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA synchronous = NORMAL;');

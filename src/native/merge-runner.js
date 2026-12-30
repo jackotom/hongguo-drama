@@ -174,10 +174,15 @@ async function runMerge({ task, ordered, outDir, ffmpegPath, ffprobePath, probe,
     task.hasAudio = plan.audioMode !== 'none';
     const normalize = plan.videoMode === 'encode' || plan.audioMode === 'encode' || plan.remux || plan.videoContainer === 'mpegts';
     task.method = plan.videoMode === 'encode' ? '统一视频编码' : plan.audioMode === 'encode' ? '保留画质，仅统一音频' : plan.remux || plan.videoContainer === 'mpegts' ? '无损统一封装' : '无损快速合并';
-    const sameHevc = infos.every(info => info.codec === 'hevc'
-      && info.w === infos[0].w && info.h === infos[0].h && info.video.pix_fmt === infos[0].video.pix_fmt);
+    const sameCodec = ['h264', 'hevc'].includes(infos[0].codec)
+      && infos.every(info => info.codec === infos[0].codec && info.video.pix_fmt === infos[0].video.pix_fmt);
+    const sameDimensions = infos.every(info => info.w === infos[0].w && info.h === infos[0].h);
     task.codecWarning = plan.videoMode === 'encode'
-      ? (compatible && sameHevc ? '兼容模式：将 HEVC 分集转为 H.264；原文件保留' : '分集编码或规格不一致，按各自原分辨率统一为 H.264；原文件保留')
+      ? (compatible && sameCodec && infos[0].codec === 'hevc'
+        ? '兼容模式：将 HEVC 分集转为 H.264；原文件保留'
+        : compatible && sameCodec && infos[0].codec === 'h264' && !sameDimensions
+          ? '兼容模式：分集分辨率不一致，按各自原分辨率统一为 H.264；原文件保留'
+          : '分集编码或规格不一致，按各自原分辨率统一为 H.264；原文件保留')
       : '';
     task.targetBitrate = plan.videoMode === 'encode' ? plan.videoBitrate : null;
     const estimate = plan.videoMode === 'encode' ? plan.estimatedBytes : task.totalBytes * 1.1;

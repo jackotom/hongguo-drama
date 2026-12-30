@@ -3,6 +3,7 @@ const test = require('node:test');
 const {
   parseSecondaryMetrics,
   parseAppTimestampMap,
+  extractRankCellView,
   fetchMultiDetailMap,
   fetchNewDramaRecommendations,
   fetchNewDramaCalendar,
@@ -379,14 +380,14 @@ test('fetchNewDramaCalendar paginates multiple pages initially and supports load
   assert.equal(first.success, true);
   assert.equal(first.partial, false);
   assert.equal(first.hasMore, true);
-  assert.equal(first.totalLoaded, 6);
+  assert.equal(first.totalLoaded, 7);
   assert.deepEqual(tabTypes, [
     { offset: 0, tabType: '26' },
     { offset: 1, tabType: '18' },
     { offset: 2, tabType: '18' },
   ]);
   assert.equal(detailCalls.length, 1);
-  assert.equal(detailCalls[0].length, 6);
+  assert.equal(detailCalls[0].length, 7);
 
   const second = await fetchNewDramaCalendar({ now, loadMore: true, request: mockRequest, multiDetailLoader });
   assert.equal(second.success, true);
@@ -394,7 +395,7 @@ test('fetchNewDramaCalendar paginates multiple pages initially and supports load
   assert.equal(second.totalLoaded, 8);
   assert.deepEqual(tabTypes[3], { offset: 3, tabType: '18' });
   assert.equal(detailCalls.length, 2);
-  assert.deepEqual(detailCalls[1], ['7700000000000000004', '7800000000000000004']);
+  assert.deepEqual(detailCalls[1], ['7800000000000000004']);
   assert.deepEqual(second.days.map(d => d.dateKey), ['2026-12-28', '2026-12-29', '2026-12-30', '2027-01-05']);
 });
 
@@ -521,7 +522,7 @@ test('fetchNewDramaCalendar loadMore failure preserves prior data and targetDate
     if (signed.url.includes('landpage')) {
       const body = JSON.parse(signed.body.toString());
       if (body.select_items.genre[0] === 'short_play' && body.select_items.sort[0] === 'online_time') {
-        if (body.offset >= 150) landMoreCalls += 1;
+        if (body.offset >= 300) landMoreCalls += 1;
         return {
           code: 0,
           data: {
@@ -586,4 +587,52 @@ test('fetchNewDramaCalendar loadMore failure preserves prior data and targetDate
   assert.equal(targeted.success, true);
   assert.equal(landMoreCalls, 0, 'future targetDateKey should prioritize upcoming sources');
   assert.ok(subMoreCalls > 0, 'future targetDateKey should advance upcoming sources');
+});
+
+test('extractRankCellView accepts schema variants and reservations fall back to registered device on api5-normal-lq', async () => {
+  assert.deepEqual(extractRankCellView({ data: { cell_list: [{ cell_data: [{ video_data: [] }] }] } }), { cell_data: [{ video_data: [] }] });
+  assert.deepEqual(extractRankCellView({ data: { cell_views: [{ cell_data: [{ video_data: [] }] }] } }), { cell_data: [{ video_data: [] }] });
+  assert.deepEqual(extractRankCellView({ data: { cell_data: [{ video_data: [] }] } }), { cell_data: [{ video_data: [] }] });
+  assert.equal(extractRankCellView({ data: { cell_view: { cell_data: null } } }), null);
+
+  clearNewDramasCache();
+  const seen = [];
+  const res = await fetchNewDramaReservations({
+    category: 'all',
+    page: 1,
+    forceRefresh: true,
+    fallbackEnabled: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async (signed) => {
+      const u = new URL(signed.url);
+      seen.push({ host: u.host, tabType: u.searchParams.get('tab_type'), deviceId: u.searchParams.get('device_id') });
+      if (u.host === 'api5-normal-sinfonlineb.fqnovel.com') {
+        return { code: 0, data: { cell_view: { cell_data: null } } };
+      }
+      assert.equal(u.host, 'api5-normal-lq.fqnovel.com');
+      assert.equal(u.searchParams.get('tab_type'), '18');
+      assert.equal(u.searchParams.get('device_id'), '1234567890123456789');
+      return {
+        code: 0,
+        data: {
+          cell_list: [{
+            has_more: false,
+            cell_data: [{
+              video_data: [{ series_id: '7890000000000000001', title: '回退成功剧', episode_cnt: 0 }],
+            }],
+          }],
+        },
+      };
+    },
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].series_title, '回退成功剧');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].host, 'api5-normal-sinfonlineb.fqnovel.com');
+  assert.equal(seen[1].host, 'api5-normal-lq.fqnovel.com');
 });
