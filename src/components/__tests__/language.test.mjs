@@ -260,3 +260,11 @@ test('named placeholders interpolate safely across Simplified Chinese, Tradition
   assert.equal(translateTw('当前 v{version}，已是最新版本', { version: '10.1' }), '目前 v10.1，已是最新版本');
   assert.equal(formatMessage('safe {toString} {missing}', { version: '10.1' }), 'safe {toString} {missing}');
 });
+
+test('nested translation never translates drama titles that match a dictionary word', () => {
+  const nested = createTranslator(dictionary, templates, { nested: true });
+  assert.equal(nested('《系统》第1集'), '"系统" Episode 1');
+  assert.equal(nested('收藏《重生》'), 'Add "重生" to favorites');
+  assert.equal(nested('继续观看 重生 第1集'), 'Continue 重生, episode 1');
+  assert.doesNotMatch(nested('搜索失败：请求超时'), /[\u4e00-\u9fff]/);
+});

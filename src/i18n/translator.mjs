@@ -8,6 +8,9 @@ export function formatMessage(message, values) {
     : message;
 }
 
+// Templates whose first slot is a drama title without 《》 around it.
+const TITLE_FIRST = new Set(['继续观看 {0} 第{1}集', '继续观看 {0} 第{1}集{2}', '继续观看 {0} 第{1}集，有更新，新增{2}集', '{0} 有更新', '{0}：没有完整剧名匹配，已用「{1}」补搜。', '{0} 第{1}集', '{0} 等共 {1} 集', '详情与下载：{0}', '播放：{0}']);
+
 // `nested` also translates messages captured inside templates and lists joined with "；".
 export function createTranslator(messages, templates, { nested = false } = {}) {
 const normalize = text => text.replace(/\s+/g, ' ').trim();
@@ -20,7 +23,8 @@ const patterns = Object.entries(templates).map(([key, value]) => {
     if (/^\{\d+\}$/.test(part)) { ids.push(part); return '(.*?)'; }
     return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }).join('');
-  return { regex: new RegExp(`^${expression}$`), ids, value, weight: key.replace(/\{\d+\}/g, '').length };
+  const titles = ids.filter(id => key.includes(`《${id}》`) || (id === '{0}' && TITLE_FIRST.has(key)));
+  return { regex: new RegExp(`^${expression}$`), ids, titles, value, weight: key.replace(/\{\d+\}/g, '').length };
 }).sort((a, b) => b.weight - a.weight);
 
 function translate(value, values) {
@@ -35,9 +39,12 @@ function translate(value, values) {
 }
 
 function translateTemplate(key) {
-  for (const { regex, ids, value: translation } of patterns) {
+  for (const { regex, ids, titles, value: translation } of patterns) {
     const match = key.match(regex);
-    if (match) return translation.replace(/\{\d+\}/g, id => translateNested(match[ids.indexOf(id) + 1]) ?? id);
+    if (match) return translation.replace(/\{\d+\}/g, id => {
+        const captured = match[ids.indexOf(id) + 1];
+        return (titles.includes(id) ? captured : translateNested(captured)) ?? id;
+      });
   }
   return undefined;
 }
