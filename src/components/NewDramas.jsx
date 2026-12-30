@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { formatMonthDay, t, translateMetric, useLanguage } from '../i18n';
+import { formatMonthDay, t, translateMetric, translateSeasonLabel, useLanguage } from '../i18n';
 import { Calendar, Film, Play, RefreshCw } from './icons';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
 import {
@@ -581,7 +581,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                   const favText = formatFavoriteText(item.favorite_count);
                   const epText = formatEpisodeText(item);
                   const coverMetric = heatText || playText;
-                  const topBadge = t(item.season_badge) || (item.released_today ? t('今日上新') : '');
+                  const topBadge = (item.season_badge ? translateSeasonLabel(item.season_badge) : '') || (item.released_today ? t('今日上新') : '');
                   return (
                     <div className="new-drama-card-item" key={item.series_id}>
                       <button type="button" className="new-drama-card" onClick={() => setDetailSeries(item)} title={item.series_title}>
@@ -818,7 +818,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                   )}
                 </section>
               )}
-              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? t(`（今日 ${calTodayKey}）`) : ''}</p>
+              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? t('（今日 {0}）', [calTodayKey]) : ''}</p>
             </>
           )}
         </>

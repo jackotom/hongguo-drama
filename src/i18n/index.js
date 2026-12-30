@@ -55,6 +55,11 @@ export function formatMonthDay(text) {
   const value = String(text ?? '');
   return language === 'vi' ? value.replace(/^(\d{1,2})\/(\d{1,2})(?!\/)/, '$2/$1') : value;
 }
+// Only translate explicit season/part labels such as "第2季" or "第二部"; leave drama subtitles untouched.
+export function translateSeasonLabel(text) {
+  const value = String(text ?? '').trim();
+  return /^第\s*(?:\d+|[一二三四五六七八九十]+)\s*[季部]$/.test(value) ? t(value) : value;
+}
 export function getLanguagePreference() { return preference; }
 export function getLanguage() { return language; }
 function refresh() {

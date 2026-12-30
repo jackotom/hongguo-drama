@@ -330,5 +330,9 @@
   "已加载 {0} 个日期 · 共 {1} 部": "{0} dates loaded · {1} titles total",
   "暂无 {0} 的已加载排期": "No loaded schedules for {0}",
   "展开全部（{0} 部）": "Show all ({0} titles)",
-  "近期已上线（暂无精确日期，{0} 部）": "Recently released (no exact date, {0} titles)"
+  "近期已上线（暂无精确日期，{0} 部）": "Recently released (no exact date, {0} titles)",
+  "预计 {0} 上线": "Expected {0}",
+  "（今日 {0}）": " (Today {0})",
+  "第{0}季": "Season {0}",
+  "第{0}部": "Part {0}"
 }
