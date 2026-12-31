@@ -2614,6 +2614,8 @@ function buildFusedCalendarPayload(session, {
       if (dayHasMore) anySubscribeHasMore = true;
       day.count = day.items.length;
       day.hasMore = dayHasMore;
+      day.loaded = !syncing || Boolean(subBucket?.loaded) || day.items.length > 0;
+      day.synced = !syncing;
       totalLoaded += day.count;
       return day;
     });

@@ -2251,6 +2251,9 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       assert.equal(calendarCalls[0].progressive, true);
       assert.ok(calendarCalls[0].requestId > 0);
       assert.ok(ui.text().includes('正在同步全量排期…'), 'Phase 1 syncing indicator must be visible');
+      assert.ok(ui.text().includes('10+ 部'), 'syncing today card must show 10+ count instead of final count');
+      assert.ok(!ui.text().includes('0 部'), 'unfetched dates during Phase 1 syncing must NOT display fake 0 部');
+      assert.ok(ui.nodes().some(n => n.props?.className === 'day-count is-pending' && n.props?.['aria-label'] === '同步中'), 'pending date must show syncing placeholder');
       assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 10);
 
       // 发送过期 requestId 更新 -> 必须忽略，不串台
@@ -2465,6 +2468,274 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 6);
       assert.ok(ui.text().includes('已加载全部 6 部预约新剧'));
     } finally { ui.unmount(); }
+  });
+
+  await test('NewDramas calendar SWR snapshot hydrates at 0ms, blocks Phase 1 regression, keeps manual refresh smooth, and prevents list top-jump', async () => {
+    const { getShanghaiTodayKey, CALENDAR_SWR_KEY } = await import('./calendarCache.mjs');
+    const todayKey = getShanghaiTodayKey();
+    const todayDate = new Date(`${todayKey}T00:00:00Z`);
+    const tomorrowKey = new Date(todayDate.getTime() + 86400000).toISOString().slice(0, 10);
+    const todayMd = todayKey.slice(5).replace('-', '/');
+    const tomorrowMd = tomorrowKey.slice(5).replace('-', '/');
+
+    const storage = memoryStorage();
+    let calendarUpdateListener = null;
+    const calendarCalls = [];
+    const makeRow = (id, title, upcoming = false) => ({
+      series_id: id,
+      series_title: title,
+      cover: '',
+      episode_count: upcoming ? 0 : 60,
+      upcoming,
+      publish_time_text: `${todayMd} 10:00`,
+    });
+
+    // 第 1 次冷启（无快照）：Phase 1 仅返回今日 2 部已上线（红蔷薇排第 1）+ 明日未拉取（count=0, loaded=false）
+    const ui1 = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      onNewDramaCalendarUpdate: (cb) => {
+        calendarUpdateListener = cb;
+        return () => { calendarUpdateListener = null; };
+      },
+      getNewDramaCalendar: async (opts) => {
+        calendarCalls.push(opts);
+        return {
+          success: true,
+          todayKey,
+          stage: 'initial',
+          syncing: true,
+          hasMore: true,
+          partial: false,
+          totalLoaded: 2,
+          days: [
+            { dateKey: todayKey, md: todayMd, weekday: '周五', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: false, count: 2, items: [makeRow('R1', '红蔷薇：寒晴', false), makeRow('R2', '已上线剧2', false)] },
+            { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周六', isToday: false, isTomorrow: true, isFuture: true, loaded: false, synced: false, count: 0, items: [] },
+          ],
+          unscheduled: [],
+          undatedReleased: [],
+        };
+      },
+    }, { active: true }, storage);
+
+    try {
+      await ui1.flush();
+      ui1.button('上新日历').props.onClick();
+      await ui1.flush();
+      assert.ok(!ui1.text().includes('0 部'), 'cold start Phase 1 must hide fake 0 部 on pending dates');
+      assert.ok(ui1.text().includes('2+ 部'), 'cold start Phase 1 today shows 2+ 部');
+
+      // Phase 2 补齐：今日顶部插入 2 部待上线剧（U1, U2）排在红蔷薇之前，明日补齐 3 部
+      calendarUpdateListener({
+        success: true,
+        requestId: calendarCalls[0].requestId,
+        todayKey,
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        partial: false,
+        totalLoaded: 7,
+        days: [
+          {
+            dateKey: todayKey,
+            md: todayMd,
+            weekday: '周五',
+            isToday: true,
+            isTomorrow: false,
+            isFuture: false,
+            loaded: true,
+            synced: true,
+            count: 4,
+            items: [
+              makeRow('U1', '待上线大剧1', true),
+              makeRow('U2', '待上线大剧2', true),
+              makeRow('R1', '红蔷薇：寒晴', false),
+              makeRow('R2', '已上线剧2', false),
+            ],
+          },
+          {
+            dateKey: tomorrowKey,
+            md: tomorrowMd,
+            weekday: '周六',
+            isToday: false,
+            isTomorrow: true,
+            isFuture: true,
+            loaded: true,
+            synced: true,
+            count: 3,
+            items: [makeRow('T1', '明日剧1', true), makeRow('T2', '明日剧2', true), makeRow('T3', '明日剧3', true)],
+          },
+        ],
+        unscheduled: [],
+        undatedReleased: [],
+      });
+      await ui1.flush();
+
+      // 验证去顶跳：红蔷薇仍停在第 1 行，同时出现「顶部新增 2 部剧集」与「置顶查看」按钮
+      const rowsAfterP2 = ui1.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row');
+      assert.equal(rowsAfterP2[0].props['data-series-id'], 'R1', 'Phase 2 must not jump visible first drama off top');
+      assert.ok(ui1.text().includes('已同步最新排期，顶部新增 2 部剧集'));
+      assert.ok(ui1.text().includes('3 部'), 'completed tomorrow count must render as 3 部');
+      assert.ok(storage.getItem(CALENDAR_SWR_KEY), 'Phase 2 complete payload must be saved to SWR snapshot');
+
+      // 点击「置顶查看」切换为规范排序（待上线大剧1 排第一）并收起提示条
+      ui1.button('置顶查看').props.onClick();
+      await ui1.flush();
+      const rowsAfterPinClear = ui1.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row');
+      assert.equal(rowsAfterPinClear[0].props['data-series-id'], 'U1', 'clicking View at top switches to canonical upcoming-first order');
+      assert.ok(!ui1.text().includes('已同步最新排期，顶部新增'));
+    } finally { ui1.unmount(); }
+
+    // 第 2 次重新挂载（命中有效 SWR 快照）：0ms 秒出完整数据 + 后台静默刷新绝不被 Phase 1 15 部覆盖
+    let ui2Listener = null;
+    const ui2Calls = [];
+    const bgGate = deferred();
+    const ui2 = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      onNewDramaCalendarUpdate: (cb) => {
+        ui2Listener = cb;
+        return () => { ui2Listener = null; };
+      },
+      getNewDramaCalendar: async (opts) => {
+        ui2Calls.push(opts);
+        if (ui2Calls.length === 1) await bgGate.promise;
+        // 故意返回仅 1 部的 Phase 1 局部结果，验证防倒退保护
+        return {
+          success: true,
+          todayKey,
+          stage: 'initial',
+          syncing: true,
+          hasMore: true,
+          partial: false,
+          totalLoaded: 1,
+          days: [
+            { dateKey: todayKey, md: todayMd, weekday: '周五', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: false, count: 1, items: [makeRow('R1', '红蔷薇：寒晴', false)] },
+            { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周六', isToday: false, isTomorrow: true, isFuture: true, loaded: false, synced: false, count: 0, items: [] },
+          ],
+          unscheduled: [],
+          undatedReleased: [],
+        };
+      },
+    }, { active: true }, storage);
+
+    try {
+      await ui2.flush();
+      ui2.button('上新日历').props.onClick();
+      await ui2.flush();
+
+      // 后台请求尚未 resolve 时，页面已 0ms 渲染完整快照（共 7 部、明日 3 部、无 0 部、轻态提示「正在更新排期…」）
+      assert.ok(ui2.text().includes('已加载 2 个日期 · 共 7 部'), 'SWR hit must paint full cached total at 0ms');
+      assert.ok(ui2.text().includes('正在更新排期…'), 'SWR background revalidation must show light updating indicator');
+      assert.ok(!ui2.text().includes('正在同步全量排期…'));
+      const snapRows = ui2.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row');
+      assert.equal(snapRows.length, 4);
+      assert.equal(snapRows[0].props['data-series-id'], 'U1', 'SWR snapshot preserves canonical full order');
+
+      // 放行后台请求，返回 1 部 Phase 1 -> 必须被拦截，不能倒退成 1+ 部或 0 部
+      bgGate.resolve();
+      await ui2.flush();
+      assert.ok(ui2.text().includes('已加载 2 个日期 · 共 7 部'), 'Phase 1 must NOT overwrite SWR snapshot');
+      assert.ok(!ui2.text().includes('1+ 部'), 'must not regress to Phase 1 partial count');
+      assert.ok(ui2.text().includes('正在更新排期…'), 'must keep updating indicator until Phase 2 completes');
+
+      // 后台 Phase 2 完成（8 部）-> 平滑更新并清除更新中提示
+      ui2Listener({
+        success: true,
+        requestId: ui2Calls[0].requestId,
+        todayKey,
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        partial: false,
+        totalLoaded: 8,
+        days: [
+          { dateKey: todayKey, md: todayMd, weekday: '周五', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: true, count: 4, items: [makeRow('U1', '待上线大剧1', true), makeRow('U2', '待上线大剧2', true), makeRow('R1', '红蔷薇：寒晴', false), makeRow('R2', '已上线剧2', false)] },
+          { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周六', isToday: false, isTomorrow: true, isFuture: true, loaded: true, synced: true, count: 4, items: [makeRow('T1', '明日剧1', true), makeRow('T2', '明日剧2', true), makeRow('T3', '明日剧3', true), makeRow('T4', '明日剧4', true)] },
+        ],
+        unscheduled: [],
+        undatedReleased: [],
+      });
+      await ui2.flush();
+      assert.ok(ui2.text().includes('已加载 2 个日期 · 共 8 部'));
+      assert.ok(!ui2.text().includes('正在更新排期…'));
+
+      // 切到明日并手动点击「刷新」-> 保留现有数据与选中日期，不被 Phase 1 闪回，Phase 2 完成后一次替换
+      ui2.button('明天').props.onClick();
+      await ui2.flush();
+      assert.ok(ui2.text().includes('明日剧4'));
+
+      ui2.button('刷新').props.onClick();
+      await ui2.flush();
+      assert.equal(ui2Calls.at(-1).forceRefresh, true);
+      assert.ok(ui2.text().includes('已加载 2 个日期 · 共 8 部'), 'manual refresh must NOT flash back to Phase 1 partial count');
+      assert.ok(ui2.text().includes('明日剧4'), 'manual refresh must keep selected date items visible while refreshing');
+      assert.ok(ui2.text().includes('正在更新排期…'));
+
+      ui2Listener({
+        success: true,
+        requestId: ui2Calls.at(-1).requestId,
+        todayKey,
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        partial: false,
+        totalLoaded: 9,
+        days: [
+          { dateKey: todayKey, md: todayMd, weekday: '周五', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: true, count: 4, items: [makeRow('U1', '待上线大剧1', true), makeRow('U2', '待上线大剧2', true), makeRow('R1', '红蔷薇：寒晴', false), makeRow('R2', '已上线剧2', false)] },
+          { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周六', isToday: false, isTomorrow: true, isFuture: true, loaded: true, synced: true, count: 5, items: [makeRow('T1', '明日剧1', true), makeRow('T2', '明日剧2', true), makeRow('T3', '明日剧3', true), makeRow('T4', '明日剧4', true), makeRow('T5', '明日刷新新剧5', true)] },
+        ],
+        unscheduled: [],
+        undatedReleased: [],
+      });
+      await ui2.flush();
+      assert.ok(ui2.text().includes('已加载 2 个日期 · 共 9 部'));
+      assert.ok(ui2.text().includes('明日刷新新剧5'), 'manual refresh must keep Tomorrow selected after update');
+      assert.ok(!ui2.text().includes('正在更新排期…'));
+    } finally { ui2.unmount(); }
+
+    // 第 3 次重新挂载：后台刷新失败时保留 SWR 快照不清空，且损坏快照可平滑回落冷启动
+    const ui3 = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      getNewDramaCalendar: async () => ({ success: false, error: '网络超时' }),
+    }, { active: true }, storage);
+    try {
+      await ui3.flush();
+      ui3.button('上新日历').props.onClick();
+      await ui3.flush();
+      assert.ok(ui3.text().includes('已加载 2 个日期 · 共 9 部'), 'failed background refresh must preserve SWR snapshot');
+      assert.ok(ui3.text().includes('网络超时'), 'failed background refresh must surface non-destructive warning');
+      assert.ok(!ui3.text().includes('正在更新排期…'));
+    } finally { ui3.unmount(); }
+
+    const corruptStorage = memoryStorage({ [CALENDAR_SWR_KEY]: '{corrupt-json' });
+    const ui4 = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      getNewDramaCalendar: async () => ({
+        success: true,
+        todayKey,
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        partial: false,
+        totalLoaded: 1,
+        days: [{ dateKey: todayKey, md: todayMd, weekday: '周五', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: true, count: 1, items: [makeRow('C1', '恢复剧1', false)] }],
+        unscheduled: [],
+        undatedReleased: [],
+      }),
+    }, { active: true }, corruptStorage);
+    try {
+      await ui4.flush();
+      ui4.button('上新日历').props.onClick();
+      await ui4.flush();
+      assert.ok(ui4.text().includes('恢复剧1'), 'corrupted SWR snapshot must self-heal and load fresh data');
+    } finally { ui4.unmount(); }
   });
 
   process.exitCode = failures ? 1 : 0;

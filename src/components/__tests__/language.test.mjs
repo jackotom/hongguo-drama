@@ -351,3 +351,43 @@ test('account follows subpage and reservation auto-load labels translate across 
   assert.doesNotMatch(translateVi('已加载全部 {0} 部预约新剧', [45]), /[\u4e00-\u9fff]/);
   assert.match(translateVi('已加载全部 {0} 部预约新剧', [45]), /45/);
 });
+
+test('calendar SWR smooth-loading and anti-jump labels translate across en, zh-TW and vi', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+
+  for (const label of [
+    '同步中',
+    '正在更新排期…',
+    '正在同步该日排期…',
+    '置顶查看',
+    '回到顶部',
+    '刷新排期失败，仍显示已缓存排期，请重试。',
+  ]) {
+    assert.doesNotMatch(translate(label), /[\u4e00-\u9fff]/, `en: ${label}`);
+    assert.doesNotMatch(translateVi(label), /[\u4e00-\u9fff]/, `vi: ${label}`);
+    assert.ok(translateTw(label).length > 0, `zh-TW: ${label}`);
+  }
+
+  assert.equal(translate('{0}+ 部', [15]), '15+ dramas');
+  assert.equal(translateTw('{0}+ 部', [15]), '15+ 部');
+  assert.doesNotMatch(translateVi('{0}+ 部', [15]), /[\u4e00-\u9fff]/);
+  assert.match(translateVi('{0}+ 部', [15]), /15\+/);
+
+  assert.equal(translate('已加载 {0} 个日期 · 已就绪 {1}+ 部', [15, 15]), '15 dates loaded · 15+ ready');
+  assert.equal(translateTw('已加载 {0} 个日期 · 已就绪 {1}+ 部', [15, 15]), '已載入 15 個日期 · 已就緒 15+ 部');
+  assert.doesNotMatch(translateVi('已加载 {0} 个日期 · 已就绪 {1}+ 部', [15, 15]), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('已加载 {0} 个日期', [15]), '15 dates loaded');
+  assert.equal(translateTw('已加载 {0} 个日期', [15]), '已載入 15 個日期');
+  assert.doesNotMatch(translateVi('已加载 {0} 个日期', [15]), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('已同步最新排期，顶部新增 {0} 部剧集', [12]), 'Schedule updated: 12 new titles added at top');
+  assert.equal(translateTw('已同步最新排期，顶部新增 {0} 部剧集', [12]), '已同步最新排期，頂部新增 12 部劇集');
+  assert.doesNotMatch(translateVi('已同步最新排期，顶部新增 {0} 部剧集', [12]), /[\u4e00-\u9fff]/);
+  assert.match(translateVi('已同步最新排期，顶部新增 {0} 部剧集', [12]), /12/);
+});

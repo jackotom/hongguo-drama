@@ -302,7 +302,45 @@
 
 .new-calendar-date-btn .day-count {
   font-size: 11px;
+  line-height: 16px;
+  min-height: 16px;
+  min-width: 44px;
+  text-align: center;
   opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.new-calendar-date-btn .day-count.is-pending {
+  opacity: 0.55;
+  letter-spacing: 1px;
+  animation: calendarCountPulse 1.4s ease-in-out infinite;
+}
+
+.new-calendar-date-btn .day-count.is-syncing {
+  opacity: 0.92;
+}
+
+@keyframes calendarCountPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.78; }
+}
+
+.new-calendar-update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.new-calendar-day-syncing {
+  padding: 36px 20px;
 }
 
 /* 横排卡片列表（日历 + 预约榜共用） */

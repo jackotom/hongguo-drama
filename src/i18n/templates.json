@@ -614,5 +614,9 @@
   "预计{0}周内上架": "Expected within {0} week(s)",
   "已取消追更《{0}》": "Unfollowed “{0}”",
   "追更时间：{0}": "Followed: {0}",
-  "已加载全部 {0} 部预约新剧": "Loaded all {0} upcoming dramas"
+  "已加载全部 {0} 部预约新剧": "Loaded all {0} upcoming dramas",
+  "{0}+ 部": "{0}+ dramas",
+  "已加载 {0} 个日期 · 已就绪 {1}+ 部": "{0} dates loaded · {1}+ ready",
+  "已加载 {0} 个日期": "{0} dates loaded",
+  "已同步最新排期，顶部新增 {0} 部剧集": "Schedule updated: {0} new titles added at top"
 }

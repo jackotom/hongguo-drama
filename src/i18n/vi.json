@@ -4056,5 +4056,11 @@
   "账号已切换，请刷新追更列表": "Tài khoản đã thay đổi, hãy làm mới danh sách đang theo dõi",
   "加入追更结果未确认，请刷新后重试": "Chưa xác nhận được việc thêm theo dõi, hãy làm mới và thử lại",
   "取消追更结果未确认，请刷新后重试": "Chưa xác nhận được việc bỏ theo dõi, hãy làm mới và thử lại",
-  "正在加载更多…": "Đang tải thêm…"
+  "正在加载更多…": "Đang tải thêm…",
+  "同步中": "Đang đồng bộ",
+  "正在更新排期…": "Đang cập nhật lịch phát sóng…",
+  "正在同步该日排期…": "Đang đồng bộ lịch phát sóng ngày này…",
+  "置顶查看": "Xem đầu trang",
+  "回到顶部": "Về đầu trang",
+  "刷新排期失败，仍显示已缓存排期，请重试。": "Làm mới lịch phát sóng thất bại, vẫn hiển thị lịch đã lưu, hãy thử lại."
 }

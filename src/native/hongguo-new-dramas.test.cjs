@@ -1635,7 +1635,12 @@ test('fetchNewDramaCalendar progressive mode returns Phase 1 fast, merges Phase 
   assert.equal(phase1.days.length, 3, 'Phase 1 must immediately render 15-day/calendar skeleton');
   assert.equal(phase1.undatedReleased.length, 0, 'Phase 1 must suppress undatedReleased before multi-detail');
   const p1Today = phase1.days.find(d => d.dateKey === '2026-12-31');
+  const p1Tomorrow = phase1.days.find(d => d.dateKey === '2027-01-01');
   assert.equal(p1Today.count, 2, 'Phase 1 today includes official upcoming + released_today short_play');
+  assert.equal(p1Today.loaded, true, 'Phase 1 today bucket is loaded');
+  assert.equal(p1Today.synced, false, 'Phase 1 days are not yet fully synced');
+  assert.equal(p1Tomorrow.loaded, false, 'unfetched Phase 1 future date must report loaded=false so UI avoids fake 0 count');
+  assert.equal(p1Tomorrow.synced, false);
 
   // 放行 comicGate，不放行 ssrGate：Phase 2 必须在 SSR 仍挂起时正常完成（证明 SSR 不阻断）
   releaseComic();
@@ -1645,6 +1650,7 @@ test('fetchNewDramaCalendar progressive mode returns Phase 1 fast, merges Phase 
   assert.equal(phase2.days.find(d => d.dateKey === '2026-12-31').count, 3, 'Phase 2 merges comic today item');
   assert.equal(phase2.days.find(d => d.dateKey === '2026-12-30').count, 1, 'Phase 2 places dated yesterday item');
   assert.equal(phase2.days.find(d => d.dateKey === '2027-01-01').count, 1, 'Phase 2 loads remaining subscribe dates');
+  assert.ok(phase2.days.every(d => d.loaded === true && d.synced === true), 'Phase 2 complete days must report loaded=true and synced=true');
   assert.ok(!phase2.days.some(d => d.dateKey === '2027-01-20'), 'SSR has not resolved yet');
 
   // 放行 ssrGate：SSR 独立在后台补丁合入远期日期

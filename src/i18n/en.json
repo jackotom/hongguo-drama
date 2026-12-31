@@ -4056,5 +4056,11 @@
   "账号已切换，请刷新追更列表": "Account switched. Refresh your followed dramas list",
   "加入追更结果未确认，请刷新后重试": "Could not confirm following this drama. Refresh and try again",
   "取消追更结果未确认，请刷新后重试": "Could not confirm unfollowing this drama. Refresh and try again",
-  "正在加载更多…": "Loading more…"
+  "正在加载更多…": "Loading more…",
+  "同步中": "Syncing",
+  "正在更新排期…": "Updating schedule…",
+  "正在同步该日排期…": "Syncing schedule for this date…",
+  "置顶查看": "View at top",
+  "回到顶部": "Back to top",
+  "刷新排期失败，仍显示已缓存排期，请重试。": "Failed to refresh schedule. Showing cached schedule; please retry."
 }
