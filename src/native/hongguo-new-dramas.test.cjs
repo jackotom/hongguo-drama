@@ -1143,3 +1143,335 @@ test('parseWebReservationRankHtml and fetchNewDramaReservations parse _ROUTER_DA
   assert.equal(fallbackRes.success, true);
   assert.equal(fallbackRes.items[0].series_title, 'App兜底预约剧');
 });
+
+test('fetchNewDramaCalendar fused mode combines full landpage latest uploads, official subscribe calendar, and web-ssr upcoming with dedup and CN headers', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2026-12-31T10:15:00Z'); // 2026-12-31 18:15 CST
+  const landHeadersSeen = [];
+  const subHeadersSeen = [];
+  const releasedItems = Array.from({ length: 20 }, (_, i) => ({
+    series_id: `77500000000000000${String(i + 1).padStart(2, '0')}`,
+    title: `最新上线剧${i + 1}`,
+    episode_cnt: 50 + i,
+    play_cnt: 1000 + i * 10,
+    rec_text_item: { RecommendText: `${300 + i}万热度` },
+    sub_title_list: [{ content: '都市' }],
+  }));
+
+  const request = async (signed) => {
+    landHeadersSeen.push(signed.headers);
+    const body = JSON.parse(signed.body.toString());
+    if (body.select_items.genre[0] === 'short_play' && body.select_items.sort[0] === 'online_time') {
+      if (body.offset === 0) {
+        return {
+          code: 0,
+          data: {
+            has_more: true,
+            next_offset: 100,
+            session_id: 'land-fused-1',
+            video_data: releasedItems,
+          },
+        };
+      }
+      if (body.offset === 100) {
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            next_offset: 200,
+            session_id: 'land-fused-1',
+            video_data: [{
+              series_id: '7750000000000000099',
+              title: '翻页补齐剧',
+              episode_cnt: 60,
+            }],
+          },
+        };
+      }
+    }
+    return { code: 0, data: { has_more: false, video_data: [] } };
+  };
+
+  const calendarRequest = async (signed) => {
+    subHeadersSeen.push(signed.headers);
+    const q = Object.fromEntries(new URL(signed.url).searchParams.entries());
+    if (!q.target_date || q.target_date === '20261231') {
+      return {
+        code: 0,
+        data: {
+          calendar_schema: {
+            date_list: ['20261230', '20261231', '20270101'],
+            default_date: '20261231',
+            current_date: '20261231',
+          },
+          has_more: false,
+          next_offset: 15,
+          session_id: 'sub-fused-1',
+          calendar_loc_info: { subscribe_offset: 10, down_has_more: false },
+          subscribe_items: [
+            // 与 landpage 重复的已上线剧：应按 series_id 去重并融合字段
+            {
+              is_online: true,
+              item_id: '0',
+              subscribe_data: {
+                series_id: '7750000000000000001',
+                title: '最新上线剧1',
+                episode_cnt: 51,
+                play_cnt: 5000,
+                video_desc: '来自官方日历的详细简介',
+              },
+              schedule_publish_time: Math.floor(Date.parse('2026-12-31T01:00:00Z') / 1000),
+            },
+            // 今日待上线剧
+            {
+              is_online: false,
+              item_id: '7760000000000000001',
+              name: '今日待上线大剧',
+              expected_rec_text: '180万人预约',
+              sub_info: '预计12月31日上线',
+              has_subscribed: true,
+              schedule_publish_time: Math.floor(Date.parse('2026-12-31T12:00:00Z') / 1000),
+            },
+          ],
+        },
+      };
+    }
+    if (q.target_date === '20261230') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 1,
+          subscribe_items: [{
+            is_online: true,
+            item_id: '0',
+            subscribe_data: { series_id: '7760000000000000002', title: '昨日精选剧', episode_cnt: 45 },
+          }],
+        },
+      };
+    }
+    // 2027-01-01 未来预约剧（支持翻页）
+    if (q.offset === '0') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 10,
+          session_id: 'sub-future-1',
+          calendar_loc_info: { subscribe_offset: 10, down_has_more: true },
+          subscribe_items: [{
+            is_online: false,
+            item_id: '7760000000000000003',
+            name: '明日预约剧1',
+            expected_rec_text: '50万人预约',
+            schedule_publish_time: Math.floor(Date.parse('2027-01-01T02:00:00Z') / 1000),
+          }],
+        },
+      };
+    }
+    return {
+      code: 0,
+      data: {
+        has_more: false,
+        next_offset: 20,
+        session_id: 'sub-future-1',
+        calendar_loc_info: { subscribe_offset: 20, down_has_more: false },
+        subscribe_items: [{
+          is_online: false,
+          item_id: '7760000000000000004',
+          name: '明日预约剧2',
+          expected_rec_text: '30万人预约',
+          schedule_publish_time: Math.floor(Date.parse('2027-01-01T04:00:00Z') / 1000),
+        }],
+      },
+    };
+  };
+
+  const ssrHtml = `<script>window._ROUTER_DATA=${JSON.stringify({
+    loaderData: {
+      rankPage: {
+        content: {
+          isSuccess: true,
+          pagination: { pageNum: 1, totalPages: 1 },
+          rankList: [
+            // 远期预约（超出 15 天官方日历窗口）
+            {
+              id: '7770000000000000001',
+              seriesId: '7770000000000000001',
+              rank: 1,
+              title: '远期大剧',
+              reservationOnly: true,
+              subscribeText: '300万人预约',
+              expectedPublishText: '预计1月15日上线',
+              tags: ['漫剧'],
+            },
+            // 已上线但 SSR 仍挂着预约标签：融合后应保留已上线状态
+            {
+              id: '7750000000000000002',
+              seriesId: '7750000000000000002',
+              rank: 2,
+              title: '最新上线剧2',
+              reservationOnly: true,
+              subscribeText: '12万人预约',
+              expectedPublishText: '预计12月31日上线',
+              tags: ['都市'],
+            },
+          ],
+        },
+      },
+    },
+  })};</script>`;
+
+  const multiDetailLoader = async (ids) => {
+    const map = new Map();
+    for (const id of ids) {
+      if (id.startsWith('775')) {
+        const idx = Number(id.slice(-2));
+        // 精确到当分钟的上线时间：18:01 .. 18:20 CST
+        const ts = Date.parse('2026-12-31T10:00:00Z') + idx * 60 * 1000;
+        map.set(id, { first_online_time: ts, schedule_publish_time: 0, favorite_count: 200 + idx });
+      }
+    }
+    return map;
+  };
+
+  const cal = await fetchNewDramaCalendar({
+    now,
+    identityRequest: mockIdentity,
+    request,
+    calendarRequest,
+    multiDetailLoader,
+    ssrRequest: async () => ({ status: 200, data: ssrHtml }),
+  });
+
+  assert.equal(cal.success, true);
+  assert.equal(cal.calendarSource, 'hybrid');
+  assert.equal(cal.partial, false);
+  assert.equal(cal.todayKey, '2026-12-31');
+
+  // 验证国内区海外直连请求头覆盖全量上新源与官方日历通道
+  assert.ok(landHeadersSeen.length > 0);
+  for (const headers of [...landHeadersSeen, ...subHeadersSeen]) {
+    assert.equal(headers['x-tt-store-region'], 'cn');
+    assert.equal(headers['x-tt-store-region-src'], 'did');
+    assert.equal(headers['passport-sdk-version'], '6031190');
+    assert.equal(headers['sdk-version'], '2');
+    assert.equal(headers['x-ss-dp'], '8662');
+  }
+
+  const todayBucket = cal.days.find(d => d.dateKey === '2026-12-31');
+  assert.ok(todayBucket);
+  // 20 部全量最新上线剧 + 1 部翻页剧 + 1 部今日待上线剧 = 22 部（彻底突破 15 部上限，且重复 ID 已去重）
+  assert.equal(todayBucket.count, 22);
+  // 第一条是今日待上线预约剧，紧接着是按最新上线时间倒序的已上线剧
+  assert.equal(todayBucket.items[0].series_id, '7760000000000000001');
+  assert.equal(todayBucket.items[0].upcoming, true);
+  assert.equal(todayBucket.items[0].reserved, true);
+  assert.equal(todayBucket.items[1].series_id, '7750000000000000099');
+  assert.equal(todayBucket.items[1].upcoming, false);
+  // 验证重复 ID 7750000000000000001 去重合并字段（保留 multi-detail 精确时间、取较大 play_count、补全 description）
+  const mergedDup = todayBucket.items.filter(i => i.series_id === '7750000000000000001');
+  assert.equal(mergedDup.length, 1);
+  assert.equal(mergedDup[0].play_count, 5000);
+  assert.equal(mergedDup[0].description, '来自官方日历的详细简介');
+  assert.equal(mergedDup[0].publish_time_text, '12/31 18:01');
+  // 验证 SSR 中仍标记预约的 7750000000000000002 被 landpage 融合为已上线且保留预约文案
+  const mergedSsrDup = todayBucket.items.filter(i => i.series_id === '7750000000000000002');
+  assert.equal(mergedSsrDup.length, 1);
+  assert.equal(mergedSsrDup[0].upcoming, false);
+  assert.equal(mergedSsrDup[0].reservation_text, '12万人预约');
+
+  // 验证官方未来日历与 SSR 远期日期均存在
+  const tomorrowBucket = cal.days.find(d => d.dateKey === '2027-01-01');
+  assert.equal(tomorrowBucket.count, 1);
+  assert.equal(tomorrowBucket.hasMore, true);
+  const farFutureBucket = cal.days.find(d => d.dateKey === '2027-01-15');
+  assert.equal(farFutureBucket.count, 1);
+  assert.equal(farFutureBucket.items[0].series_title, '远期大剧');
+
+  // 验证未来日期 loadMore 仅推进对应日期的官方预约日历，不重复刷 landpage
+  const landCountBefore = landHeadersSeen.length;
+  const moreFuture = await fetchNewDramaCalendar({
+    now,
+    loadMore: true,
+    targetDateKey: '2027-01-01',
+    identityRequest: mockIdentity,
+    request,
+    calendarRequest,
+    multiDetailLoader,
+  });
+  assert.equal(moreFuture.success, true);
+  assert.equal(landHeadersSeen.length, landCountBefore);
+  assert.equal(moreFuture.days.find(d => d.dateKey === '2027-01-01').count, 2);
+});
+
+test('fetchNewDramaCalendar fused mode degrades gracefully when either landpage or subscribe-list fails', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2026-12-31T10:15:00Z');
+
+  // 场景 1：全量 landpage 失败，平滑降级到官方 subscribe/list/v1
+  const subOnly = await fetchNewDramaCalendar({
+    now,
+    identityRequest: mockIdentity,
+    request: async () => { throw new Error('landpage blocked'); },
+    calendarRequest: async () => ({
+      code: 0,
+      data: {
+        calendar_schema: { date_list: ['20261231'], default_date: '20261231', current_date: '20261231' },
+        has_more: false,
+        next_offset: 1,
+        subscribe_items: [{
+          is_online: true,
+          item_id: '0',
+          subscribe_data: { series_id: '7780000000000000001', title: '官方日历兜底剧', episode_cnt: 30 },
+        }],
+      },
+    }),
+    multiDetailLoader: async () => new Map(),
+    ssrRequest: async () => ({ status: 500, data: '' }),
+  });
+  assert.equal(subOnly.success, true);
+  assert.equal(subOnly.partial, true);
+  assert.ok(subOnly.failedScopes.includes('released'));
+  assert.equal(subOnly.days[0].items[0].series_title, '官方日历兜底剧');
+
+  // 场景 2：官方 subscribe/list/v1 失败，保留全量 landpage + multi-detail
+  clearNewDramasCache();
+  const landOnly = await fetchNewDramaCalendar({
+    now,
+    identityRequest: mockIdentity,
+    request: async (signed) => {
+      const body = JSON.parse(signed.body.toString());
+      if (body.select_items.genre[0] === 'short_play' && body.select_items.sort[0] === 'online_time') {
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            video_data: [{ series_id: '7780000000000000002', title: '全量源兜底新剧', episode_cnt: 40 }],
+          },
+        };
+      }
+      return { code: 0, data: { has_more: false, video_data: [] } };
+    },
+    calendarRequest: async () => { throw new Error('subscribe list unavailable'); },
+    multiDetailLoader: async () => new Map([
+      ['7780000000000000002', { first_online_time: Date.parse('2026-12-31T10:10:00Z'), schedule_publish_time: 0 }],
+    ]),
+    ssrRequest: async () => ({ status: 500, data: '' }),
+  });
+  assert.equal(landOnly.success, true);
+  assert.equal(landOnly.partial, true);
+  assert.ok(landOnly.failedScopes.includes('upcoming'));
+  assert.equal(landOnly.days[0].items[0].series_title, '全量源兜底新剧');
+  assert.equal(landOnly.days[0].items[0].publish_time_text, '12/31 18:10');
+});

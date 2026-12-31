@@ -503,14 +503,19 @@ const METADATA_API_HOSTS = [
     'api5-normal-sinfonlinea.fqnovel.com',
     'api5-normal-lq.fqnovel.com',
 ];
-function signedMetadataRequest(apiPath, values = {}, payload = null, { host } = {}) {
+function signedMetadataRequest(apiPath, values = {}, payload = null, { host, identity } = {}) {
     if (!['/reading/distribution/category/landpage/v/', '/reading/bookapi/bookmall/cell/change/v',
         '/novel/player/album_detail/v1/', '/reading/bookapi/plan/v'].includes(apiPath)) {
         throw new Error('不支持的 App 目录接口');
     }
     const targetHost = host && METADATA_API_HOSTS.includes(host) ? host : 'api5-normal-sinfonlineb.fqnovel.com';
-    const device = apiPath === '/novel/player/album_detail/v1/'
-        ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice;
+    const hasValidIdentity = identity
+        && [identity.device_id, identity.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
+        && typeof identity.cdid === 'string' && /^[a-f0-9-]{36}$/i.test(identity.cdid);
+    const device = hasValidIdentity
+        ? { ...metadataDevice, iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid }
+        : (apiPath === '/novel/player/album_detail/v1/'
+            ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice);
     const body = payload === null ? null : Buffer.from(JSON.stringify(payload));
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     let query, url, requestTicket;
