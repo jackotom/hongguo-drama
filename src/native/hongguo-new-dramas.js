@@ -292,6 +292,7 @@ async function defaultMetadataRequest(signed, deadline) {
 async function fetchMultiDetailMap(seriesIds, {
   identityRequest = getPlaybackDevice,
   accountRequest = requestJson,
+  accountReadJson = null,
   timeoutMs = 6000,
   concurrency = MULTI_DETAIL_CONCURRENCY,
   stats = null,
@@ -313,39 +314,64 @@ async function fetchMultiDetailMap(seriesIds, {
   if (!uniqueIds.length) return map;
 
   const deadline = Date.now() + Math.max(1000, Number(timeoutMs) || 6000);
-  let identity;
+  let identity = null;
   try {
     identity = await identityRequest(accountRequest);
   } catch (err) {
-    if (track) {
-      track.failedChunks = chunks.length;
-      track.error ||= err;
+    if (typeof accountReadJson !== 'function') {
+      if (track) {
+        track.failedChunks = chunks.length;
+        track.error ||= err;
+      }
+      throw err;
     }
-    throw err;
   }
 
   let nextIdx = 0;
   const workerCount = Math.min(Math.max(1, Number(concurrency) || MULTI_DETAIL_CONCURRENCY), chunks.length);
   const runChunk = async (chunk) => {
-    const signed = signedAccountRequest(
-      MULTI_DETAIL_API,
-      { book_id: chunk.join(',') },
-      identity,
-      { host: MULTI_DETAIL_HOST },
-    );
-    const remaining = Math.max(500, deadline - Date.now());
-    const payload = await accountRequest(
-      signed.url,
-      {
-        method: 'GET',
-        headers: signed.headers,
-        preserveLargeIntegerFields: ['book_id', 'series_id'],
-      },
-      deadline,
-      AbortSignal.timeout(remaining),
-    );
-    if (!payload || typeof payload !== 'object' || (payload.code !== undefined && Number(payload.code) !== 0) || !Array.isArray(payload.data)) {
-      throw appError('App 详情元数据异常', 'APP_SCHEMA');
+    let payload = null;
+    let lastError = null;
+    if (identity) {
+      try {
+        const signed = signedAccountRequest(
+          MULTI_DETAIL_API,
+          { book_id: chunk.join(',') },
+          identity,
+          { host: MULTI_DETAIL_HOST },
+        );
+        const remaining = Math.max(500, deadline - Date.now());
+        payload = await accountRequest(
+          signed.url,
+          {
+            method: 'GET',
+            headers: signed.headers,
+            preserveLargeIntegerFields: ['book_id', 'series_id'],
+          },
+          deadline,
+          AbortSignal.timeout(remaining),
+        );
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    const isValidPayload = p => p && typeof p === 'object' && (p.code === undefined || Number(p.code) === 0) && Array.isArray(p.data);
+    if ((!isValidPayload(payload) || payload.data.length === 0) && typeof accountReadJson === 'function' && deadline - Date.now() > 400) {
+      try {
+        const acctPayload = await accountReadJson(
+          MULTI_DETAIL_API,
+          { book_id: chunk.join(',') },
+          { host: MULTI_DETAIL_HOST, deadline, preserveLargeIntegerFields: ['book_id', 'series_id'] },
+        );
+        if (isValidPayload(acctPayload) && (acctPayload.data.length > 0 || !isValidPayload(payload))) {
+          payload = acctPayload;
+        }
+      } catch (error) {
+        lastError ||= error;
+      }
+    }
+    if (!isValidPayload(payload)) {
+      throw lastError || appError('App 详情元数据异常', 'APP_SCHEMA');
     }
     for (const row of payload.data) {
       if (!row || typeof row !== 'object') continue;
@@ -1424,7 +1450,7 @@ async function searchUpcomingViaSuggest(keyword, {
   const kw = cleanTitle(keyword);
   const queryNorm = normalizeUpcomingTitle(kw);
   if (queryNorm.length < 2) return [];
-  const budget = Number(deadline) > 0 ? deadline : Date.now() + 3000;
+  const budget = Number(deadline) > 0 ? deadline : Date.now() + 4500;
   if (budget - Date.now() < 400) return [];
 
   const baseTitle = kw.replace(/(?:第?[一二三四五六七八九十百零两\d]+[季部]|season\s*\d+)$/i, '').trim();
@@ -1432,28 +1458,39 @@ async function searchUpcomingViaSuggest(keyword, {
   const queries = [kw];
   if (baseTitle && baseNorm.length >= 2 && baseNorm !== queryNorm) queries.push(baseTitle);
 
-  let identity = null;
-  try {
-    identity = await identityRequest(accountRequest);
-  } catch {
-    identity = null;
-  }
+  let identityPromise = null;
+  const loadIdentity = () => {
+    if (!identityPromise) {
+      identityPromise = Promise.resolve()
+        .then(() => identityRequest(accountRequest))
+        .catch(() => null);
+    }
+    return identityPromise;
+  };
 
   const fetchSuggest = async (q) => {
     const remaining = Math.max(400, budget - Date.now());
     if (typeof accountReadJson === 'function') {
       try {
-        const res = await accountReadJson(SUGGEST_API, { query: q, tab_type: '11' }, { host: MULTI_DETAIL_HOST, deadline: budget });
-        if (res && Number(res.code ?? 0) === 0 && res.data) return res;
+        const res = await accountReadJson(SUGGEST_API, { query: q, tab_type: '11' }, {
+          host: MULTI_DETAIL_HOST,
+          deadline: budget,
+          preserveLargeIntegerFields: ['keyword', 'series_id', 'book_id'],
+        });
+        if (res && Number(res.code ?? 0) === 0 && Array.isArray(res.data?.query_result_v2) && res.data.query_result_v2.length > 0) {
+          return res;
+        }
       } catch {}
     }
+    if (budget - Date.now() < 300) return null;
+    const identity = await loadIdentity();
     if (!identity) return null;
     const signed = signedAccountRequest(SUGGEST_API, { query: q, tab_type: '11' }, identity, { host: MULTI_DETAIL_HOST });
     return accountRequest(signed.url, {
       method: 'GET',
       headers: signed.headers,
       preserveLargeIntegerFields: ['keyword', 'series_id', 'book_id'],
-    }, budget, AbortSignal.timeout(remaining));
+    }, budget, AbortSignal.timeout(Math.max(400, budget - Date.now())));
   };
 
   const settled = await Promise.allSettled(queries.map(fetchSuggest));
@@ -1486,6 +1523,7 @@ async function searchUpcomingViaSuggest(keyword, {
       timeoutMs: Math.max(500, budget - Date.now()),
       identityRequest,
       accountRequest,
+      accountReadJson,
     });
   } catch {
     return [];

@@ -110,7 +110,8 @@ async function resolveShareLink(input, { httpRequest = defaultHeadRequest } = {}
 
 function parseSearchSuggestions(payload) {
   const data = payload?.data && typeof payload.data === 'object' ? payload.data : payload;
-  const rows = Array.isArray(data?.sug_list) ? data.sug_list
+  const rows = Array.isArray(data?.query_result_v2) && data.query_result_v2.length ? data.query_result_v2
+    : Array.isArray(data?.sug_list) ? data.sug_list
     : Array.isArray(data?.suggest_list) ? data.suggest_list
     : Array.isArray(data?.data_list) ? data.data_list
     : Array.isArray(data?.items) ? data.items : [];
@@ -119,15 +120,16 @@ function parseSearchSuggestions(payload) {
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const book = row.book_info || row.video_detail || row.series_info || row;
-    const seriesIdRaw = book.series_id_str || book.series_id || book.book_id_str || book.book_id || row.series_id || row.book_id || '';
+    const seriesIdRaw = book.series_id_str || book.series_id || book.book_id_str || book.book_id
+      || row.series_id || row.book_id || row.keyword || '';
     const seriesId = /^\d{6,30}$/.test(String(seriesIdRaw).trim()) ? String(seriesIdRaw).trim() : '';
-    const text = cleanText(row.content || row.word || row.query || book.series_title || book.book_name || book.title || '', 80);
+    const text = cleanText(row.name || row.content || row.word || row.query || book.series_title || book.book_name || book.title || '', 80);
     if (!text) continue;
     const key = `${seriesId}:${text}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const cover = normalizeCoverUrl(book.series_cover || book.thumb_url || book.cover || row.cover || '');
-    const subtitle = cleanText(row.sub_title || row.tag || book.category || book.tags_text || '', 60);
+    const cover = normalizeCoverUrl(row.pic_url || book.series_cover || book.thumb_url || book.cover || row.cover || '');
+    const subtitle = cleanText(row.sug_abstract || row.sub_title || row.tag || book.category || book.tags_text || '', 60);
     items.push({
       text,
       seriesId,
@@ -137,31 +139,52 @@ function parseSearchSuggestions(payload) {
     });
     if (items.length >= 12) break;
   }
+  if (!items.length && Array.isArray(data?.query_result)) {
+    for (const raw of data.query_result) {
+      const text = cleanText(raw, 80);
+      if (!text) continue;
+      const key = `:${text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ text, seriesId: '', cover: '', subtitle: '', kind: 'keyword' });
+      if (items.length >= 12) break;
+    }
+  }
   return items;
 }
 
 async function fetchSearchSuggest(keyword, {
   identityRequest = getPlaybackDevice,
   accountRequest = requestJson,
+  accountReadJson = null,
   signal,
 } = {}) {
   const q = cleanText(keyword, 60);
   if (!q) return { success: true, items: [] };
+  const params = { query: q, tab_type: '11' };
+  const preserveLargeIntegerFields = ['keyword', 'series_id', 'book_id', 'series_id_str', 'book_id_str'];
+  const deadline = Date.now() + 6000;
+  if (typeof accountReadJson === 'function') {
+    try {
+      const payload = await accountReadJson('/reading/bookapi/search/suggest/v', params, {
+        host: 'api5-normal-lq.fqnovel.com',
+        deadline,
+        signal,
+        preserveLargeIntegerFields,
+      });
+      const items = parseSearchSuggestions(payload);
+      if (items.length) return { success: true, items };
+    } catch {
+      // 账号会话不可用时静默回退匿名设备联想。
+    }
+  }
   const identity = await identityRequest(accountRequest, { signal });
-  const signed = signedAccountRequest('/reading/bookapi/search/suggest/v', {
-    search_source: '1',
-    tab_name: 'feed',
-    bookstore_tab: '16',
-    bookshelf_search_plan: '4',
-    need_preload: 'true',
-    count: '10',
-    q,
-  }, identity, { host: 'api5-normal-lq.fqnovel.com' });
+  const signed = signedAccountRequest('/reading/bookapi/search/suggest/v', params, identity, { host: 'api5-normal-lq.fqnovel.com' });
   const payload = await accountRequest(signed.url, {
     method: 'GET',
     headers: signed.headers,
-    preserveLargeIntegerFields: ['series_id', 'book_id', 'series_id_str', 'book_id_str'],
-  }, Date.now() + 6000, signal);
+    preserveLargeIntegerFields,
+  }, deadline, signal);
   return { success: true, items: parseSearchSuggestions(payload) };
 }
 

@@ -404,22 +404,21 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
 async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, expandSeasons = null, supplementUpcoming = null } = {}) {
   const kw = String(keyword || '').trim();
   if (!kw || kw.length > 200) return { success: false, results: [], error: '请输入 1 至 200 字的搜索词' };
-  const primary = await search(kw, { fuzzy: true, deadline });
-  if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
-  const results = [...(primary.results || [])], parsed = seasonTitle(kw);
+  const parsed = seasonTitle(kw);
   const kwNorm = normalizeTitle(kw);
-  const preHasExact = results.some(item => normalizeTitle(item?.series_title) === kwNorm);
-  const preHasUpcoming = results.some(item => item?.upcoming === true);
-  // 将同系列季度扩展与未上线预告补搜并行发出，缩短整体搜索等待时间。
-  const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2 && (!preHasUpcoming || (parsed.explicit && !preHasExact)))
+  // 与主搜同步启动未上线预告补搜，既放宽跨海往返预算又不增加主搜之后的串行等待。
+  const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2)
     ? (() => {
-        const upBudget = deadline ? Math.min(deadline, Date.now() + 2800) : Date.now() + 2800;
+        const upBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
         if (upBudget - Date.now() < 400) return Promise.resolve([]);
         return Promise.resolve()
           .then(() => supplementUpcoming(kw, { deadline: upBudget }))
           .catch(() => []);
       })()
     : null;
+  const primary = await search(kw, { fuzzy: true, deadline });
+  if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
+  const results = [...(primary.results || [])];
 
   const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline);
   if (expandedItems.length) results.push(...expandedItems);

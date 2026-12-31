@@ -790,3 +790,51 @@ test('fetchNewDramaReservations falls back to accountReadJson when anonymous end
   assert.equal(accountCalled, 1);
   assert.equal(res.items[0].series_title, '账号会话预约剧');
 });
+
+test('searchUpcomingViaSuggest falls back from empty accountReadJson shell and passes accountReadJson to fetchMultiDetailMap', async () => {
+  const { searchUpcomingViaSuggest } = require('./hongguo-new-dramas');
+  let suggestAccountCalls = 0;
+  let detailAccountCalls = 0;
+  const items = await searchUpcomingViaSuggest('公路求生榜一第五季', {
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    accountReadJson: async (apiPath) => {
+      if (apiPath === '/reading/bookapi/search/suggest/v') {
+        suggestAccountCalls += 1;
+        return { code: 0, data: {} };
+      }
+      if (apiPath === '/reading/bookapi/multi-detail/v1/') {
+        detailAccountCalls += 1;
+        return {
+          code: 0,
+          data: [{
+            book_id: '7718788359488818238',
+            book_name: '公路求生榜一第五季',
+            chapter_number: 0,
+            schedule_publish_time: { '8662': String(Math.floor(Date.UTC(2027, 0, 8, 16, 0, 0) / 1000)) },
+          }],
+        };
+      }
+      return null;
+    },
+    accountRequest: async (url) => {
+      if (url.includes('/search/suggest/v')) {
+        return {
+          code: 0,
+          data: {
+            query_result_v2: [{ name: '公路求生榜一第五季', keyword: '7718788359488818238' }],
+          },
+        };
+      }
+      throw new Error('anonymous multi-detail blocked');
+    },
+  });
+  assert.ok(suggestAccountCalls >= 1);
+  assert.equal(detailAccountCalls, 1);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].series_id, '7718788359488818238');
+  assert.equal(items[0].schedule_text, '预计1月9日上线');
+});

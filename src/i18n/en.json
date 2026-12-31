@@ -3980,5 +3980,7 @@
   "已取消按季批量下载": "Batch season download cancelled",
   "已成功将 {0} 季共 {1} 集提交至下载队列！点击上方按钮跳转至“下载管理”查看实时进度。": "Queued {0} seasons ({1} episodes) for download! Click above to view progress in Download Manager.",
   "按季批量下载失败：{0}": "Batch season download failed: {0}",
-  "所选季均暂无可下载分集": "None of the selected seasons have downloadable episodes yet"
+  "所选季均暂无可下载分集": "None of the selected seasons have downloadable episodes yet",
+  "已将 {0} 季共 {1} 集加入下载队列，可在“下载管理”查看进度": "Queued {0} seasons ({1} episodes) for download. Check progress in Download Manager.",
+  "所选季的可下载集数均已完成或已在下载队列中": "All downloadable episodes in the selected seasons are already downloaded or queued"
 }

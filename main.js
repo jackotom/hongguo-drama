@@ -2478,45 +2478,57 @@ async function searchAtSourcePage(keyword, options = {}) {
       }
     }
     let appSupplement = 0;
-    if (!appEnabled && options?.appSearch !== false && options?.fuzzy !== false
-      && !hasTitleMatch(results) && Date.now() >= appSearchCooldownUntil) {
-      const appDeadline = Math.min(deadline || Date.now() + 8000, Date.now() + 8000);
-      if (appDeadline - Date.now() < 1000) {
+    const needsAppSupplement = !appEnabled && options?.appSearch !== false && options?.fuzzy !== false
+      && !hasTitleMatch(results) && Date.now() >= appSearchCooldownUntil;
+    // 官网没有精确标题匹配（常见于当天刚上线、搜索索引未同步），用 App 上新列表补搜。
+    // 当官网无标题匹配时，App 补搜与上新补搜并行发出，避免串行叠加超时。
+    const needsNewRelease = options?.fuzzy !== false && searchQuery.length >= 2 && !hasExactTitleMatch(results);
+
+    const runAppSupplement = async () => {
+      if (!needsAppSupplement) return [];
+      const appDeadline = Math.min(deadline || Date.now() + 4500, Date.now() + 4500);
+      if (appDeadline - Date.now() < 900) {
         appFallbackError = '搜索时间预算已用完';
-      } else try {
+        return [];
+      }
+      try {
         const app = await require('./src/native/hongguo-app-search').searchApp(keyword, { page: 1, deadline: appDeadline });
         appSearchCooldownUntil = 0;
-        const merged = new Map(results.map(item => [String(item.series_id), item]));
-        for (const item of app.results) {
-          if (!hasTitleMatch([item])) continue;
-          const id = String(item.series_id);
-          if (!merged.has(id)) merged.set(id, { ...item, app_search: true });
-          appSupplement++;
-        }
-        results = [...merged.values()];
-        if (!appSupplement) appFallbackError = 'App 搜索没有标题匹配';
+        const matched = app.results.filter(item => hasTitleMatch([item]));
+        if (!matched.length) appFallbackError = 'App 搜索没有标题匹配';
+        return matched;
       } catch (error) {
         appSearchCooldownUntil = Date.now() + APP_SEARCH_COOLDOWN_MS;
         appFallbackError = error?.message || 'App 搜索不可用';
         console.warn('[Search] 官网无标题匹配后的 App 补充搜索失败:', appFallbackError);
+        return [];
       }
-    }
-    // 官网没有标题匹配（常见于当天刚上线、搜索索引未同步），用 App 上新列表补搜。
-    // 短剧名还要排除“老剧名包含新剧名”的遮蔽，例如搜「接班」只返回《接班人的考题》。
-    // Any non-exact result can be an older title that merely contains the query.
-    // For longer titles, a "contains" match previously suppressed the new-release
-    // lookup even when the exact new drama existed.
-    const needsNewRelease = searchQuery.length >= 2 && !hasExactTitleMatch(results);
-    let newRelease = { results: [], checked: false, error: '' };
-    if (options?.fuzzy !== false && needsNewRelease) {
-      // When the website already has usable results, give the App supplement a
-      // short additive budget instead of blocking the whole search for 8 seconds.
+    };
+
+    const runNewReleaseSupplement = async () => {
+      if (!needsNewRelease) return { results: [], checked: false, error: '' };
+      // 官网已有标题命中时仅给较短机会性预算（缓存命中 0ms），避免搜系列/老剧每次串行卡满 2.5s。
+      const additiveBudgetMs = hasTitleMatch(results) ? 1500 : 2500;
       const supplementDeadline = results.length
-        ? Math.min(deadline || Date.now() + 2500, Date.now() + 2500)
+        ? Math.min(deadline || Date.now() + additiveBudgetMs, Date.now() + additiveBudgetMs)
         : deadline;
-      newRelease = await searchNewReleasesForSearch(keyword, { deadline: supplementDeadline });
-      if (newRelease.results.length) results = mergeNewReleases(results, newRelease.results);
+      return searchNewReleasesForSearch(keyword, { deadline: supplementDeadline });
+    };
+
+    const [appMatched, newRelease] = await Promise.all([
+      runAppSupplement(),
+      runNewReleaseSupplement(),
+    ]);
+    if (appMatched.length) {
+      const merged = new Map(results.map(item => [String(item.series_id), item]));
+      for (const item of appMatched) {
+        const id = String(item.series_id);
+        if (!merged.has(id)) merged.set(id, { ...item, app_search: true });
+        appSupplement++;
+      }
+      results = [...merged.values()];
     }
+    if (newRelease.results.length) results = mergeNewReleases(results, newRelease.results);
     const relaxedQuery = attempted.join('、');
     const meta = {
       total: response.total,
@@ -8227,8 +8239,14 @@ ipcMain.handle('save-video-screenshot', async (_event, payload) => {
 });
 ipcMain.handle('hide-to-tray', () => desktopUx.hideToTray());
 ipcMain.handle('search-suggest', async (_event, keyword) => {
-  try { return await fetchSearchSuggest(keyword); }
-  catch { return { success: true, items: [] }; }
+  try {
+    const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
+      ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
+      : null;
+    return await fetchSearchSuggest(keyword, { accountReadJson });
+  } catch {
+    return { success: true, items: [] };
+  }
 });
 ipcMain.handle('resolve-share-link', async (_event, text) => {
   try { return await resolveShareLink(text); }

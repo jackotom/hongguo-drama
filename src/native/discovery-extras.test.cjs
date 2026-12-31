@@ -60,6 +60,30 @@ test('parseSearchSuggestions extracts drama and keyword suggestions cleanly', ()
   assert.equal(items[0].text, '甜宠短剧');
   assert.equal(items[1].kind, 'keyword');
   assert.equal(items[1].text, '甜宠合集');
+
+  const v2Items = parseSearchSuggestions({
+    data: {
+      query_result_v2: [
+        { name: '公路求生榜一第五季', keyword: '7718788359488818238', pic_url: 'https://p6-novel.byteimg.com/cover.jpg', sug_abstract: '第5季·奇幻' },
+        { name: '公路求生第6季', keyword: '10_92e8fe64' },
+      ],
+    },
+  });
+  assert.equal(v2Items.length, 2);
+  assert.equal(v2Items[0].kind, 'series');
+  assert.equal(v2Items[0].seriesId, '7718788359488818238');
+  assert.equal(v2Items[0].text, '公路求生榜一第五季');
+  assert.equal(v2Items[0].subtitle, '第5季·奇幻');
+  assert.equal(v2Items[1].kind, 'keyword');
+  assert.equal(v2Items[1].seriesId, '');
+
+  const fallbackKeywords = parseSearchSuggestions({
+    data: { query_result: ['公路求生榜一', '公路求生榜一第五季'] },
+  });
+  assert.deepEqual(fallbackKeywords.map(x => [x.kind, x.text]), [
+    ['keyword', '公路求生榜一'],
+    ['keyword', '公路求生榜一第五季'],
+  ]);
 });
 
 test('generateShareLink returns official short URL when available and falls back safely', async () => {

@@ -160,6 +160,17 @@
   border-radius: 0;
   background: transparent;
 }
+.season-switcher-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.season-switcher-section-meta {
+  min-width: 0;
+}
 .season-switcher-heading {
   margin: 0 0 6px;
   font-size: 17px;
@@ -167,12 +178,15 @@
   color: var(--text-primary);
 }
 .season-switcher-desc {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
 .season-switcher-section .season-switcher-list {
   gap: 10px;
+}
+.season-switcher-section .season-batch-panel {
+  margin-top: 12px;
 }
 .season-pill.season-pill-btn {
   padding: 8px 14px;

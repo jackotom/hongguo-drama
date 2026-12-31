@@ -131,13 +131,26 @@ export default function SeasonSwitcher({
   return (
     <section className={`season-switcher ${isSection ? 'season-switcher-section' : ''}`} aria-label={t("同系列多季切换")}>
       {isSection ? (
-        <>
-          <h3 className="season-switcher-heading">{t("多季切换")}</h3>
-          <p className="season-switcher-desc">
-            {t(hintText, [state.items.length])}
-            {state.loading ? ` · ${t("补充查找中…")}` : ''}
-          </p>
-        </>
+        <div className="season-switcher-section-head">
+          <div className="season-switcher-section-meta">
+            <h3 className="season-switcher-heading">{t("多季切换")}</h3>
+            <p className="season-switcher-desc">
+              {t(hintText, [state.items.length])}
+              {state.loading ? ` · ${t("补充查找中…")}` : ''}
+            </p>
+          </div>
+          {canBatchDownload && (
+            <button
+              type="button"
+              className={`btn-chip season-batch-toggle ${batchOpen ? 'btn-chip-primary' : ''}`}
+              aria-expanded={batchOpen}
+              disabled={!!switchingId}
+              onClick={openBatchPanel}
+            >
+              {t(batchOpen ? '收起按季批量下载' : '按季批量下载')}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="season-switcher-header">
           <span className="season-switcher-title">{t("多季切换")}</span>

@@ -3980,5 +3980,7 @@
   "已取消按季批量下载": "Đã hủy tải hàng loạt theo phần",
   "已成功将 {0} 季共 {1} 集提交至下载队列！点击上方按钮跳转至“下载管理”查看实时进度。": "Đã thêm {0} phần ({1} tập) vào hàng đợi tải! Nhấn nút phía trên để mở Quản lý tải xuống.",
   "按季批量下载失败：{0}": "Tải hàng loạt theo phần thất bại: {0}",
-  "所选季均暂无可下载分集": "Các phần đã chọn hiện chưa có tập nào có thể tải"
+  "所选季均暂无可下载分集": "Các phần đã chọn hiện chưa có tập nào có thể tải",
+  "已将 {0} 季共 {1} 集加入下载队列，可在“下载管理”查看进度": "Đã thêm {0} phần ({1} tập) vào hàng đợi tải. Xem tiến độ trong Quản lý tải xuống.",
+  "所选季的可下载集数均已完成或已在下载队列中": "Tất cả tập khả dụng trong các phần đã chọn đã tải xong hoặc đang trong hàng đợi"
 }
