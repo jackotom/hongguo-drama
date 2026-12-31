@@ -477,7 +477,7 @@ function HongguoDownload({ onNavigate, active = true }) {
           queuedSeasons += 1;
           queuedEpisodes += Number(batchRes.count ?? episodes.length) || episodes.length;
         } catch (err) {
-          failedTitles.push(`${title}（${err?.message || '失败'}）`);
+          failedTitles.push(`${title}（${t(err?.message || '失败')}）`);
         }
       }
       if (runId !== seasonBatchRunId.current) return;

@@ -607,5 +607,9 @@
   "便携版所在磁盘空间不足（{0}），请清理空间后重试，或查看程序目录 {1}。": "Not enough space on the portable app's disk ({0}). Free some space and retry, or see {1} in the app folder.",
   "便携版目录路径过长（{0}），请移到较短路径（如 {1}）后重试，或查看程序目录 {2}。": "The portable app folder path is too long ({0}). Move it to a shorter path (such as {1}) and retry, or see {2} in the app folder.",
   "便携版安装准备受阻，目录权限不足或文件被安全软件临时占用（{0}），当前版本仍可使用，请放行后重试或查看程序目录 {1}。": "Preparing the portable install was blocked: missing folder permissions, or security software is holding a file ({0}). The current version still works. Allow it and retry, or see {1} in the app folder.",
-  "无法启动便携版替换脚本（{0}），当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Cannot start the portable replacement script ({0}). The current version still works. Retry, or update manually from the release page (details in {1} in the app folder)."
+  "无法启动便携版替换脚本（{0}），当前版本仍可使用，请重试或前往发布页手动更新（详情见程序目录 {1}）。": "Cannot start the portable replacement script ({0}). The current version still works. Retry, or update manually from the release page (details in {1} in the app folder).",
+  "官网预约榜返回 HTTP {0}": "The official reservation ranking returned HTTP {0}",
+  "预计{0}月上线": "Expected in month {0}",
+  "预计{0}天内上架": "Expected within {0} days",
+  "预计{0}周内上架": "Expected within {0} week(s)"
 }

@@ -2826,7 +2826,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
             alreadyReadySeasons += 1;
           }
         } catch (err) {
-          failedTitles.push(`${title}（${err?.message || '失败'}）`);
+          failedTitles.push(`${title}（${t(err?.message || '失败')}）`);
         }
       }
       if (runId !== seasonBatchRunId.current || !mountedRef.current) return;
