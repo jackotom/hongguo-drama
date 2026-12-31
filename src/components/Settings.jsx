@@ -754,7 +754,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           )}
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播完本季自动检索下一季")} checked={settings.auto_next_season !== false} disabled={instantSwitchSaving.auto_next_season} onChange={event => toggleInstantSwitch('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("播完本季自动检索下一季")}<em>{t("开启连播并看完最后一集时，自动检索同名续作并在播放区提示一键连看。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.auto_delete_watched === true} onChange={event => update('auto_delete_watched', event.target.checked)} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后删除该集已下载的视频、在线播放缓存和转码缓存。下载文件会永久删除；需要时可重新下载。保存后生效。")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled === true} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled !== false} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
         </div>
         {window.electronAPI.platform !== 'android' && window.electronAPI?.setMousePassthroughKey && (
           <div className="settings-group">

@@ -838,3 +838,308 @@ test('searchUpcomingViaSuggest falls back from empty accountReadJson shell and p
   assert.equal(items[0].series_id, '7718788359488818238');
   assert.equal(items[0].schedule_text, '预计1月9日上线');
 });
+
+test('fetchNewDramaCalendar uses /reading/user/subscribe/list/v1/ schema, omits initial subscribe_offset, and paginates down_has_more', async () => {
+  clearNewDramasCache();
+  const { fetchSubscribeCalendarPage } = require('./hongguo-new-dramas');
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const calls = [];
+  const calendarRequest = async (signed) => {
+    const u = new URL(signed.url);
+    assert.equal(u.host, 'api5-normal-lq.fqnovel.com');
+    assert.equal(u.pathname, '/reading/user/subscribe/list/v1/');
+    assert.equal(signed.headers['x-tt-store-region'], 'cn');
+    assert.equal(signed.headers['x-tt-store-region-src'], 'did');
+    assert.equal(signed.headers['passport-sdk-version'], '6031190');
+    const q = Object.fromEntries(u.searchParams.entries());
+    calls.push({
+      tab_type: q.tab_type,
+      tab_style: q.tab_style,
+      active_panel: q.active_panel,
+      gender_type: q.gender_type,
+      need_calendar_schema: q.need_calendar_schema,
+      offset: q.offset,
+      subscribe_offset: q.subscribe_offset,
+      target_date: q.target_date,
+    });
+
+    if (!q.target_date || q.target_date === '20261231') {
+      if (q.offset === '0') {
+        return {
+          code: 0,
+          data: {
+            calendar_schema: {
+              date_list: ['20261230', '20261231', '20270101'],
+              default_date: '20261231',
+              current_date: '20261231',
+            },
+            has_more: false,
+            next_offset: 15,
+            session_id: 'cal-sess-1',
+            calendar_loc_info: { subscribe_offset: 10, down_has_more: true },
+            subscribe_items: [{
+              is_online: true,
+              item_id: '0',
+              categories: ['爱情', '都市'],
+              rec_tags: [{ content: '379万热度' }],
+              subscribe_data: {
+                series_id: '7723939994166889496',
+                title: '偏要心动',
+                cover: 'https://p3-reading-sign.fqnovelpic.com/novel-pic/abc~tplv-test:600:0.heic?x=1',
+                episode_cnt: 77,
+                play_cnt: 981,
+                video_desc: '今日已上线简介',
+                content_type: 1,
+              },
+            }],
+          },
+        };
+      }
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 15,
+          session_id: 'cal-sess-1',
+          calendar_loc_info: { subscribe_offset: 20, down_has_more: false },
+          subscribe_items: [{
+            is_online: false,
+            item_id: '7723939994166889500',
+            name: '今日晚间待上线剧',
+            cover: 'https://example.com/up.jpg',
+            sub_info: '预计12月31日上线',
+            expected_rec_text: '25.5万人预约',
+            schedule_publish_time: Math.floor(Date.UTC(2026, 11, 31, 12, 0, 0) / 1000),
+            has_subscribed: true,
+            categories: ['悬疑'],
+          }],
+        },
+      };
+    }
+    if (q.target_date === '20261230') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 1,
+          subscribe_items: [{
+            is_online: true,
+            item_id: '0',
+            subscribe_data: { series_id: '7723939994166889400', title: '昨日已上线剧', episode_cnt: 60 },
+          }],
+        },
+      };
+    }
+    return {
+      code: 0,
+      data: {
+        has_more: false,
+        next_offset: 1,
+        subscribe_items: [{
+          is_online: false,
+          item_id: '7697948393020083262',
+          name: '皇牌特工',
+          sub_info: '预计1月1日上线',
+          expected_rec_text: '15.3万人预约',
+          schedule_publish_time: Math.floor(Date.UTC(2026, 11, 31, 16, 10, 0) / 1000),
+          categories: ['都市'],
+        }],
+      },
+    };
+  };
+
+  // Direct helper test: initial page omits subscribe_offset
+  const page1 = await fetchSubscribeCalendarPage({ identityRequest: mockIdentity, calendarRequest });
+  assert.equal(calls[0].tab_type, '5');
+  assert.equal(calls[0].tab_style, '2');
+  assert.equal(calls[0].active_panel, '6');
+  assert.equal(calls[0].gender_type, '2');
+  assert.equal(calls[0].need_calendar_schema, 'true');
+  assert.equal(calls[0].subscribe_offset, undefined, 'initial request must omit subscribe_offset');
+  assert.equal(page1.hasMore, true, 'down_has_more=true with subscribe_offset=10 must keep hasMore true');
+  assert.equal(page1.subscribeOffset, 10);
+  assert.equal(page1.items[0].cover, 'https://p3-novel.byteimg.com/novel-pic/abc~tplv-shrink:640:0.image');
+
+  // Full fetchNewDramaCalendar + loadMore
+  calls.length = 0;
+  const cal = await fetchNewDramaCalendar({
+    now: Date.parse('2026-12-31T04:00:00Z'),
+    identityRequest: mockIdentity,
+    calendarRequest,
+  });
+  assert.equal(cal.success, true);
+  assert.equal(cal.calendarSource, 'subscribe-list');
+  assert.equal(cal.todayKey, '2026-12-31');
+  assert.deepEqual(cal.days.map(d => [d.dateKey, d.count]), [
+    ['2026-12-30', 1],
+    ['2026-12-31', 1],
+    ['2027-01-01', 1],
+  ]);
+  assert.equal(cal.days[1].items[0].series_title, '偏要心动');
+  assert.equal(cal.days[1].items[0].upcoming, false);
+  assert.equal(cal.days[2].items[0].series_title, '皇牌特工');
+  assert.equal(cal.days[2].items[0].upcoming, true);
+  assert.equal(cal.days[2].items[0].reservation_text, '15.3万人预约');
+  assert.equal(cal.hasMore, true);
+
+  const more = await fetchNewDramaCalendar({
+    now: Date.parse('2026-12-31T04:00:00Z'),
+    loadMore: true,
+    targetDateKey: '2026-12-31',
+    identityRequest: mockIdentity,
+    calendarRequest,
+  });
+  assert.equal(more.success, true);
+  assert.equal(more.days[1].count, 2);
+  assert.ok(more.days[1].items.some(i => i.series_id === '7723939994166889500' && i.upcoming && i.reserved));
+  assert.equal(more.hasMore, false);
+  const lastCall = calls[calls.length - 1];
+  assert.equal(lastCall.target_date, '20261231');
+  assert.equal(lastCall.subscribe_offset, '10');
+});
+
+test('parseWebReservationRankHtml and fetchNewDramaReservations parse _ROUTER_DATA, filter reservationOnly, paginate and support categories', async () => {
+  clearNewDramasCache();
+  const { parseWebReservationRankHtml } = require('./hongguo-new-dramas');
+  const makeHtml = (pageNum, totalPages, rankList) => `
+    <!doctype html><html><head></head><body><script>
+      window._ROUTER_DATA = ${JSON.stringify({
+        loaderData: {
+          rankPage: {
+            content: {
+              isSuccess: true,
+              pagination: { pageNum, totalPages },
+              rankList,
+            },
+          },
+        },
+      })};
+    </script></body></html>`;
+
+  const page1Html = makeHtml(1, 2, [
+    {
+      id: '7720663010133412888',
+      seriesId: '7720663010133412888',
+      rank: 1,
+      title: '持械入宋：第十三季',
+      cover: 'https://p3-reading-sign.fqnovelpic.com/novel-pic/xyz~tplv-a:400:0.heic?sig=1',
+      reservationOnly: true,
+      primaryMetricText: '2449万期待',
+      favoriteText: '427收藏',
+      subscribeText: '554.3万人预约',
+      expectedPublishText: '预计1月15日上线',
+      tags: ['AI剧', '古代'],
+      description: '简介A',
+    },
+    {
+      id: '7718788359488818238',
+      seriesId: '7718788359488818238',
+      rank: 2,
+      title: '公路求生榜一第五季',
+      cover: 'https://example.com/s5.jpg',
+      reservationOnly: true,
+      primaryMetricText: '1366.7万期待',
+      subscribeText: '631.9万人预约',
+      expectedPublishText: '预计1月9日上线',
+      tags: ['漫剧', '奇幻'],
+      description: '简介B',
+    },
+    {
+      id: '7799999999999999999',
+      seriesId: '7799999999999999999',
+      rank: 3,
+      title: '非预约已上线剧应被过滤',
+      reservationOnly: false,
+      tags: ['真人剧'],
+    },
+  ]);
+  const page2Html = makeHtml(2, 2, [
+    {
+      id: '7720000000000000003',
+      seriesId: '7720000000000000003',
+      rank: 21,
+      title: '真人预约新剧',
+      cover: 'https://example.com/human.jpg',
+      reservationOnly: true,
+      subscribeText: '88万人预约',
+      expectedPublishText: '预计1月20日上线',
+      tags: ['真人剧', '都市'],
+      description: '简介C',
+    },
+  ]);
+
+  const parsed1 = parseWebReservationRankHtml(page1Html, { page: 1 });
+  assert.equal(parsed1.items.length, 2, 'must filter out reservationOnly !== true');
+  assert.equal(parsed1.hasMore, true);
+  assert.equal(parsed1.totalPages, 2);
+  assert.equal(parsed1.items[0].series_id, '7720663010133412888');
+  assert.equal(parsed1.items[0].reservation_id, '7720663010133412888');
+  assert.equal(parsed1.items[0].schedule_text, '预计1月15日上线');
+  assert.equal(parsed1.items[0].reservation_text, '554.3万人预约');
+  assert.equal(parsed1.items[0].favorite_count, 427);
+  assert.equal(parsed1.items[0].cover, 'https://p3-novel.byteimg.com/novel-pic/xyz~tplv-shrink:640:0.image');
+
+  const requestedUrls = [];
+  const ssrRequest = async (url) => {
+    requestedUrls.push(url);
+    if (url.includes('page=2')) return { status: 200, data: page2Html };
+    return { status: 200, data: page1Html };
+  };
+
+  const allP1 = await fetchNewDramaReservations({ category: 'all', page: 1, ssrRequest, fallbackEnabled: false });
+  assert.equal(allP1.success, true);
+  assert.equal(allP1.channel, 'web-ssr');
+  assert.equal(allP1.items.length, 2);
+  assert.equal(allP1.hasMore, true);
+  assert.equal(requestedUrls[0], 'https://hongguoduanju.com/rank/subscribe-drama');
+
+  const allP2 = await fetchNewDramaReservations({ category: 'all', page: 2, ssrRequest, fallbackEnabled: false });
+  assert.equal(allP2.success, true);
+  assert.equal(allP2.items.length, 1);
+  assert.equal(allP2.hasMore, false);
+  assert.equal(requestedUrls[1], 'https://hongguoduanju.com/rank/subscribe-drama?page=2');
+
+  const comicP1 = await fetchNewDramaReservations({ category: 'comic', page: 1, ssrRequest, fallbackEnabled: false });
+  assert.equal(comicP1.success, true);
+  assert.equal(comicP1.items.length, 1);
+  assert.equal(comicP1.items[0].series_title, '公路求生榜一第五季');
+  assert.equal(comicP1.items[0].rank, 1);
+
+  const humanP1 = await fetchNewDramaReservations({ category: 'human', page: 1, ssrRequest, fallbackEnabled: false });
+  assert.equal(humanP1.success, true);
+  assert.equal(humanP1.items.length, 1);
+  assert.equal(humanP1.items[0].series_title, '真人预约新剧');
+
+  // Verify SSR search pool finds upcoming season cleanly
+  const foundUpcoming = await searchUpcomingReservations('公路求生榜一第五季', {
+    useCache: false,
+    suggestFallback: false,
+    ssrRequest,
+  });
+  assert.equal(foundUpcoming.length, 1);
+  assert.equal(foundUpcoming[0].series_id, '7718788359488818238');
+
+  // Verify graceful fallback to App channel when SSR fails
+  clearNewDramasCache();
+  const fallbackRes = await fetchNewDramaReservations({
+    category: 'all',
+    page: 1,
+    fallbackEnabled: true,
+    ssrRequest: async () => ({ status: 404, data: 'not found' }),
+    request: async () => ({
+      code: 0,
+      data: {
+        cell_view: {
+          has_more: false,
+          cell_data: [{ video_data: [{ series_id: '7890000000000000777', title: 'App兜底预约剧', episode_cnt: 0 }] }],
+        },
+      },
+    }),
+  });
+  assert.equal(fallbackRes.success, true);
+  assert.equal(fallbackRes.items[0].series_title, 'App兜底预约剧');
+});

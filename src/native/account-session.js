@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { signedAccountRequest, requestJson } = require('./app-source');
+const { signedAccountRequest, extractCookieStoreRegion, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { isPublicMediaUrl } = require('./web-media-guard');
 const { boundedSignal, withAbort } = require('./request-signal');
@@ -798,10 +798,12 @@ function createAccountService({
       if (Number.isFinite(requestOptions.deadline) && now() >= requestOptions.deadline) {
         throw lastError || Object.assign(new Error('红果账号请求超时，请稍后重试'), { code: 'ETIMEDOUT' });
       }
+      const storeRegion = extractCookieStoreRegion(targetCredentials.cookie);
       const signed = signedAccountRequest(apiPath, params, identity, {
         ...(hasPayload ? { payload: requestOptions.payload } : {}),
         ...(requestOptions.gzip ? { gzip: true } : {}),
         ...(requestOptions.extraHeaders ? { extraHeaders: requestOptions.extraHeaders } : {}),
+        storeRegion,
         host: hosts[index],
       });
       const csrfMatch = /(?:^|;\s*)passport_csrf_token=([^;\s]+)/.exec(String(targetCredentials.cookie || ''));

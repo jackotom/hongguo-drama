@@ -37,7 +37,7 @@ function fixture({ failId = '', now = Date.now(), remoteSeries = [], seasons = [
   }, ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
     protocol: { registerSchemesAsPrivileged() {} } };
   const store = {
-    getSettings: () => ({ watch_updates_enabled: true, watch_sequels_enabled: true, watch_notifications_enabled: notify }),
+    getSettings: () => ({ watch_updates_enabled: true, watch_sequels_enabled: true, watch_notifications_enabled: notify, search_app_enabled: false }),
     getPlayback: () => structuredClone(playback),
     savePlayback: next => { Object.keys(playback).forEach(key => delete playback[key]); Object.assign(playback, structuredClone(next)); },
     updatePlayback: updater => {
@@ -67,6 +67,8 @@ function fixture({ failId = '', now = Date.now(), remoteSeries = [], seasons = [
   const overrides = {
     electron, './src/store': store, './src/native/hongguo': hongguo,
     './src/native/hongguo-search': hongguoSearch,
+    './src/native/hongguo-app-search': { searchApp: async () => ({ success: true, results: [], hasMore: false }) },
+    './src/native/hongguo-app-new': { searchNewReleasesDetailed: async () => ({ results: [], partial: false }) },
     './src/native/xifan': { search: async () => ({ success: true, results: [] }) },
     './src/native/hema': { search: async () => ({ success: true, results: [] }) },
   };

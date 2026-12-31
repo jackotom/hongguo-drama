@@ -7,6 +7,7 @@
  * - fetchNewDramaCalendar: 上新日历（近期已上线 + 待上线排期，按北京时间分桶）
  * - fetchNewDramaReservations: 新剧预约榜（全部/真人剧/漫剧/AI剧，分页）
  */
+const axios = require('axios');
 const { signedMetadataRequest, signedAccountRequest, signedV5ReadRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { cleanTitle, appCover } = require('./hongguo-app-search');
@@ -15,6 +16,16 @@ const { normalizeCoverUrl } = require('./cover-url');
 const catalogCover = value => normalizeCoverUrl(value) || appCover(value);
 
 const SITE = 'https://hongguoduanju.com';
+const SUBSCRIBE_LIST_API = '/reading/user/subscribe/list/v1/';
+const SUBSCRIBE_CALENDAR_HOST = 'api5-normal-lq.fqnovel.com';
+const WEB_SUBSCRIBE_RANK_PATH = '/rank/subscribe-drama';
+const WEB_SUBSCRIBE_RANK_UA = 'Googlebot';
+const WEB_RANK_MAX_BYTES = 12 * 1024 * 1024;
+const WEB_RANK_TOTAL_TIMEOUT_MS = 12000;
+const WEB_RANK_ATTEMPT_TIMEOUT_MS = 6000;
+const WEB_RANK_PAGE_SIZE = 20;
+const WEB_RANK_MAX_CATEGORY_PAGES = 5;
+const CALENDAR_CONCURRENCY = 8;
 const CATEGORY_API = '/reading/distribution/category/landpage/v/';
 const RANK_API = '/reading/bookapi/bookmall/cell/change/v';
 const MULTI_DETAIL_API = '/reading/bookapi/multi-detail/v1/';
@@ -29,6 +40,11 @@ const MULTI_DETAIL_BATCH_SIZE = 80;
 const MULTI_DETAIL_CONCURRENCY = 8;
 const MAX_SESSIONS = 24;
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEB_RANK_CATEGORY_TAGS = {
+  human: ['真人剧'],
+  comic: ['漫剧'],
+  ai: ['AI剧'],
+};
 
 const CALENDAR_SOURCES = [
   { key: 'land:short_play:online_time', kind: 'released', genre: 'short_play', sort: 'online_time', limit: 100, initialPages: 4, morePages: 4 },
@@ -60,8 +76,10 @@ const SUBSCRIBE_RANKS = {
 
 const recSessions = new Map();
 const resSessions = new Map();
+let webRankAllPagesCache = null;
 let calendarCache = null;
 let calendarSession = null;
+let subscribeCalendarSession = null;
 let upcomingSearchCache = null;
 let upcomingSearchInflight = null;
 
@@ -774,6 +792,481 @@ function warmUpcomingSearchCache(cards) {
   }
 }
 
+function normalizeCompactDateKey(raw) {
+  const digits = String(raw ?? '').trim().replace(/-/g, '');
+  if (!/^\d{8}$/.test(digits)) return '';
+  const y = Number(digits.slice(0, 4));
+  const m = Number(digits.slice(4, 6));
+  const d = Number(digits.slice(6, 8));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
+  return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
+}
+
+function toCompactDateString(dateKey) {
+  const norm = normalizeCompactDateKey(dateKey);
+  return norm ? norm.replace(/-/g, '') : '';
+}
+
+function extractRouterData(html) {
+  const text = typeof html === 'string' ? html : Buffer.isBuffer(html) ? html.toString('utf8') : '';
+  const marker = '_ROUTER_DATA';
+  const pos = text.indexOf(marker);
+  if (pos < 0) throw appError('页面缺少 _ROUTER_DATA', 'WEB_RANK_FORMAT');
+  let start = pos + marker.length;
+  while (start < text.length && /[\s=]/.test(text[start])) start += 1;
+  while (start < text.length && text[start] !== '{' && text[start] !== '[') start += 1;
+  if (start >= text.length) throw appError('_ROUTER_DATA JSON 起点无效', 'WEB_RANK_FORMAT');
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{' || ch === '[') {
+      depth += 1;
+    } else if (ch === '}' || ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  if (end < 0) throw appError('_ROUTER_DATA JSON 未闭合', 'WEB_RANK_FORMAT');
+  try {
+    return JSON.parse(text.slice(start, end));
+  } catch {
+    throw appError('解析 _ROUTER_DATA 失败', 'WEB_RANK_FORMAT');
+  }
+}
+
+function findObjectByKey(value, key) {
+  if (!value || typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findObjectByKey(item, key);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (value[key] && typeof value[key] === 'object' && !Array.isArray(value[key])) {
+    return value[key];
+  }
+  for (const nested of Object.values(value)) {
+    const found = findObjectByKey(nested, key);
+    if (found) return found;
+  }
+  return null;
+}
+
+function parseWebReservationRankHtml(html, { page = 1 } = {}) {
+  const pg = Math.max(1, parseSearchInteger(page) || 1);
+  const router = extractRouterData(html);
+  const content = findObjectByKey(router, 'content');
+  if (!content || !Array.isArray(content.rankList)) {
+    throw appError('官网预约榜数据结构异常', 'WEB_RANK_FORMAT');
+  }
+  if (Object.prototype.hasOwnProperty.call(content, 'isSuccess') && content.isSuccess === false) {
+    throw appError('官网预约榜返回失败状态', 'WEB_RANK_FORMAT');
+  }
+  const pagination = content.pagination && typeof content.pagination === 'object' ? content.pagination : {};
+  const pageNum = parseSearchInteger(pagination.pageNum) || pg;
+  const totalPages = Math.max(1, parseSearchInteger(pagination.totalPages) || 1);
+  const seen = new Set();
+  const items = [];
+  for (const row of content.rankList) {
+    if (!row || typeof row !== 'object' || row.reservationOnly !== true) continue;
+    const seriesId = String(row.seriesId ?? row.series_id ?? row.id ?? '').trim();
+    const title = cleanTitle(row.title || row.seriesTitle || row.series_title || '');
+    if (!/^\d{6,30}$/.test(seriesId) || !title || seen.has(seriesId)) continue;
+    seen.add(seriesId);
+    const reservationIdRaw = String(row.item_id ?? row.itemId ?? row.seriesId ?? row.id ?? seriesId).trim();
+    const reservationId = /^\d{6,30}$/.test(reservationIdRaw) && reservationIdRaw !== '0' ? reservationIdRaw : seriesId;
+    const tags = Array.isArray(row.tags)
+      ? row.tags.map(cleanTitle).filter(Boolean).slice(0, 4)
+      : [];
+    const scheduleText = cleanTitle(row.expectedPublishText || row.expected_publish_text || row.publishText || '');
+    const reservationText = cleanTitle(row.subscribeText || row.subscribe_text || row.reservationText || '');
+    const expectText = cleanTitle(row.primaryMetricText || row.primary_metric_text || '');
+    let favoriteCount = 0;
+    const favMatch = cleanTitle(row.favoriteText || '').match(/^([\d.]+)\s*(亿|万)?\s*收藏$/);
+    if (favMatch) favoriteCount = parseUnitCount(favMatch[1], favMatch[2]);
+    const rawRank = parseSearchInteger(row.rank);
+    items.push({
+      rank: rawRank && rawRank > 0 ? rawRank : ((pg - 1) * WEB_RANK_PAGE_SIZE + items.length + 1),
+      series_id: seriesId,
+      reservation_id: reservationId,
+      series_title: title,
+      cover: catalogCover(row.cover || row.seriesCover || ''),
+      episode_count: 0,
+      description: cleanTitle(row.description || row.intro || row.seriesIntro || ''),
+      tags,
+      ...(expectText ? { heat: expectText, expect_text: expectText } : {}),
+      ...(favoriteCount > 0 ? { favorite_count: favoriteCount } : {}),
+      ...(scheduleText ? { schedule_text: scheduleText } : {}),
+      ...(reservationText ? { reservation_text: reservationText } : {}),
+      content_type: '1007',
+      upcoming: true,
+      source: 'hongguo',
+      url: `${SITE}/detail?series_id=${seriesId}`,
+    });
+  }
+  return {
+    items,
+    page: pageNum,
+    totalPages,
+    hasMore: pg < totalPages,
+  };
+}
+
+async function defaultWebRankRequest(url, { timeoutMs = WEB_RANK_ATTEMPT_TIMEOUT_MS } = {}) {
+  const response = await axios.get(url, {
+    headers: {
+      'User-Agent': WEB_SUBSCRIBE_RANK_UA,
+      Accept: 'text/html',
+    },
+    timeout: Math.max(1000, timeoutMs),
+    responseType: 'text',
+    transformResponse: [data => data],
+    maxContentLength: WEB_RANK_MAX_BYTES,
+    maxRedirects: 3,
+    validateStatus: () => true,
+  });
+  return {
+    status: response.status,
+    data: typeof response.data === 'string' ? response.data : '',
+  };
+}
+
+async function fetchWebReservationRankPage(page = 1, {
+  deadline = Date.now() + WEB_RANK_TOTAL_TIMEOUT_MS,
+  ssrRequest = defaultWebRankRequest,
+} = {}) {
+  const pg = Math.max(1, Math.min(100, parseSearchInteger(page) || 1));
+  const url = pg > 1
+    ? `${SITE}${WEB_SUBSCRIBE_RANK_PATH}?page=${pg}`
+    : `${SITE}${WEB_SUBSCRIBE_RANK_PATH}`;
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining < 600) {
+      lastError ||= appError('官网预约榜请求超时', 'WEB_RANK_TIMEOUT');
+      break;
+    }
+    try {
+      const resp = await ssrRequest(url, {
+        timeoutMs: Math.min(WEB_RANK_ATTEMPT_TIMEOUT_MS, remaining),
+        page: pg,
+      });
+      const status = Number(resp?.status ?? 200);
+      if (status < 200 || status >= 300) {
+        const err = appError(`官网预约榜返回 HTTP ${status}`, 'WEB_RANK_HTTP');
+        err.status = status;
+        err.retryable = status >= 500 && status <= 599;
+        throw err;
+      }
+      const html = typeof resp === 'string' ? resp : String(resp?.data || '');
+      if (!html.trim()) throw appError('官网预约榜响应为空', 'WEB_RANK_FORMAT');
+      return parseWebReservationRankHtml(html, { page: pg });
+    } catch (error) {
+      lastError = error;
+      const isFormat = error?.code === 'WEB_RANK_FORMAT';
+      const isClientHttp = error?.code === 'WEB_RANK_HTTP' && !error.retryable;
+      if (isFormat || isClientHttp || attempt === 1) break;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+  throw lastError || appError('官网预约榜加载失败', 'WEB_RANK_NETWORK');
+}
+
+async function loadAllWebReservationRankItems({
+  forceRefresh = false,
+  deadline = Date.now() + WEB_RANK_TOTAL_TIMEOUT_MS,
+  ssrRequest = defaultWebRankRequest,
+} = {}) {
+  const useCache = ssrRequest === defaultWebRankRequest;
+  if (useCache && !forceRefresh && webRankAllPagesCache && webRankAllPagesCache.expires > Date.now()) {
+    return webRankAllPagesCache.items;
+  }
+  const first = await fetchWebReservationRankPage(1, { deadline, ssrRequest });
+  const totalPages = Math.min(WEB_RANK_MAX_CATEGORY_PAGES, Math.max(1, first.totalPages || 1));
+  const pages = [first];
+  if (totalPages > 1 && deadline - Date.now() > 1000) {
+    const rest = await Promise.allSettled(
+      Array.from({ length: totalPages - 1 }, (_, i) => fetchWebReservationRankPage(i + 2, { deadline, ssrRequest })),
+    );
+    for (const entry of rest) {
+      if (entry.status === 'fulfilled') pages.push(entry.value);
+    }
+  }
+  const seen = new Set();
+  const items = [];
+  for (const pageResult of pages) {
+    for (const item of pageResult.items) {
+      if (seen.has(item.series_id)) continue;
+      seen.add(item.series_id);
+      items.push(item);
+    }
+  }
+  if (useCache && items.length > 0) {
+    webRankAllPagesCache = { expires: Date.now() + CACHE_TTL_MS, items };
+  }
+  return items;
+}
+
+function matchesWebRankCategory(item, category) {
+  if (category === 'all') return true;
+  const targets = WEB_RANK_CATEGORY_TAGS[category];
+  if (!targets) return true;
+  const tags = Array.isArray(item?.tags) ? item.tags : [];
+  return tags.some(tag => targets.includes(tag));
+}
+
+function parseSubscribeCalendarItem(entry, fallbackDateKey = '') {
+  if (!entry || typeof entry !== 'object') return null;
+  const sub = entry.subscribe_data && typeof entry.subscribe_data === 'object' ? entry.subscribe_data : null;
+  const detail = sub?.video_detail && typeof sub.video_detail === 'object' ? sub.video_detail : null;
+  const itemIdRaw = String(entry.item_id_str ?? entry.item_id ?? '').trim();
+  const isOnline = entry.is_online === true;
+  const seriesId = String(
+    sub?.series_id_str ?? sub?.series_id ?? detail?.series_id ?? (itemIdRaw && itemIdRaw !== '0' ? itemIdRaw : '') ?? entry.recommend_group_id ?? '',
+  ).trim();
+  if (!/^\d{6,30}$/.test(seriesId)) return null;
+  const title = cleanTitle(
+    sub?.title || detail?.series_title || entry.name || entry.title || '',
+  );
+  if (!title) return null;
+  const reservationId = /^\d{6,30}$/.test(itemIdRaw) && itemIdRaw !== '0' ? itemIdRaw : seriesId;
+  const cover = catalogCover(
+    sub?.cover || detail?.series_cover || entry.cover || '',
+  );
+  const description = cleanTitle(
+    sub?.video_desc || detail?.series_intro || entry.item_desc || entry.description || '',
+  );
+  const epCount = parseSearchInteger(sub?.episode_cnt ?? detail?.episode_cnt ?? entry.episode_cnt) || 0;
+  const upcoming = !isOnline;
+  const rawPub = parseAppTimestampMap(entry.schedule_publish_time)
+    || parseAppTimestampMap(entry.expected_publish_time)
+    || parseAppTimestampMap(sub?.schedule_publish_time)
+    || parseAppTimestampMap(sub?.first_online_time);
+  const tags = [];
+  const pushTag = (value) => {
+    const text = cleanTitle(value);
+    if (!text || text === '新剧' || text === '今日上新') return;
+    if (/^[\d.,]+\s*(?:亿|万)?\s*(?:热度|推荐|在看|播放|人预约)$/.test(text)) return;
+    if (!tags.includes(text) && tags.length < 4) tags.push(text);
+  };
+  if (Array.isArray(entry.categories)) {
+    for (const cat of entry.categories) pushTag(cat);
+  }
+  if (Array.isArray(entry.sub_title_list)) {
+    for (const item of entry.sub_title_list) pushTag(typeof item === 'string' ? item : item?.content || item?.text);
+  }
+  if (!tags.length && sub) {
+    for (const tag of cleanTagsFromVideo(sub)) pushTag(tag);
+  }
+  const metrics = parseSecondaryMetrics({
+    ...(sub || {}),
+    ...(detail || {}),
+    sub_title_list: [
+      ...(Array.isArray(entry.sub_title_list) ? entry.sub_title_list : []),
+      ...(Array.isArray(sub?.sub_title_list) ? sub.sub_title_list : []),
+    ],
+    secondary_info_list: [
+      ...(Array.isArray(entry.secondary_info_list) ? entry.secondary_info_list : []),
+      ...(Array.isArray(sub?.secondary_info_list) ? sub.secondary_info_list : []),
+    ],
+  });
+  let heat = metrics.heat || '';
+  let reservationText = metrics.reservation_text || '';
+  const candidateTexts = [
+    entry.expected_rec_text,
+    ...(Array.isArray(entry.rec_tags) ? entry.rec_tags.map(t => (typeof t === 'string' ? t : t?.content || t?.text)) : []),
+    ...(Array.isArray(entry.sub_title_list) ? entry.sub_title_list.map(t => (typeof t === 'string' ? t : t?.content || t?.text)) : []),
+  ];
+  for (const rawText of candidateTexts) {
+    const text = cleanTitle(rawText);
+    if (!text) continue;
+    if (!reservationText) {
+      const m = text.match(/([\d.]+)\s*(亿|万)?\s*人预约/);
+      if (m) reservationText = m[0].replace(/\s+/g, '');
+    }
+    if (!heat && /[\d.,]+\s*[万亿]?\s*(?:热度|期待|推荐|在看|播放)/.test(text)) {
+      heat = text;
+    }
+  }
+  const scheduleText = cleanTitle(entry.sub_info || metrics.schedule_text || (!reservationText ? entry.expected_rec_text : '') || '');
+  const playCount = metrics.play_count || parseSearchInteger(detail?.series_play_cnt ?? sub?.play_cnt) || 0;
+  const favCount = metrics.favorite_count || parseSearchInteger(detail?.followed_cnt) || 0;
+  const dateParts = rawPub > 0 ? shanghaiParts(rawPub) : null;
+  const resolvedDateKey = fallbackDateKey || dateParts?.dateKey || '';
+  return {
+    series_id: seriesId,
+    reservation_id: reservationId,
+    series_title: title,
+    cover,
+    episode_count: upcoming ? 0 : epCount,
+    description,
+    tags,
+    ...(metrics.rating != null ? { rating: metrics.rating } : {}),
+    ...(heat ? { heat } : {}),
+    ...(playCount > 0 ? { play_count: playCount } : {}),
+    ...(favCount > 0 ? { favorite_count: favCount } : {}),
+    ...(reservationText ? { reservation_text: reservationText } : {}),
+    ...(scheduleText ? { schedule_text: scheduleText } : {}),
+    ...(rawPub > 0 ? { publish_at: rawPub, schedule_publish_time: rawPub } : {}),
+    ...(dateParts ? { publish_time_text: `${dateParts.md} ${dateParts.hm}` } : {}),
+    ...(resolvedDateKey ? { date_key: resolvedDateKey } : {}),
+    reserved: entry.has_subscribed === true,
+    upcoming,
+    ...(upcoming ? { preview_badge: cleanTitle(entry.title_left_icon?.text) || '预告' } : {}),
+    content_type: String(sub?.content_type || (upcoming ? '1007' : '1')),
+    source: 'hongguo',
+    url: `${SITE}/detail?series_id=${seriesId}`,
+  };
+}
+
+function parseSubscribeCalendarPayload(payload, { offset = 0, subscribeOffset = null, fallbackDateKey = '' } = {}) {
+  if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
+    throw appError('App 上新日历接口暂不可用', 'APP_BUSINESS');
+  }
+  const data = payload.data;
+  const hasListField = data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, 'subscribe_items');
+  const rawItems = hasListField && data.subscribe_items == null ? [] : data?.subscribe_items;
+  if (!data || typeof data !== 'object' || !Array.isArray(rawItems)) {
+    throw appError('App 上新日历结构异常', 'APP_SCHEMA');
+  }
+  const schema = data.calendar_schema && typeof data.calendar_schema === 'object' ? data.calendar_schema : null;
+  const calendar = schema ? {
+    dates: Array.isArray(schema.date_list)
+      ? [...new Set(schema.date_list.map(normalizeCompactDateKey).filter(Boolean))].sort()
+      : [],
+    defaultDate: normalizeCompactDateKey(schema.default_date),
+    currentDate: normalizeCompactDateKey(schema.current_date),
+  } : null;
+  const itemFallbackDate = fallbackDateKey || calendar?.defaultDate || calendar?.currentDate || '';
+  const items = [];
+  const seen = new Set();
+  for (const row of rawItems) {
+    const parsed = parseSubscribeCalendarItem(row, itemFallbackDate);
+    if (!parsed || seen.has(parsed.series_id)) continue;
+    seen.add(parsed.series_id);
+    items.push(parsed);
+  }
+  const loc = data.calendar_loc_info && typeof data.calendar_loc_info === 'object' ? data.calendar_loc_info : null;
+  const nextOffset = parseSearchInteger(data.next_offset) ?? 0;
+  const nextSubscribeOffset = loc && Object.prototype.hasOwnProperty.call(loc, 'subscribe_offset')
+    ? parseSearchInteger(loc.subscribe_offset)
+    : null;
+  const downHasMore = loc?.down_has_more === true;
+  const rawHasMore = data.has_more === true || downHasMore;
+  const advancesOffset = nextOffset > offset;
+  const advancesSub = nextSubscribeOffset !== null
+    && (subscribeOffset === null || subscribeOffset === undefined || subscribeOffset === '' || nextSubscribeOffset > Number(subscribeOffset));
+  const hasMore = rawHasMore && (advancesOffset || advancesSub);
+  return {
+    items,
+    calendar,
+    sessionId: String(data.session_id || ''),
+    nextOffset,
+    subscribeOffset: nextSubscribeOffset,
+    downHasMore,
+    hasMore,
+  };
+}
+
+async function fetchSubscribeCalendarPage({
+  offset = 0,
+  subscribeOffset = null,
+  sessionId = '',
+  targetDate = '',
+  deadline = Date.now() + REQUEST_TIMEOUT_MS,
+  identityRequest = getPlaybackDevice,
+  accountRequest = requestJson,
+  accountReadJson = null,
+  calendarRequest = null,
+} = {}) {
+  const normOffset = Math.max(0, parseSearchInteger(offset) || 0);
+  const compactDate = targetDate ? toCompactDateString(targetDate) : '';
+  const fallbackDateKey = compactDate ? normalizeCompactDateKey(compactDate) : '';
+  const params = {
+    tab_type: '5',
+    tab_style: '2',
+    active_panel: '6',
+    gender_type: '2',
+    need_calendar_schema: 'true',
+    offset: String(normOffset),
+    session_id: String(sessionId || ''),
+  };
+  // 首页必须省略 subscribe_offset（传 0 会跳过当日已上线剧集），仅在服务端返回游标后再透传。
+  if (subscribeOffset !== null && subscribeOffset !== undefined && subscribeOffset !== '') {
+    const subNum = parseSearchInteger(subscribeOffset);
+    if (subNum !== null) params.subscribe_offset = String(subNum);
+  }
+  if (compactDate) params.target_date = compactDate;
+
+  const preserveFields = ['item_id', 'item_id_str', 'series_id', 'series_id_str', 'book_id', 'vid'];
+  let payload = null;
+  let lastError = null;
+  try {
+    const identity = await identityRequest(accountRequest);
+    const signed = signedAccountRequest(SUBSCRIBE_LIST_API, params, identity, {
+      host: SUBSCRIBE_CALENDAR_HOST,
+    });
+    if (typeof calendarRequest === 'function') {
+      payload = await calendarRequest(signed, deadline, params);
+    } else {
+      const remaining = Math.max(500, deadline - Date.now());
+      payload = await accountRequest(
+        signed.url,
+        {
+          method: 'GET',
+          headers: signed.headers,
+          preserveLargeIntegerFields: preserveFields,
+        },
+        deadline,
+        AbortSignal.timeout(remaining),
+      );
+    }
+    return parseSubscribeCalendarPayload(payload, {
+      offset: normOffset,
+      subscribeOffset,
+      fallbackDateKey,
+    });
+  } catch (error) {
+    lastError = error;
+  }
+
+  if (typeof accountReadJson === 'function' && deadline - Date.now() > 800) {
+    try {
+      const acctPayload = await accountReadJson(SUBSCRIBE_LIST_API, params, {
+        host: SUBSCRIBE_CALENDAR_HOST,
+        deadline,
+        preserveLargeIntegerFields: preserveFields,
+      });
+      if (acctPayload) {
+        return parseSubscribeCalendarPayload(acctPayload, {
+          offset: normOffset,
+          subscribeOffset,
+          fallbackDateKey,
+        });
+      }
+    } catch (error) {
+      lastError ||= error;
+    }
+  }
+  throw lastError || appError('App 上新日历加载失败', 'APP_NETWORK');
+}
+
 async function fetchNewDramaReservations(options = {}) {
   const {
     category = 'all',
@@ -784,19 +1277,69 @@ async function fetchNewDramaReservations(options = {}) {
     identityRequest = getPlaybackDevice,
     accountRequest = requestJson,
     accountReadJson = null,
+    ssrRequest = null,
   } = options || {};
   const pg = parseSearchInteger(page) || 1;
   const normCategory = Object.hasOwn(SUBSCRIBE_RANKS, category) ? category : 'all';
   if (pg < 1 || pg > 20) return { success: false, error: '页码超出范围', items: [], page: pg, hasMore: false };
 
-  const key = normCategory;
+  const usePrimaryWebRank = typeof ssrRequest === 'function' || request === defaultMetadataRequest;
+  const key = `${usePrimaryWebRank ? 'ssr' : 'app'}:${normCategory}`;
   let state = resSessions.get(key);
   if (forceRefresh && pg === 1) { resSessions.delete(key); state = null; }
   if (state && state.expires <= Date.now()) { resSessions.delete(key); state = null; }
+
+  if (usePrimaryWebRank) {
+    if (!forceRefresh && state?.pages.has(pg)) return state.pages.get(pg);
+    const deadline = Date.now() + WEB_RANK_TOTAL_TIMEOUT_MS;
+    const effectiveSsr = typeof ssrRequest === 'function' ? ssrRequest : defaultWebRankRequest;
+    try {
+      let items = [];
+      let hasMore = false;
+      if (normCategory === 'all') {
+        const parsed = await fetchWebReservationRankPage(pg, { deadline, ssrRequest: effectiveSsr });
+        items = parsed.items;
+        hasMore = parsed.hasMore && pg < 20;
+      } else {
+        const allItems = await loadAllWebReservationRankItems({
+          forceRefresh: forceRefresh && pg === 1,
+          deadline,
+          ssrRequest: effectiveSsr,
+        });
+        const filtered = allItems
+          .filter(item => matchesWebRankCategory(item, normCategory))
+          .map((item, idx) => ({ ...item, rank: idx + 1 }));
+        const start = (pg - 1) * WEB_RANK_PAGE_SIZE;
+        items = filtered.slice(start, start + WEB_RANK_PAGE_SIZE);
+        hasMore = start + WEB_RANK_PAGE_SIZE < filtered.length && pg < 20;
+      }
+      if (!state) {
+        state = { expires: Date.now() + CACHE_TTL_MS, pages: new Map(), cursors: new Map(), counts: new Map() };
+        resSessions.set(key, state);
+        pruneMap(resSessions);
+      }
+      if (request === defaultMetadataRequest && items.length > 0) {
+        warmUpcomingSearchCache(items);
+      }
+      const response = { success: true, items, page: pg, hasMore, channel: 'web-ssr' };
+      state.pages.set(pg, response);
+      return response;
+    } catch (ssrError) {
+      if (typeof ssrRequest === 'function' && !fallbackEnabled) {
+        return { success: false, error: ssrError?.message || '预约榜加载失败，请重试', items: [], page: pg, hasMore: false };
+      }
+      console.warn(`[NewDramas] 官网预约榜 SSR 不可用 (${normCategory}/p${pg})，平滑回退 App 通道:`, ssrError?.message || ssrError);
+    }
+  }
+
+  const legacyKey = `app:${normCategory}`;
+  state = resSessions.get(legacyKey);
+  if (forceRefresh && pg === 1) { resSessions.delete(legacyKey); state = null; }
+  if (state && state.expires <= Date.now()) { resSessions.delete(legacyKey); state = null; }
   if (!state) {
     if (pg !== 1) return { success: false, error: '分页已过期，请刷新后重试', items: [], page: pg, hasMore: false };
     state = { expires: Date.now() + CACHE_TTL_MS, pages: new Map(), cursors: new Map([[1, { offset: 0, sessionId: '' }]]), counts: new Map([[1, 0]]) };
-    resSessions.set(key, state);
+    resSessions.set(legacyKey, state);
     pruneMap(resSessions);
   }
   if (!forceRefresh && state.pages.has(pg)) return state.pages.get(pg);
@@ -1085,6 +1628,228 @@ function resolveCalendarPartialError({ releasedFailed, upcomingFailed, detailFai
   return '部分数据加载失败，当前展示的剧集或日期可能不完整，请重试。';
 }
 
+function buildSubscribeCalendarPayload(session, { now, failedDates = [], partialErrorOverride = '' }) {
+  const todayKey = session.todayKey || shanghaiParts(now).dateKey;
+  const tomorrowKey = shiftDateKey(todayKey, 1);
+  const allDateKeys = [...new Set([...session.dateOrder, ...session.daysByKey.keys()])].sort();
+  const days = [];
+  let totalLoaded = 0;
+  let hasMore = false;
+  for (const dateKey of allDateKeys) {
+    const bucket = session.daysByKey.get(dateKey);
+    const items = bucket ? [...bucket.itemsById.values()] : [];
+    items.sort((a, b) => {
+      if (Boolean(a.upcoming) !== Boolean(b.upcoming)) return a.upcoming ? -1 : 1;
+      if (a.upcoming && b.upcoming) {
+        return parseReservationSortNum(b.reservation_text) - parseReservationSortNum(a.reservation_text);
+      }
+      const pa = Number(a.publish_at) || 0;
+      const pb = Number(b.publish_at) || 0;
+      if (pb !== pa) return pb - pa;
+      return (Number(b.play_count) || 0) - (Number(a.play_count) || 0);
+    });
+    const meta = dateKeyMeta(dateKey, todayKey, tomorrowKey);
+    const dayHasMore = Boolean(bucket?.cursor?.hasMore);
+    if (dayHasMore) hasMore = true;
+    totalLoaded += items.length;
+    days.push({
+      ...meta,
+      items,
+      count: items.length,
+      hasMore: dayHasMore,
+    });
+  }
+  const partial = failedDates.length > 0 || Boolean(partialErrorOverride);
+  return {
+    success: true,
+    todayKey,
+    days,
+    unscheduled: [],
+    undatedReleased: [],
+    hasMore: hasMore && session.round < MAX_CALENDAR_ROUNDS,
+    partial,
+    partialError: partial ? (partialErrorOverride || '部分日期的上新排期加载失败，当前展示可能不完整，请重试。') : '',
+    failedScopes: partial ? ['calendar'] : [],
+    failedCount: failedDates.length,
+    totalLoaded,
+    calendarSource: 'subscribe-list',
+  };
+}
+
+async function fetchNewDramaCalendarViaSubscribeList({
+  forceRefresh = false,
+  loadMore = false,
+  targetDateKey = '',
+  identityRequest = getPlaybackDevice,
+  accountRequest = requestJson,
+  accountReadJson = null,
+  calendarRequest = null,
+  now = Date.now(),
+} = {}) {
+  const normTargetDate = normalizeCompactDateKey(targetDateKey);
+  const fallbackTodayKey = shanghaiParts(now).dateKey;
+  const isFresh = forceRefresh || !loadMore || !subscribeCalendarSession || subscribeCalendarSession.expires <= Date.now();
+  const deadline = Date.now() + CALENDAR_LIST_TIMEOUT_MS;
+
+  const ensureDayBucket = (session, dateKey) => {
+    if (!session.daysByKey.has(dateKey)) {
+      session.daysByKey.set(dateKey, {
+        itemsById: new Map(),
+        loaded: false,
+        cursor: { nextOffset: 0, subscribeOffset: null, sessionId: '', hasMore: false },
+      });
+    }
+    return session.daysByKey.get(dateKey);
+  };
+
+  const applyPageToBucket = (session, dateKey, pageData) => {
+    const bucket = ensureDayBucket(session, dateKey);
+    bucket.loaded = true;
+    bucket.cursor = {
+      nextOffset: pageData.nextOffset,
+      subscribeOffset: pageData.subscribeOffset,
+      sessionId: pageData.sessionId || bucket.cursor.sessionId || '',
+      hasMore: pageData.hasMore,
+    };
+    for (const item of pageData.items) {
+      const id = String(item.series_id);
+      const existing = bucket.itemsById.get(id);
+      bucket.itemsById.set(id, existing ? { ...existing, ...item } : { ...item, date_key: item.date_key || dateKey });
+    }
+  };
+
+  if (isFresh) {
+    const first = await fetchSubscribeCalendarPage({
+      offset: 0,
+      subscribeOffset: null,
+      sessionId: '',
+      targetDate: '',
+      deadline,
+      identityRequest,
+      accountRequest,
+      accountReadJson,
+      calendarRequest,
+    });
+    const todayKey = first.calendar?.currentDate || first.calendar?.defaultDate || fallbackTodayKey;
+    const defaultDateKey = first.calendar?.defaultDate || todayKey;
+    const dateOrder = first.calendar?.dates?.length ? [...first.calendar.dates] : [defaultDateKey];
+    if (!dateOrder.includes(defaultDateKey)) dateOrder.push(defaultDateKey);
+    if (normTargetDate && !dateOrder.includes(normTargetDate)) dateOrder.push(normTargetDate);
+    dateOrder.sort();
+
+    const session = {
+      expires: Date.now() + CACHE_TTL_MS,
+      round: 1,
+      todayKey,
+      dateOrder,
+      daysByKey: new Map(),
+    };
+    for (const dk of dateOrder) ensureDayBucket(session, dk);
+    applyPageToBucket(session, defaultDateKey, first);
+
+    const otherDates = dateOrder.filter(dk => dk !== defaultDateKey);
+    const failedDates = [];
+    if (otherDates.length > 0 && deadline - Date.now() > 800) {
+      let nextIdx = 0;
+      const workerCount = Math.min(CALENDAR_CONCURRENCY, otherDates.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIdx < otherDates.length) {
+          if (Date.now() >= deadline - 400) {
+            failedDates.push(otherDates[nextIdx++]);
+            continue;
+          }
+          const dk = otherDates[nextIdx++];
+          try {
+            const pageData = await fetchSubscribeCalendarPage({
+              offset: 0,
+              subscribeOffset: null,
+              sessionId: '',
+              targetDate: dk,
+              deadline,
+              identityRequest,
+              accountRequest,
+              accountReadJson,
+              calendarRequest,
+            });
+            applyPageToBucket(session, dk, pageData);
+          } catch {
+            failedDates.push(dk);
+          }
+        }
+      }));
+    }
+
+    subscribeCalendarSession = session;
+    const allUpcoming = [];
+    for (const bucket of session.daysByKey.values()) {
+      for (const item of bucket.itemsById.values()) {
+        if (item.upcoming) allUpcoming.push(item);
+      }
+    }
+    if (allUpcoming.length > 0 && typeof calendarRequest !== 'function') {
+      warmUpcomingSearchCache(allUpcoming);
+    }
+    return buildSubscribeCalendarPayload(session, { now, failedDates });
+  }
+
+  const session = subscribeCalendarSession;
+  session.expires = Date.now() + CACHE_TTL_MS;
+  const targets = [];
+  if (normTargetDate) {
+    if (!session.dateOrder.includes(normTargetDate)) {
+      session.dateOrder.push(normTargetDate);
+      session.dateOrder.sort();
+    }
+    const bucket = ensureDayBucket(session, normTargetDate);
+    if (!bucket.loaded || bucket.cursor.hasMore) targets.push(normTargetDate);
+  } else {
+    const todayKey = session.todayKey || fallbackTodayKey;
+    const candidates = [...session.dateOrder].filter(dk => {
+      const b = session.daysByKey.get(dk);
+      return !b || !b.loaded || b.cursor.hasMore;
+    });
+    candidates.sort((a, b) => {
+      const rankOf = (dk) => (dk === todayKey ? 0 : dk > todayKey ? 1 : 2);
+      return rankOf(a) - rankOf(b) || a.localeCompare(b);
+    });
+    targets.push(...candidates.slice(0, 4));
+  }
+
+  if (!targets.length) {
+    return buildSubscribeCalendarPayload(session, { now });
+  }
+
+  const failedDates = [];
+  let anySucceeded = false;
+  await Promise.all(targets.map(async (dk) => {
+    const bucket = ensureDayBucket(session, dk);
+    const isInitialDateLoad = !bucket.loaded;
+    try {
+      const pageData = await fetchSubscribeCalendarPage({
+        offset: isInitialDateLoad ? 0 : bucket.cursor.nextOffset,
+        subscribeOffset: isInitialDateLoad ? null : bucket.cursor.subscribeOffset,
+        sessionId: isInitialDateLoad ? '' : bucket.cursor.sessionId,
+        targetDate: dk,
+        deadline,
+        identityRequest,
+        accountRequest,
+        accountReadJson,
+        calendarRequest,
+      });
+      applyPageToBucket(session, dk, pageData);
+      anySucceeded = true;
+    } catch {
+      failedDates.push(dk);
+    }
+  }));
+
+  if (anySucceeded) session.round += 1;
+  const partialErrorOverride = !anySucceeded
+    ? '部分数据加载失败，未能加载更多排期，请重试。'
+    : '';
+  return buildSubscribeCalendarPayload(session, { now, failedDates, partialErrorOverride });
+}
+
 async function fetchNewDramaCalendar(options = {}) {
   const {
     forceRefresh = false,
@@ -1096,6 +1861,7 @@ async function fetchNewDramaCalendar(options = {}) {
     accountRequest = requestJson,
     accountReadJson = null,
     multiDetailLoader = fetchMultiDetailMap,
+    calendarRequest = null,
     now = Date.now(),
   } = options || {};
 
@@ -1106,6 +1872,46 @@ async function fetchNewDramaCalendar(options = {}) {
 
   if (!forceRefresh && !loadMore && !normTargetDate && calendarCache && !calendarCache.data.partial && calendarCache.expires > Date.now()) {
     return calendarCache.data;
+  }
+
+  const usePrimarySubscribeCalendar = typeof calendarRequest === 'function' || request === defaultMetadataRequest;
+  if (usePrimarySubscribeCalendar) {
+    try {
+      const data = await fetchNewDramaCalendarViaSubscribeList({
+        forceRefresh,
+        loadMore,
+        targetDateKey: normTargetDate,
+        identityRequest,
+        accountRequest,
+        accountReadJson,
+        calendarRequest,
+        now,
+      });
+      if (!data.partial && data.days.length > 0) {
+        calendarCache = { expires: Date.now() + CACHE_TTL_MS, data };
+      } else if (data.partial) {
+        calendarCache = null;
+      }
+      return data;
+    } catch (primaryError) {
+      if (typeof calendarRequest === 'function' && !fallbackEnabled) {
+        return {
+          success: false,
+          error: primaryError?.message || '上新日历加载失败，请重试',
+          todayKey,
+          days: [],
+          unscheduled: [],
+          undatedReleased: [],
+          hasMore: false,
+          partial: false,
+          partialError: '',
+          failedScopes: [],
+          failedCount: 0,
+          totalLoaded: 0,
+        };
+      }
+      console.warn('[NewDramas] 官方上新日历接口暂不可用，降级到旧版聚合通道:', primaryError?.message || primaryError);
+    }
   }
 
   const isFresh = forceRefresh || !loadMore || !calendarSession || calendarSession.expires <= Date.now();
@@ -1374,6 +2180,7 @@ async function listUpcomingReservationsPool({
   identityRequest = getPlaybackDevice,
   accountRequest = requestJson,
   accountReadJson = null,
+  ssrRequest = null,
   useCache = request === defaultMetadataRequest,
 } = {}) {
   if (useCache && upcomingSearchCache && upcomingSearchCache.expires > Date.now()) {
@@ -1382,6 +2189,32 @@ async function listUpcomingReservationsPool({
   if (useCache && upcomingSearchInflight) return upcomingSearchInflight;
   const budget = Number(deadline) > 0 ? deadline : Date.now() + 6000;
   const task = (async () => {
+    const usePrimaryWebRank = typeof ssrRequest === 'function' || request === defaultMetadataRequest;
+    if (usePrimaryWebRank) {
+      try {
+        const effectiveSsr = typeof ssrRequest === 'function' ? ssrRequest : defaultWebRankRequest;
+        const pageCount = Math.max(1, Math.min(WEB_RANK_MAX_CATEGORY_PAGES, Number(maxPages) || 3));
+        const settled = await Promise.allSettled(
+          Array.from({ length: pageCount }, (_, i) => fetchWebReservationRankPage(i + 1, { deadline: budget, ssrRequest: effectiveSsr })),
+        );
+        const seen = new Set();
+        const ssrItems = [];
+        for (const entry of settled) {
+          if (entry.status !== 'fulfilled') continue;
+          for (const item of entry.value.items) {
+            if (!item.upcoming || seen.has(item.series_id)) continue;
+            seen.add(item.series_id);
+            ssrItems.push(item);
+          }
+        }
+        if (ssrItems.length > 0) {
+          if (useCache) warmUpcomingSearchCache(ssrItems);
+          return ssrItems;
+        }
+      } catch {
+        // SSR 不可用时继续走下方 App 预约榜回退。
+      }
+    }
     const seen = new Set();
     const items = [];
     const slices = [
@@ -1597,8 +2430,10 @@ async function searchUpcomingReservations(keyword, options = {}) {
 function clearNewDramasCache() {
   recSessions.clear();
   resSessions.clear();
+  webRankAllPagesCache = null;
   calendarCache = null;
   calendarSession = null;
+  subscribeCalendarSession = null;
   upcomingSearchCache = null;
   upcomingSearchInflight = null;
 }
@@ -1607,6 +2442,12 @@ module.exports = {
   parseSecondaryMetrics,
   parseAppTimestampMap,
   extractRankCellView,
+  extractRouterData,
+  parseWebReservationRankHtml,
+  fetchWebReservationRankPage,
+  parseSubscribeCalendarItem,
+  parseSubscribeCalendarPayload,
+  fetchSubscribeCalendarPage,
   fetchMultiDetailMap,
   fetchNewDramaRecommendations,
   fetchNewDramaCalendar,

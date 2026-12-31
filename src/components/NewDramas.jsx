@@ -743,6 +743,9 @@ export default function NewDramas({ active = true, onNavigate }) {
                           onClick={() => {
                             setSelectedDateKey(day.dateKey);
                             setCalDateQueryHint('');
+                            if ((!Array.isArray(day.items) || day.items.length === 0) && calHasMore && !calLoading && !calLoadingMore) {
+                              void loadCalendar({ loadMore: true, targetDateKey: day.dateKey });
+                            }
                           }}
                         >
                           <span className="day-week">{label}</span>
@@ -772,7 +775,10 @@ export default function NewDramas({ active = true, onNavigate }) {
                     type="button"
                     className="btn btn-outline"
                     disabled={calLoading || calLoadingMore}
-                    onClick={() => loadCalendar({ loadMore: true })}
+                    onClick={() => loadCalendar({
+                      loadMore: true,
+                      ...(activeDay?.hasMore ? { targetDateKey: activeDay.dateKey } : {}),
+                    })}
                   >
                     {t(calLoadingMore ? '加载中…' : '加载更多排期')}
                   </button>

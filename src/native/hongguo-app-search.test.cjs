@@ -767,3 +767,84 @@ test('searchApp supplements upcoming season via V5 lq request when primary searc
   assert.equal(res.results[0].series_id, '7718788359488818238');
   assert.equal(res.results[0].upcoming, true);
 });
+
+test('App request signers inject mainland region and passport SDK headers and respect cookie store-region', () => {
+  const {
+    signedSearchRequest,
+    signedAccountRequest,
+    signedV5ReadRequest,
+    signedMetadataRequest,
+    extractCookieStoreRegion,
+  } = require('./app-source');
+  const id = {
+    device_id: '4025737861162000',
+    iid: '4025737861166096',
+    cdid: '11111111-2222-4333-8444-555555555555',
+  };
+  assert.equal(extractCookieStoreRegion(''), 'cn');
+  assert.equal(extractCookieStoreRegion('sessionid=abc; store-region=cn-zj; foo=bar'), 'cn-zj');
+  assert.equal(extractCookieStoreRegion('store-region=bad value!'), 'cn');
+
+  const searchSigned = signedSearchRequest({ keyword: '公路求生榜一', page: 1, identity: id, host: 'api5-normal-lq.fqnovel.com' });
+  assert.equal(new URL(searchSigned.url).host, 'api5-normal-lq.fqnovel.com');
+  assert.equal(searchSigned.headers['x-tt-store-region'], 'cn');
+  assert.equal(searchSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(searchSigned.headers['x-ss-dp'], '8662');
+  assert.equal(searchSigned.headers['sdk-version'], '2');
+  assert.equal(searchSigned.headers['passport-sdk-version'], '6031190');
+  assert.equal(searchSigned.headers['x-xs-from-web'], '0');
+
+  const acctSigned = signedAccountRequest('/reading/user/subscribe/list/v1/', { tab_type: '5' }, id, {
+    host: 'api5-normal-lq.fqnovel.com',
+    storeRegion: 'cn-sh',
+  });
+  assert.equal(acctSigned.headers['x-tt-store-region'], 'cn-sh');
+  assert.equal(acctSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(acctSigned.headers['passport-sdk-version'], '6031190');
+  assert.equal(acctSigned.headers['sdk-version'], '2');
+  assert.equal(acctSigned.headers['x-ss-dp'], '8662');
+  assert.equal(acctSigned.headers['x-xs-from-web'], '0');
+
+  const v5Signed = signedV5ReadRequest('/reading/bookapi/search/tab/v', { query: '测试' }, id, {
+    host: 'api5-normal-lq.fqnovel.com',
+  });
+  assert.equal(v5Signed.headers['x-tt-store-region'], 'cn');
+  assert.equal(v5Signed.headers['x-tt-store-region-src'], 'did');
+  assert.equal(v5Signed.headers['passport-sdk-version'], '6031190');
+
+  const metaSigned = signedMetadataRequest('/reading/bookapi/plan/v', { scene: '10' }, null, {
+    host: 'api5-normal-lq.fqnovel.com',
+  });
+  assert.equal(metaSigned.headers['x-tt-store-region'], 'cn');
+  assert.equal(metaSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(metaSigned.headers['passport-sdk-version'], '6031190');
+});
+
+test('parseSearchPayload recursively expands generic lynx_data and nested cell_data playable items', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [{
+        cell_name: '精选卡片',
+        lynx_data: JSON.stringify({
+          items: [{
+            cell_data: [{
+              video_data: [{
+                series_id: '7723939994166889496',
+                title: '偏要心动',
+                content_type: 1,
+                episode_cnt: 77,
+              }],
+            }],
+          }],
+        }),
+      }],
+    }],
+  });
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].series_id, '7723939994166889496');
+  assert.equal(result.results[0].series_title, '偏要心动');
+  assert.equal(result.results[0].episode_count, 77);
+});

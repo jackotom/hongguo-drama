@@ -342,46 +342,44 @@ function parseSearchPayload(payload, { page = 1 } = {}) {
     seen.add(item.series_id);
     results.push(item);
   };
-  for (const cell of Array.isArray(tab.data) ? tab.data : []) {
-    const videos = Array.isArray(cell?.video_data) ? cell.video_data.filter(playableSeries) : [];
+  const expandNode = (node, depth = 0, extra = {}) => {
+    if (!node || depth > 8) return;
+    if (Array.isArray(node)) {
+      for (const entry of node) expandNode(entry, depth, extra);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    const nodeName = String(node.cell_name || '');
+    const nodeUrl = String(node.cell_url || '');
+    const isSeriesCard = nodeName === '系列剧' || nodeUrl.includes('same_ip_same_series_land_page');
+    const nextExtra = isSeriesCard && !extra.same_series ? { ...extra, same_series: true } : extra;
+
+    const videos = Array.isArray(node.video_data) ? node.video_data.filter(playableSeries) : [];
     const sharedCell = videos.length > 1;
     for (const video of videos) {
-      pushItem(toSearchItem(video, cell, {}, { sharedCell }));
+      pushItem(toSearchItem(video, node, nextExtra, { sharedCell }));
     }
-    for (const item of collectUpcomingFromCell(cell)) {
+    if (!Array.isArray(node.video_data) && playableSeries(node)) {
+      pushItem(toSearchItem(node, {}, nextExtra, { sharedCell: true }));
+    }
+    for (const item of collectUpcomingFromCell(node, nextExtra)) {
       pushItem(item);
     }
-    if (Array.isArray(cell?.cell_data)) {
-      for (const subCell of cell.cell_data) {
-        for (const item of collectUpcomingFromCell(subCell)) {
-          pushItem(item);
-        }
+    for (const key of ['cell_data', 'data', 'items']) {
+      if (Array.isArray(node[key])) {
+        expandNode(node[key], depth + 1, nextExtra);
       }
     }
-    const lynx = parseLynxCell(cell);
-    const lynxName = String(cell?.cell_name || lynx?.cell_name || '');
-    const lynxUrl = String(cell?.cell_url || lynx?.cell_url || '');
-    const isSeriesCard = lynxName === '系列剧' || lynxUrl.includes('same_ip_same_series_land_page');
-    const isAltVersionCard = lynxName === '其他版本' || lynxUrl.includes('same_ip_diff_series_land_page');
-    const lynxExtra = isSeriesCard ? { same_series: true } : {};
-    for (const item of collectUpcomingFromCell(lynx, lynxExtra)) {
-      pushItem(item);
+    const lynx = parseLynxCell(node);
+    if (lynx) {
+      const lynxName = String(lynx?.cell_name || nodeName);
+      const lynxUrl = String(lynx?.cell_url || nodeUrl);
+      const lynxSeries = lynxName === '系列剧' || lynxUrl.includes('same_ip_same_series_land_page');
+      const lynxExtra = lynxSeries && !nextExtra.same_series ? { ...nextExtra, same_series: true } : nextExtra;
+      expandNode(lynx, depth + 1, lynxExtra);
     }
-    if (Array.isArray(lynx?.cell_data)) {
-      for (const subCell of lynx.cell_data) {
-        if (isSeriesCard || isAltVersionCard) {
-          const subVideos = Array.isArray(subCell?.video_data) ? subCell.video_data.filter(playableSeries) : [];
-          const subShared = subVideos.length > 1;
-          for (const subVideo of subVideos) {
-            pushItem(toSearchItem(subVideo, subCell, lynxExtra, { sharedCell: subShared }));
-          }
-        }
-        for (const item of collectUpcomingFromCell(subCell, lynxExtra)) {
-          pushItem(item);
-        }
-      }
-    }
-  }
+  };
+  expandNode(Array.isArray(tab.data) ? tab.data : [], 0, {});
   const hasMore = tab.has_more === true && page < 50;
   return {
     success: true,
@@ -510,7 +508,12 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
         offset: String(offset),
       };
       if (sessionId) params.session_id = sessionId;
-      const signed = signedMetadataRequest(SERIES_PLAN_PATH, params);
+      const signed = signedMetadataRequest(
+        SERIES_PLAN_PATH,
+        params,
+        null,
+        isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined,
+      );
       const payload = await request(signed, budget);
       if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
         if (pageIndex === 0) {
@@ -556,7 +559,7 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
           filter_ids: id,
           user_is_login: '0',
           session_uuid: crypto.randomUUID(),
-        });
+        }, null, isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined);
         const singleColPayload = await request(singleColSigned, budget);
         if (singleColPayload && typeof singleColPayload === 'object' && Number(singleColPayload.code ?? 0) === 0) {
           const singleColBlocks = Array.isArray(singleColPayload.data) ? singleColPayload.data : [];
@@ -652,7 +655,7 @@ function buildV5SearchRequest({ keyword, page = 1, cursor = null, identity, host
   return signedV5ReadRequest(SEARCH_API_PATH, params, identity, { host });
 }
 
-async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, request = defaultRequest, identityRequest = getPlaybackDevice, v5Fallback } = {}) {
+async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, request = defaultRequest, identityRequest = getPlaybackDevice, v5Fallback, host = '' } = {}) {
   const kw = cleanTitle(keyword);
   if (!kw || kw.length > 80) throw appError('App 搜索词无效', 'APP_INPUT');
   const pg = parseSearchInteger(page);
@@ -664,8 +667,12 @@ async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, reque
   if (budget <= Date.now()) throw appError('App 搜索超时', 'APP_TIMEOUT');
   const identity = await identityRequest(requestJson);
   if (budget <= Date.now()) throw appError('App 搜索超时', 'APP_TIMEOUT');
-  const allowV5 = v5Fallback === undefined ? request === defaultRequest : v5Fallback === true;
-  const signed = signedSearchRequest({ keyword: kw, page: pg, cursor, identity });
+  const isDefaultTransport = request === defaultRequest;
+  const allowV5 = v5Fallback === undefined ? isDefaultTransport : v5Fallback === true;
+  // 真实网络环境下优先直连 api5-normal-lq.fqnovel.com（与国内区标识 X-Tt-Store-Region: cn 配合），
+  // 一次请求即可返回已上线剧集与未上线预告季，兼顾海外可达性与低延迟。
+  const primaryHost = host || (isDefaultTransport ? 'api5-normal-lq.fqnovel.com' : '');
+  const signed = signedSearchRequest({ keyword: kw, page: pg, cursor, identity, ...(primaryHost ? { host: primaryHost } : {}) });
   let primary = null;
   let primaryError = null;
   try {

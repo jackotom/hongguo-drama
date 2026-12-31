@@ -417,8 +417,8 @@ function getDefaultSettings() {
     watch_updates_enabled: true,
     watch_sequels_enabled: true,
     watch_notifications_enabled: false,
-    // 实验：红果 App 搜索优先；失败/空结果自动回退官网 API。
-    search_app_enabled: false,
+    // 红果 App 搜索默认优先（直连 api5-normal-lq + 国内区标识，速度快且海外稳定）；失败或空结果自动回退官网。
+    search_app_enabled: true,
     // ===== 网络代理 =====
     // proxy_enabled: 是否启用代理（关闭时忽略系统代理，直连）
     // proxy_mode:    system=跟随系统/环境变量 · custom=手动指定 · direct=强制直连
@@ -2417,7 +2417,7 @@ async function searchAtSourcePage(keyword, options = {}) {
     throw new Error('该搜索通道不支持加载更多，请重新搜索');
   }
   const webInCooldown = Date.now() < webSearchCooldownUntil;
-  const appEnabled = (options?.appSearch === true || (options?.appSearch !== false && getCurrentSettings().search_app_enabled === true))
+  const appEnabled = (options?.appSearch === true || (options?.appSearch !== false && getCurrentSettings().search_app_enabled !== false))
     && Date.now() >= appSearchCooldownUntil;
   const preferAppDuringWebCooldown = !appEnabled && options?.appSearch !== false
     && webInCooldown && Date.now() >= appSearchCooldownUntil;
