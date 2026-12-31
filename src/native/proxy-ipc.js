@@ -25,7 +25,20 @@ function registerProxyIpc({
 
   // 用当前表单值实测代理是否连通（未保存也能测）
   ipcMain.handle('test-proxy', async (_event, draft) => {
-    const settings = applyEditableSettings(getCurrentSettings(), draft);
+    const peek = getCurrentSettings();
+    const nextEnabled = Object.prototype.hasOwnProperty.call(draft || {}, 'proxy_enabled')
+      ? draft.proxy_enabled === true
+      : peek.proxy_enabled === true;
+    const nextMode = Object.prototype.hasOwnProperty.call(draft || {}, 'proxy_mode')
+      ? draft.proxy_mode
+      : peek.proxy_mode;
+    const needsSavedPassword = nextEnabled && nextMode === 'custom'
+      && draft?.clear_proxy_password !== true
+      && !(typeof draft?.proxy_password === 'string' && draft.proxy_password.length > 0);
+    const settings = applyEditableSettings(
+      needsSavedPassword ? getCurrentSettings({ includeProxyPassword: true }) : peek,
+      draft,
+    );
     const resolved = resolveProxyConfig(settings);
     if (resolved.mode === 'custom' && !resolved.url) {
       return { success: false, error: '请填写完整的代理地址与端口' };

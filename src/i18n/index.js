@@ -71,10 +71,23 @@ function refresh() {
     Promise.resolve(window.electronAPI?.setInterfaceLanguage?.(language)).catch(() => {});
   } catch { /* Native menu updates must not block interface language or saved preferences. */ }
 }
+const APP_INFO_TIMEOUT_MS = 2000;
 export async function initializeLanguage() {
   try {
-    const info = await window.electronAPI?.getAppInfo?.();
-    locale = info?.systemLocale || locale;
+    const request = window.electronAPI?.getAppInfo?.();
+    if (request && typeof request.then === 'function') {
+      let info;
+      if (typeof setTimeout === 'function' && typeof clearTimeout === 'function') {
+        let timer;
+        info = await Promise.race([
+          request,
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), APP_INFO_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(timer));
+      } else {
+        info = await request;
+      }
+      locale = info?.systemLocale || locale;
+    }
   } catch { /* Browser locale remains available when the native bridge is absent. */ }
   refresh();
 }

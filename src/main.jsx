@@ -11,11 +11,18 @@ import { initializeLanguage } from './i18n';
 initializePosterSize();
 
 
-initializeLanguage().then(() => ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-));
+let mounted = false;
+function mountApp() {
+  if (mounted) return;
+  mounted = true;
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </React.StrictMode>,
+  );
+}
+
+initializeLanguage().catch(() => {}).finally(mountApp);
 

@@ -401,6 +401,10 @@ function createDesktopUxController({
     if (normalized && !registered && globalShortcut?.register) {
       return { success: false, error: '该全局快捷键已被其他程序占用，请换一个组合键' };
     }
+    if (!normalized && passthrough) {
+      const hasRecoveryTray = Boolean(tray && !tray.isDestroyed?.() && (trayHasVisibleIcon || !iconPath));
+      if (!hasRecoveryTray) setMousePassthrough(false);
+    }
     if (persist) {
       try { saveSettingsPatch?.({ mouse_passthrough_key: normalized }); } catch {}
     }

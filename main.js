@@ -496,7 +496,11 @@ async function applyProxyForStartup(settings) {
 }
 
 function getCurrentSettings() {
-  const saved = store.getSettings() || {};
+  const options = arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : {};
+  const peek = store.getSettings({ includeSecret: false }) || {};
+  const needsProxySecret = options.includeProxyPassword === true
+    || (peek.proxy_enabled === true && peek.proxy_mode === 'custom');
+  const saved = needsProxySecret ? (store.getSettings({ includeSecret: true }) || {}) : peek;
   const merged = { ...getDefaultSettings(), ...saved };
   merged.stealth_wake_region = normalizeStealthWakeRegion(merged.stealth_wake_region);
   merged.fast_conversion = merged.fast_conversion === true;
@@ -796,13 +800,15 @@ function visibleSeries() {
 // 现在由 runTask 自行在结束时回调 pumpQueue，调度器只负责按并发上限派发。
 let hongguoDownloadReadyAt = 0;
 let downloadQueueTimer = null;
+const MAX_POST_PROCESSING_TASKS = 200;
 function maxPostProcessingTasks() {
-  const transcodeLimit = typeof MAX_CONCURRENT_TRANSCODES === 'number' && Number.isFinite(MAX_CONCURRENT_TRANSCODES)
-    ? Math.max(1, MAX_CONCURRENT_TRANSCODES)
-    : 1;
-  // Cap in-flight post-processing tasks so fast downloads cannot accumulate unbounded temp handles,
-  // disk I/O, and ffmpeg child processes while waiting for transcode/verify slots.
-  return Math.max(2, transcodeLimit + 1);
+  if (typeof MAX_POST_PROCESSING_BACKPRESSURE === 'number' && Number.isFinite(MAX_POST_PROCESSING_BACKPRESSURE)) {
+    return Math.max(1, Math.floor(MAX_POST_PROCESSING_BACKPRESSURE));
+  }
+  // Decouple download concurrency from transcode concurrency so finished downloads immediately
+  // free network slots while transcodes drain in the background via download-codec's semaphore,
+  // keeping only a high-watermark guard against unbounded temp accumulation.
+  return MAX_POST_PROCESSING_TASKS;
 }
 
 function pumpQueue() {
@@ -6976,7 +6982,17 @@ ipcMain.handle('test-playback-source', async (_event, rawSourceId) => {
 
 async function saveSettings(settings) {
   try {
-    const current = getCurrentSettings();
+    const peekCurrent = getCurrentSettings();
+    const nextProxyEnabled = Object.prototype.hasOwnProperty.call(settings || {}, 'proxy_enabled')
+      ? settings.proxy_enabled === true
+      : peekCurrent.proxy_enabled === true;
+    const nextProxyMode = Object.prototype.hasOwnProperty.call(settings || {}, 'proxy_mode')
+      ? settings.proxy_mode
+      : peekCurrent.proxy_mode;
+    const needsSavedProxyPassword = nextProxyEnabled && nextProxyMode === 'custom'
+      && settings?.clear_proxy_password !== true
+      && !(typeof settings?.proxy_password === 'string' && settings.proxy_password.length > 0);
+    const current = needsSavedProxyPassword ? getCurrentSettings({ includeProxyPassword: true }) : peekCurrent;
     const wasCheckingUpdates = current.app_updates_enabled !== false;
     const merged = applyEditableSettings(current, settings);
     merged.download_quality = normalizeDownloadQuality(merged.download_quality);
@@ -7004,7 +7020,10 @@ async function saveSettings(settings) {
       throw error;
     }
     // Window/source preferences may change while the native proxy operation is pending.
-    const latest = applyEditableSettings(getCurrentSettings(), settings);
+    const latest = applyEditableSettings(
+      needsSavedProxyPassword ? getCurrentSettings({ includeProxyPassword: true }) : getCurrentSettings(),
+      settings,
+    );
     latest.download_quality = merged.download_quality;
     latest.download_codec = merged.download_codec;
     latest.download_encoder = merged.download_encoder;
@@ -8379,18 +8398,22 @@ function createWindow() {
     },
   };
   mainWindow = process.platform === 'darwin' ? new BaseWindow(options) : new BrowserWindow(options);
+  let resizeMacView = null;
   if (process.platform === 'darwin') {
     // Own the live view so stealth can move it to a panel without recreating the player.
     const root = mainWindow.contentView;
     const view = new WebContentsView({ webPreferences: options.webPreferences });
     mainWindow.webContents = view.webContents;
     root.addChildView(view);
-    const resizeView = () => {
+    resizeMacView = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
       const { width, height } = root.getBounds();
-      view.setBounds({ x: 0, y: 0, width, height });
+      if (width > 0 && height > 0) view.setBounds({ x: 0, y: 0, width, height });
     };
-    root.on('bounds-changed', resizeView);
-    resizeView();
+    root.on('bounds-changed', resizeMacView);
+    mainWindow.on('show', resizeMacView);
+    mainWindow.on('resize', resizeMacView);
+    resizeMacView();
   }
   const contents = mainWindow.webContents;
 
@@ -8417,18 +8440,64 @@ function createWindow() {
     isNormal: () => !stealth.enabled && !layoutChanging && Date.now() >= layoutMemorySuppressedUntil,
     getLayout: () => windowLayout,
   });
-  mainWindow.webContents.once('did-finish-load', () => {
+  let loadRetryTimer = null;
+  let loadRetryCount = 0;
+  const MAX_MAIN_LOAD_RETRIES = 2;
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const page = process.platform === 'darwin' ? mainWindow.webContents : mainWindow;
+  const isMainAlive = () => Boolean(mainWindow && !mainWindow.isDestroyed?.() && contents && !contents.isDestroyed?.());
+  function scheduleMainReload(reason) {
+    if (!isMainAlive()) return;
+    if (loadRetryTimer || loadRetryCount >= MAX_MAIN_LOAD_RETRIES) return;
+    loadRetryCount += 1;
+    const delayMs = loadRetryCount === 1 ? 350 : 800;
+    console.warn(`[Window] 主界面加载异常（${reason}），${delayMs}ms 后自动重试（${loadRetryCount}/${MAX_MAIN_LOAD_RETRIES}）`);
+    loadRetryTimer = setTimeout(() => {
+      loadRetryTimer = null;
+      loadMainEntry();
+    }, delayMs);
+    loadRetryTimer.unref?.();
+  }
+  function loadMainEntry() {
+    if (!isMainAlive()) return;
+    const task = devUrl
+      ? page.loadURL(devUrl)
+      : page.loadFile(path.join(__dirname, 'dist-react', 'index.html'));
+    Promise.resolve(task).catch(error => {
+      if (!isMainAlive()) return;
+      if (error?.code === 'ERR_ABORTED') return;
+      scheduleMainReload(`load-error:${error?.code || error?.message || 'unknown'}`);
+    });
+  }
+  contents.on?.('did-finish-load', () => {
+    loadRetryCount = 0;
+    if (loadRetryTimer) { clearTimeout(loadRetryTimer); loadRetryTimer = null; }
+    resizeMacView?.();
+  });
+  contents.on?.('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    scheduleMainReload(`did-fail-load:${errorCode}:${errorDescription || ''}`);
+  });
+  contents.on?.('render-process-gone', (_event, details) => {
+    if (details?.reason === 'clean-exit') return;
+    scheduleMainReload(`render-process-gone:${details?.reason || 'unknown'}`);
+  });
+  mainWindow.webContents.once?.('did-finish-load', () => {
     if (storageError) sendToRenderer('storage-error', storageError);
     strategyHub?.flushPendingDraft?.();
+    if (process.platform === 'darwin' && mainWindow && !mainWindow.isDestroyed?.() && !stealth.enabled && !bossKey.hidden) {
+      resizeMacView?.();
+      mainWindow.show?.();
+      mainWindow.focus?.();
+    }
   });
 
   // 开发模式加载 vite dev server，生产模式加载打包产物
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
-  const page = process.platform === 'darwin' ? mainWindow.webContents : mainWindow;
-  if (devUrl) {
-    page.loadURL(devUrl);
-  } else {
-    page.loadFile(path.join(__dirname, 'dist-react', 'index.html'));
+  loadMainEntry();
+  if (process.platform === 'darwin' && !stealth.enabled && !bossKey.hidden) {
+    mainWindow.show?.();
+    mainWindow.focus?.();
+    app.focus?.({ steal: true });
   }
 
   mainWindow.on('close', event => {
@@ -8439,6 +8508,7 @@ function createWindow() {
     }
   });
   mainWindow.on('closed', () => {
+    if (loadRetryTimer) { clearTimeout(loadRetryTimer); loadRetryTimer = null; }
     stealth.dispose();
     if (process.platform === 'darwin' && !contents.isDestroyed()) contents.destroy();
     clearGroupMovies();

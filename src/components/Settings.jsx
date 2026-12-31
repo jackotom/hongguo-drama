@@ -282,7 +282,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         setSettings(fresh);
         setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
         setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
-        setPassthroughKeyDraft(fresh.mouse_passthrough_key || 'CommandOrControl+Shift+T');
+        setPassthroughKeyDraft(fresh.mouse_passthrough_key === undefined ? 'CommandOrControl+Shift+T' : String(fresh.mouse_passthrough_key || ''));
       }
     } catch (error) {
       if (version === refreshVersion.current) setLoadError(error.message || '设置加载失败，请重试');
@@ -764,13 +764,15 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
                 <button key={preset} type="button" className={`btn-chip ${passthroughKeyDraft === preset ? 'btn-chip-primary' : ''}`}
                   onClick={() => { setPassthroughKeyDraft(preset); void applyPassthroughKey(preset); }}>{preset}</button>
               ))}
+              <button type="button" className={`btn-chip ${passthroughKeyDraft === '' ? 'btn-chip-primary' : ''}`}
+                onClick={() => { setPassthroughKeyDraft(''); void applyPassthroughKey(''); }}>{t("关闭快捷键")}</button>
             </div>
             <div className="folder-row mt8">
               <input id="mouse-passthrough-key" type="text" className="input-field" value={passthroughKeyDraft}
-                onChange={event => { editedKeys.current.add('mouse_passthrough_key'); setPassthroughKeyDraft(event.target.value); }} placeholder="CommandOrControl+Shift+T" />
+                onChange={event => { editedKeys.current.add('mouse_passthrough_key'); setPassthroughKeyDraft(event.target.value); }} placeholder={t("留空即关闭全局快捷键（例：CommandOrControl+Shift+T）")} />
               <button type="button" className="btn btn-outline" onClick={() => applyPassthroughKey()}>{t("应用快捷键")}</button>
             </div>
-            <p className="settings-hint">{t("开启鼠标穿透后，窗口会忽略鼠标点击，可用此全局快捷键或系统托盘菜单随时恢复。")}</p>
+            <p className="settings-hint">{t("开启鼠标穿透后，窗口会忽略鼠标点击，可用此全局快捷键或系统托盘菜单随时恢复。")}{t("如担心误触，可点击「关闭快捷键」彻底禁用全局热键，仍可通过系统托盘菜单恢复。")}</p>
             {passthroughKeyNotice && <p className="settings-hint" role="status">{t(passthroughKeyNotice)}</p>}
           </div>
         )}

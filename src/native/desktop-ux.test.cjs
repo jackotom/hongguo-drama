@@ -230,3 +230,38 @@ test('desktop-ux refuses mouse passthrough lockout and rolls back failed shortcu
   ctrl2.showMainWindow();
   assert.equal(bossRestored, 1);
 });
+
+test('disabling mouse passthrough shortcut unregisters it and exits passthrough when tray is unavailable', () => {
+  const registered = new Set();
+  const win = {
+    isDestroyed: () => false,
+    isAlwaysOnTop: () => false,
+    setAlwaysOnTop: () => {},
+    setIgnoreMouseEvents: () => {},
+  };
+  let savedSettings = { tray_enabled: false, mouse_passthrough_key: 'Alt+Shift+T' };
+  const ctrl = createDesktopUxController({
+    Tray: null,
+    nativeImage: null,
+    globalShortcut: {
+      register: key => { registered.add(key); return true; },
+      unregister: key => { registered.delete(key); },
+    },
+    getMainWindow: () => win,
+    getSettings: () => savedSettings,
+    saveSettingsPatch: patch => { savedSettings = { ...savedSettings, ...patch }; },
+    iconPath: '/nonexistent/icon.png',
+  });
+  ctrl.start();
+  assert.ok(registered.has('Alt+Shift+T'));
+  assert.equal(ctrl.setMousePassthrough(true).success, true);
+  assert.equal(ctrl.getMousePassthrough().enabled, true);
+
+  const disabled = ctrl.setMousePassthroughKey('');
+  assert.equal(disabled.success, true);
+  assert.equal(disabled.key, '');
+  assert.equal(disabled.shortcutRegistered, false);
+  assert.equal(registered.size, 0);
+  assert.equal(savedSettings.mouse_passthrough_key, '');
+  assert.equal(ctrl.getMousePassthrough().enabled, false);
+});
