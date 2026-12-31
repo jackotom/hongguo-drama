@@ -36,6 +36,12 @@ const REQUEST_TIMEOUT_MS = 15000;
 const CALENDAR_LIST_TIMEOUT_MS = 25000;
 const CALENDAR_DETAIL_TIMEOUT_MS = 20000;
 const MAX_CALENDAR_ROUNDS = 6;
+const SUBSCRIBE_FUTURE_PAGE_SIZE = 24;
+const SUBSCRIBE_FUTURE_INITIAL_PAGES = 5;
+const SUBSCRIBE_TODAY_INITIAL_PAGES = 5;
+const SUBSCRIBE_PAST_INITIAL_PAGES = 6;
+const SUBSCRIBE_BURST_PAGES = 5;
+const MAX_SUBSCRIBE_DATE_PAGES = 45;
 const MULTI_DETAIL_BATCH_SIZE = 80;
 const MULTI_DETAIL_CONCURRENCY = 8;
 const MAX_SESSIONS = 24;
@@ -58,9 +64,9 @@ const WEB_RANK_CATEGORY_TAGS = {
 };
 
 const CALENDAR_SOURCES = [
-  { key: 'land:short_play:online_time', kind: 'released', genre: 'short_play', sort: 'online_time', limit: 100, initialPages: 4, morePages: 4 },
+  { key: 'land:short_play:online_time', kind: 'released', genre: 'short_play', sort: 'online_time', limit: 100, initialPages: 6, morePages: 4 },
   { key: 'land:short_play:hot_score', kind: 'released', genre: 'short_play', sort: 'hot_score', limit: 50, initialPages: 1, morePages: 1 },
-  { key: 'land:comic_series:online_time', kind: 'released', genre: 'comic_series', sort: 'online_time', limit: 100, initialPages: 2, morePages: 3 },
+  { key: 'land:comic_series:online_time', kind: 'released', genre: 'comic_series', sort: 'online_time', limit: 100, initialPages: 4, morePages: 3 },
   { key: 'land:comic_series:hot_score', kind: 'released', genre: 'comic_series', sort: 'hot_score', limit: 100, initialPages: 1, morePages: 2 },
   { key: 'land:ai_series:online_time', kind: 'released', genre: 'ai_series', sort: 'online_time', limit: 100, initialPages: 2, morePages: 3 },
   { key: 'land:ai_series:hot_score', kind: 'released', genre: 'ai_series', sort: 'hot_score', limit: 100, initialPages: 1, morePages: 2 },
@@ -1266,35 +1272,54 @@ async function fetchSubscribeCalendarPage({
   if (compactDate) params.target_date = compactDate;
 
   const preserveFields = ['item_id', 'item_id_str', 'series_id', 'series_id_str', 'book_id', 'vid'];
+  const sendSigned = async (signed) => {
+    if (typeof calendarRequest === 'function') {
+      return calendarRequest(signed, deadline, params);
+    }
+    const remaining = Math.max(500, deadline - Date.now());
+    return accountRequest(
+      signed.url,
+      {
+        method: 'GET',
+        headers: signed.headers,
+        preserveLargeIntegerFields: preserveFields,
+      },
+      deadline,
+      AbortSignal.timeout(remaining),
+    );
+  };
   let payload = null;
   let lastError = null;
+  let identity = null;
   try {
-    const identity = await identityRequest(accountRequest);
-    const signed = signedAccountRequest(SUBSCRIBE_LIST_API, params, identity, {
-      host: SUBSCRIBE_CALENDAR_HOST,
-    });
-    if (typeof calendarRequest === 'function') {
-      payload = await calendarRequest(signed, deadline, params);
-    } else {
-      const remaining = Math.max(500, deadline - Date.now());
-      payload = await accountRequest(
-        signed.url,
-        {
-          method: 'GET',
-          headers: signed.headers,
-          preserveLargeIntegerFields: preserveFields,
-        },
-        deadline,
-        AbortSignal.timeout(remaining),
-      );
-    }
-    return parseSubscribeCalendarPayload(payload, {
-      offset: normOffset,
-      subscribeOffset,
-      fallbackDateKey,
-    });
+    identity = await identityRequest(accountRequest);
   } catch (error) {
     lastError = error;
+  }
+
+  // 优先走 V5 74532（含国内区请求头 X-Tt-Store-Region: cn / did），可拉出各未来/历史日期完整漫剧+真人+AI 排期
+  // （旧版 72232 会在未来日期被上游截断到仅 ~24-37 部）；失败时平滑回退旧版 72232 签名与已登录账号会话。
+  if (identity) {
+    const signers = [
+      () => signedV5ReadRequest(SUBSCRIBE_LIST_API, params, identity, { host: SUBSCRIBE_CALENDAR_HOST }),
+      ...(typeof calendarRequest !== 'function'
+        ? [() => signedAccountRequest(SUBSCRIBE_LIST_API, params, identity, { host: SUBSCRIBE_CALENDAR_HOST })]
+        : []),
+    ];
+    for (let i = 0; i < signers.length; i += 1) {
+      if (i > 0 && deadline - Date.now() <= 600) break;
+      try {
+        const signed = signers[i]();
+        payload = await sendSigned(signed);
+        return parseSubscribeCalendarPayload(payload, {
+          offset: normOffset,
+          subscribeOffset,
+          fallbackDateKey,
+        });
+      } catch (error) {
+        lastError = error;
+      }
+    }
   }
 
   if (typeof accountReadJson === 'function' && deadline - Date.now() > 800) {
@@ -1920,6 +1945,7 @@ function ensureSubscribeDayBucket(session, dateKey) {
     session.daysByKey.set(dateKey, {
       itemsById: new Map(),
       loaded: false,
+      pagesLoaded: 0,
       cursor: { nextOffset: 0, subscribeOffset: null, sessionId: '', hasMore: false },
     });
   }
@@ -1929,17 +1955,21 @@ function ensureSubscribeDayBucket(session, dateKey) {
 function applySubscribePageToBucket(session, dateKey, pageData) {
   const bucket = ensureSubscribeDayBucket(session, dateKey);
   bucket.loaded = true;
+  bucket.pagesLoaded = (bucket.pagesLoaded || 0) + 1;
+  let added = 0;
+  for (const item of pageData.items) {
+    const id = String(item.series_id);
+    const existing = bucket.itemsById.get(id);
+    if (!existing) added += 1;
+    bucket.itemsById.set(id, existing ? { ...existing, ...item } : { ...item, date_key: item.date_key || dateKey });
+  }
   bucket.cursor = {
     nextOffset: pageData.nextOffset,
     subscribeOffset: pageData.subscribeOffset,
     sessionId: pageData.sessionId || bucket.cursor.sessionId || '',
-    hasMore: pageData.hasMore,
+    hasMore: Boolean(pageData.hasMore) && bucket.pagesLoaded < MAX_SUBSCRIBE_DATE_PAGES,
   };
-  for (const item of pageData.items) {
-    const id = String(item.series_id);
-    const existing = bucket.itemsById.get(id);
-    bucket.itemsById.set(id, existing ? { ...existing, ...item } : { ...item, date_key: item.date_key || dateKey });
-  }
+  return added;
 }
 
 function createSubscribeCalendarSessionFromFirst(first, { fallbackTodayKey, normTargetDate = '' }) {
@@ -2004,6 +2034,156 @@ async function loadSubscribeCalendarDate(session, dk, {
   return task;
 }
 
+async function loadSubscribeCalendarDateBurst(session, dk, {
+  maxPages = 1,
+  deadline,
+  identityRequest,
+  accountRequest,
+  accountReadJson,
+  calendarRequest,
+  parallelFuture = true,
+} = {}) {
+  const targetPages = Math.max(1, Math.min(MAX_SUBSCRIBE_DATE_PAGES, Number(maxPages) || 1));
+  if (!session.dateOrder.includes(dk)) {
+    session.dateOrder.push(dk);
+    session.dateOrder.sort();
+  }
+  const bucket = ensureSubscribeDayBucket(session, dk);
+  const inflightKey = `${dk}:burst:${bucket.loaded ? bucket.cursor.nextOffset : 'init'}:${bucket.cursor.subscribeOffset ?? ''}`;
+  if (session.inflightDates?.has(inflightKey)) {
+    return session.inflightDates.get(inflightKey);
+  }
+  const task = (async () => {
+    let fetchedPages = 0;
+    let totalAdded = 0;
+    const todayKey = session.todayKey || '';
+    const isFutureDate = Boolean(todayKey && dk > todayKey);
+
+    // 若尚未加载第 1 页，先拉第 1 页以获取初始 sessionId / nextOffset / hasMore
+    if (!bucket.loaded) {
+      const firstPage = await fetchSubscribeCalendarPage({
+        offset: 0,
+        subscribeOffset: null,
+        sessionId: '',
+        targetDate: dk,
+        deadline,
+        identityRequest,
+        accountRequest,
+        accountReadJson,
+        calendarRequest,
+      });
+      totalAdded += applySubscribePageToBucket(session, dk, firstPage);
+      fetchedPages += 1;
+      if (!bucket.cursor.hasMore || fetchedPages >= targetPages) {
+        return { ok: true, fetchedPages, added: totalAdded };
+      }
+    } else if (!bucket.cursor.hasMore) {
+      return { ok: true, fetchedPages: 0, added: 0, skipped: true };
+    }
+
+    const remainingPages = Math.min(
+      targetPages - fetchedPages,
+      Math.max(0, MAX_SUBSCRIBE_DATE_PAGES - (bucket.pagesLoaded || 0)),
+    );
+    if (remainingPages <= 0 || Date.now() >= deadline - 400) {
+      return { ok: true, fetchedPages, added: totalAdded };
+    }
+
+    // 未来日期（> todayKey）在 V5 74532 下支持无重复并行 offset（步长 24）；
+    // 若并行页出现异常或重复率 >= 50%，自动平滑回退到串行 session_id 翻页。
+    const canParallel = Boolean(
+      parallelFuture
+      && isFutureDate
+      && remainingPages > 1
+      && bucket.cursor.subscribeOffset === null
+      && bucket.cursor.nextOffset > 0,
+    );
+
+    if (canParallel) {
+      const baseOffset = bucket.cursor.nextOffset;
+      const baseSessionId = bucket.cursor.sessionId || '';
+      const step = SUBSCRIBE_FUTURE_PAGE_SIZE;
+      const settled = await Promise.allSettled(
+        Array.from({ length: remainingPages }, (_, idx) => fetchSubscribeCalendarPage({
+          offset: baseOffset + idx * step,
+          subscribeOffset: null,
+          sessionId: baseSessionId,
+          targetDate: dk,
+          deadline,
+          identityRequest,
+          accountRequest,
+          accountReadJson,
+          calendarRequest,
+        })),
+      );
+      let needsSerialFallback = false;
+      for (let i = 0; i < settled.length; i += 1) {
+        const entry = settled[i];
+        if (entry.status !== 'fulfilled') {
+          if (fetchedPages === 0 && i === 0) throw entry.reason;
+          needsSerialFallback = true;
+          break;
+        }
+        const pageData = entry.value;
+        const pageIds = pageData.items.map(item => String(item.series_id));
+        const overlapCount = pageIds.filter(id => bucket.itemsById.has(id)).length;
+        if (pageIds.length > 0 && (overlapCount / pageIds.length) >= 0.5) {
+          needsSerialFallback = true;
+          break;
+        }
+        const added = applySubscribePageToBucket(session, dk, pageData);
+        totalAdded += added;
+        fetchedPages += 1;
+        if (!bucket.cursor.hasMore || added === 0) {
+          bucket.cursor.hasMore = false;
+          return { ok: true, fetchedPages, added: totalAdded };
+        }
+      }
+      if (!needsSerialFallback) {
+        return { ok: true, fetchedPages, added: totalAdded };
+      }
+    }
+
+    // 串行翻页（历史日期 / 今日 / 并行检测回退）
+    while (
+      fetchedPages < targetPages
+      && bucket.cursor.hasMore
+      && (bucket.pagesLoaded || 0) < MAX_SUBSCRIBE_DATE_PAGES
+      && Date.now() < deadline - 400
+    ) {
+      let pageData;
+      try {
+        pageData = await fetchSubscribeCalendarPage({
+          offset: bucket.cursor.nextOffset,
+          subscribeOffset: bucket.cursor.subscribeOffset,
+          sessionId: bucket.cursor.sessionId,
+          targetDate: dk,
+          deadline,
+          identityRequest,
+          accountRequest,
+          accountReadJson,
+          calendarRequest,
+        });
+      } catch (error) {
+        if (fetchedPages === 0) throw error;
+        break;
+      }
+      const added = applySubscribePageToBucket(session, dk, pageData);
+      totalAdded += added;
+      fetchedPages += 1;
+      if (added === 0) {
+        bucket.cursor.hasMore = false;
+        break;
+      }
+    }
+    return { ok: true, fetchedPages, added: totalAdded };
+  })().finally(() => {
+    session.inflightDates?.delete(inflightKey);
+  });
+  session.inflightDates?.set(inflightKey, task);
+  return task;
+}
+
 async function fetchSubscribeCalendarRemainingDates(session, {
   deadline,
   identityRequest,
@@ -2011,31 +2191,66 @@ async function fetchSubscribeCalendarRemainingDates(session, {
   accountReadJson,
   calendarRequest,
   concurrency = CALENDAR_CONCURRENCY,
-}) {
-  const otherDates = session.dateOrder.filter(dk => {
+  initialPagesForDate = null,
+} = {}) {
+  const todayKey = session.todayKey || '';
+  const resolveTargetPages = (dk) => {
+    if (typeof initialPagesForDate === 'function') return Math.max(1, Number(initialPagesForDate(dk, todayKey)) || 1);
+    if (Number.isInteger(initialPagesForDate) && initialPagesForDate > 0) return initialPagesForDate;
+    return 1;
+  };
+  const pendingDates = session.dateOrder.filter(dk => {
     const bucket = session.daysByKey.get(dk);
-    return !bucket || !bucket.loaded;
+    const wanted = resolveTargetPages(dk);
+    if (!bucket || !bucket.loaded) return true;
+    return bucket.cursor.hasMore && (bucket.pagesLoaded || 0) < wanted;
   });
+  // 优先拉取最接近今天的日期（明天、昨天、今天余页、后天……），保证即使在弱网下核心邻近日期也最先补齐
+  if (todayKey && pendingDates.length > 1) {
+    const toDayNum = (dk) => Math.floor(Date.parse(`${dk}T00:00:00Z`) / 86400000);
+    const todayNum = toDayNum(todayKey);
+    pendingDates.sort((a, b) => {
+      const da = toDayNum(a) - todayNum;
+      const db = toDayNum(b) - todayNum;
+      const prio = (d) => (d === 1 ? 0 : d === 0 ? 1 : d === -1 ? 2 : d > 1 ? 3 + d : 20 + Math.abs(d));
+      return prio(da) - prio(db) || a.localeCompare(b);
+    });
+  }
   const failedDates = [];
-  if (otherDates.length > 0 && deadline - Date.now() > 800) {
+  if (pendingDates.length > 0 && deadline - Date.now() > 800) {
     let nextIdx = 0;
-    const workerCount = Math.min(Math.max(1, concurrency), otherDates.length);
+    const workerCount = Math.min(Math.max(1, concurrency), pendingDates.length);
     await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (nextIdx < otherDates.length) {
+      while (nextIdx < pendingDates.length) {
         if (Date.now() >= deadline - 400) {
-          failedDates.push(otherDates[nextIdx++]);
+          failedDates.push(pendingDates[nextIdx++]);
           continue;
         }
-        const dk = otherDates[nextIdx++];
+        const dk = pendingDates[nextIdx++];
+        const bucket = session.daysByKey.get(dk);
+        const wanted = resolveTargetPages(dk);
+        const remaining = bucket?.loaded ? Math.max(0, wanted - (bucket.pagesLoaded || 0)) : wanted;
+        if (remaining <= 0) continue;
         try {
-          await loadSubscribeCalendarDate(session, dk, {
-            isMore: false,
-            deadline,
-            identityRequest,
-            accountRequest,
-            accountReadJson,
-            calendarRequest,
-          });
+          if (remaining === 1 && !bucket?.loaded) {
+            await loadSubscribeCalendarDate(session, dk, {
+              isMore: false,
+              deadline,
+              identityRequest,
+              accountRequest,
+              accountReadJson,
+              calendarRequest,
+            });
+          } else {
+            await loadSubscribeCalendarDateBurst(session, dk, {
+              maxPages: remaining,
+              deadline,
+              identityRequest,
+              accountRequest,
+              accountReadJson,
+              calendarRequest,
+            });
+          }
         } catch {
           failedDates.push(dk);
         }
@@ -2053,6 +2268,7 @@ async function fetchNewDramaCalendarViaSubscribeList({
   accountRequest = requestJson,
   accountReadJson = null,
   calendarRequest = null,
+  initialPagesForDate = null,
   now = Date.now(),
 } = {}) {
   const normTargetDate = normalizeCompactDateKey(targetDateKey);
@@ -2080,6 +2296,7 @@ async function fetchNewDramaCalendarViaSubscribeList({
       accountReadJson,
       calendarRequest,
       concurrency: CALENDAR_CONCURRENCY,
+      initialPagesForDate,
     });
 
     subscribeCalendarSession = session;
@@ -2401,7 +2618,7 @@ function buildFusedCalendarPayload(session, {
       return day;
     });
 
-  const hasMore = (session.releasedCursors.size > 0 || anySubscribeHasMore) && session.round < MAX_CALENDAR_ROUNDS;
+  const hasMore = anySubscribeHasMore || (session.releasedCursors.size > 0 && session.round < MAX_CALENDAR_ROUNDS);
   const partial = failedScopes.length > 0 || Boolean(partialErrorOverride);
   return {
     success: true,
@@ -2429,6 +2646,8 @@ async function fetchNewDramaCalendarFused({
   progressive = false,
   onUpdate = null,
   parallelOffsets = true,
+  subscribeInitialPages = null,
+  subscribeBurstPages = null,
   request = defaultMetadataRequest,
   fallbackEnabled = request === defaultMetadataRequest,
   identityRequest = getPlaybackDevice,
@@ -2444,6 +2663,18 @@ async function fetchNewDramaCalendarFused({
   const isFresh = forceRefresh || !loadMore || !fusedCalendarSession || fusedCalendarSession.expires <= Date.now();
   const listDeadline = Date.now() + CALENDAR_LIST_TIMEOUT_MS;
   const useProgressive = Boolean(isFresh && progressive && typeof onUpdate === 'function');
+  const isLiveCalendar = typeof calendarRequest !== 'function';
+  const resolveSubscribeInitialPages = (dk, tKey) => {
+    if (typeof subscribeInitialPages === 'function') return subscribeInitialPages(dk, tKey);
+    if (Number.isInteger(subscribeInitialPages) && subscribeInitialPages > 0) return subscribeInitialPages;
+    if (!isLiveCalendar) return 1;
+    if (tKey && dk > tKey) return SUBSCRIBE_FUTURE_INITIAL_PAGES;
+    if (tKey && dk === tKey) return SUBSCRIBE_TODAY_INITIAL_PAGES;
+    return SUBSCRIBE_PAST_INITIAL_PAGES;
+  };
+  const effectiveBurstPages = Number.isInteger(subscribeBurstPages) && subscribeBurstPages > 0
+    ? subscribeBurstPages
+    : (isLiveCalendar ? SUBSCRIBE_BURST_PAGES : 1);
 
   let session;
   let gen;
@@ -2524,20 +2755,23 @@ async function fetchNewDramaCalendarFused({
     try { onUpdate(payload); } catch {}
   };
 
-  // 非新鲜请求且用户提前点击了尚未加载完成的某个日期：优先单独拉取该日，不阻塞也不中断后台 Phase 2。
+  // 非新鲜请求且指定了具体日期：仅对该日期做多页突发拉取（未来日并行 5 页 +120 部，历史日 5 页 +75 部），
+  // 既不阻塞/中断后台 Phase 2，也不浪费重刷全部 landpage。
   if (!isFresh && normTargetDate && session.subscribeSession) {
     const subBucket = session.subscribeSession.daysByKey.get(normTargetDate);
-    if (!subBucket || !subBucket.loaded) {
+    if (!subBucket || !subBucket.loaded || subBucket.cursor.hasMore) {
       try {
-        await loadSubscribeCalendarDate(session.subscribeSession, normTargetDate, {
-          isMore: false,
+        await loadSubscribeCalendarDateBurst(session.subscribeSession, normTargetDate, {
+          maxPages: !subBucket?.loaded
+            ? resolveSubscribeInitialPages(normTargetDate, session.subscribeSession.todayKey || fallbackTodayKey)
+            : effectiveBurstPages,
           deadline: listDeadline,
           identityRequest: effectiveIdentityRequest,
           accountRequest,
           accountReadJson,
           calendarRequest,
         });
-        return buildFusedCalendarPayload(session, {
+        const updated = buildFusedCalendarPayload(session, {
           now,
           failedScopes: session.lastFailedScopes || [],
           failedCount: session.lastFailedCount || 0,
@@ -2546,6 +2780,11 @@ async function fetchNewDramaCalendarFused({
           syncing: !session.phase2Completed,
           suppressUndatedReleased: !session.phase2Completed,
         });
+        if (session.phase2Completed) {
+          warmUpcomingFromData(updated);
+          commitCalendarCache(updated);
+        }
+        return updated;
       } catch {
         return buildFusedCalendarPayload(session, {
           now,
@@ -2833,6 +3072,7 @@ async function fetchNewDramaCalendarFused({
             accountReadJson,
             calendarRequest,
             concurrency: CALENDAR_CONCURRENCY,
+            initialPagesForDate: resolveSubscribeInitialPages,
           });
           return { hardFailed: false, error: null, failedDates };
         })();
@@ -3046,6 +3286,7 @@ async function fetchNewDramaCalendarFused({
             accountRequest,
             accountReadJson,
             calendarRequest,
+            initialPagesForDate: resolveSubscribeInitialPages,
             now,
           });
           session.subscribeSession = subscribeCalendarSession;
@@ -3201,6 +3442,8 @@ async function fetchNewDramaCalendar(options = {}) {
     progressive = false,
     onUpdate = null,
     parallelOffsets = true,
+    subscribeInitialPages = null,
+    subscribeBurstPages = null,
     request = defaultMetadataRequest,
     fallbackEnabled = request === defaultMetadataRequest || Boolean(options?.identityRequest),
     identityRequest = getPlaybackDevice,
@@ -3236,6 +3479,8 @@ async function fetchNewDramaCalendar(options = {}) {
         progressive,
         onUpdate,
         parallelOffsets,
+        subscribeInitialPages,
+        subscribeBurstPages,
         request,
         fallbackEnabled,
         identityRequest,
@@ -3787,9 +4032,47 @@ async function searchUpcomingViaSuggest(keyword, {
 async function searchUpcomingReservations(keyword, options = {}) {
   const query = normalizeUpcomingTitle(keyword);
   if (query.length < 2) return [];
+  const isLiveDefault = (options?.request === undefined || options.request === defaultMetadataRequest)
+    && typeof options?.ssrRequest !== 'function';
   const enableSuggest = options?.suggestFallback !== undefined
     ? options.suggestFallback === true
-    : (options?.request === undefined || options.request === defaultMetadataRequest);
+    : isLiveDefault;
+
+  // 真实搜索场景下避免每次冷搜都并发抓取 3 页官网 SSR 预约榜（海外可能慢/超时拖慢搜索）：
+  // 先零耗时查内存热缓存 + 轻量 api5-normal-lq 联想词/multi-detail；仅两者皆未命中时再带紧预算查预约榜池。
+  if (isLiveDefault && enableSuggest) {
+    const warmPoolMatches = upcomingSearchCache && upcomingSearchCache.expires > Date.now()
+      ? matchUpcomingReservations(upcomingSearchCache.items, keyword)
+      : [];
+    const suggestMatches = await searchUpcomingViaSuggest(keyword, options).catch(() => []);
+    if (warmPoolMatches.length || suggestMatches.length) {
+      if (!suggestMatches.length) return warmPoolMatches;
+      if (!warmPoolMatches.length) return suggestMatches;
+      const merged = new Map();
+      for (const item of warmPoolMatches) merged.set(String(item.series_id), item);
+      for (const item of suggestMatches) {
+        const id = String(item.series_id);
+        const existing = merged.get(id);
+        merged.set(id, existing ? {
+          ...item,
+          ...existing,
+          cover: existing.cover || item.cover || '',
+          description: existing.description || item.description || '',
+          schedule_text: existing.schedule_text || item.schedule_text || '',
+          ...(existing.schedule_publish_time || item.schedule_publish_time
+            ? { schedule_publish_time: existing.schedule_publish_time || item.schedule_publish_time }
+            : {}),
+        } : item);
+      }
+      return matchUpcomingReservations([...merged.values()], keyword);
+    }
+    const baseBudget = Number(options?.deadline) > 0 ? options.deadline : Date.now() + 2500;
+    const poolBudget = Math.min(baseBudget, Date.now() + 1800);
+    if (poolBudget - Date.now() < 400) return [];
+    const poolItems = await listUpcomingReservationsPool({ ...options, deadline: poolBudget, maxPages: 2 }).catch(() => []);
+    return matchUpcomingReservations(poolItems, keyword);
+  }
+
   const [poolResult, suggestResult] = await Promise.allSettled([
     listUpcomingReservationsPool(options),
     enableSuggest ? searchUpcomingViaSuggest(keyword, options) : Promise.resolve([]),

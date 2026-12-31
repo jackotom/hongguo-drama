@@ -172,6 +172,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dislikeSeries: (seriesId, disliked) => ipcRenderer.invoke('dislike-series', seriesId, disliked),
   saveTastePreferences: (payload) => ipcRenderer.invoke('save-taste-preferences', payload),
   searchSeries: (keyword, options) => ipcRenderer.invoke('search-series', keyword, options),
+  onSearchSeriesUpdate: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on('search-series-update', listener);
+    return () => ipcRenderer.removeListener('search-series-update', listener);
+  },
   searchSeriesMore: (keyword, options) => ipcRenderer.invoke('search-series-more', keyword, options),
   findSeriesSequels: (seriesId, options) => ipcRenderer.invoke('find-series-sequels', seriesId, options),
   searchResolve: (seriesId, options) => ipcRenderer.invoke('search-resolve', seriesId, options),

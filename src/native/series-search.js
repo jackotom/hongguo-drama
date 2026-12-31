@@ -329,24 +329,82 @@ function pickExpansionSeeds(results, keyword, limit = 3) {
   return { primary, secondary };
 }
 
-async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadline) {
+function detectPrimarySeriesFamily(results, keyword) {
   const familyById = new Map();
+  const completeBases = new Set();
+  const parsedKeyword = seasonTitle(keyword);
+  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
+  const byBase = new Map();
+  for (const item of results || []) {
+    if (!item?.series_id || !item.series_title || sourceOf(String(item.series_id)) !== 'hongguo') continue;
+    const parsed = seasonTitle(item.series_title);
+    const baseNorm = parsed.base && !parsed.invalid ? normalizeTitle(parsed.base) : '';
+    if (!baseNorm || baseNorm.length < 2) continue;
+    const list = byBase.get(baseNorm) || [];
+    list.push({ item, parsed });
+    byBase.set(baseNorm, list);
+  }
+  for (const [baseNorm, members] of byBase.entries()) {
+    if (members.length < 2) continue;
+    const resolved = resolveFamilySeasonMap(members.map(m => m.item));
+    const seasons = new Set();
+    let maxSeason = 0;
+    let hasUpcoming = false;
+    for (const m of members) {
+      const id = String(m.item.series_id);
+      const s = resolved.seasonById.get(id) || 1;
+      seasons.add(s);
+      if (s > maxSeason) maxSeason = s;
+      if (m.item.upcoming === true) hasUpcoming = true;
+    }
+    // 只有当同系列条目自带官方 same_series 标记，或主搜已直接返回连续 1..N（N>=2）全季且含未上线预告季时，
+    // 才归为同一家族，避免将不同制作方的同名剧误合并为同一家族。
+    let contiguous = maxSeason >= 2;
+    for (let s = 1; s <= maxSeason && contiguous; s += 1) {
+      if (!seasons.has(s)) contiguous = false;
+    }
+    const coversExplicit = !parsedKeyword.explicit || baseNorm !== queryBaseNorm || seasons.has(parsedKeyword.season);
+    const isCompleteFamily = resolved.hasNumberedSeason && contiguous && hasUpcoming && coversExplicit;
+    const hasOfficialSameSeries = members.every(m => m.item.same_series === true);
+    if (!isCompleteFamily && !hasOfficialSameSeries) continue;
+    const familyId = String(members[0].item.series_id);
+    for (const m of members) {
+      familyById.set(String(m.item.series_id), familyId);
+    }
+    if (isCompleteFamily) {
+      completeBases.add(baseNorm);
+    }
+  }
+  return { familyById, completeBases };
+}
+
+async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadline, { localFamilyById = null, skipBases = null } = {}) {
+  const familyById = new Map(localFamilyById || []);
   const expandedItems = [];
   let expandedCount = 0;
   let expandedMatchesQuery = false;
+  const parsedKeyword = seasonTitle(keyword);
+  const keywordNorm = normalizeTitle(keyword);
+  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
+  if (skipBases && queryBaseNorm && skipBases.has(queryBaseNorm)) {
+    expandedMatchesQuery = true;
+  }
   if (typeof expandSeasons !== 'function' || !primaryResults.length) {
     return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
   }
   const { primary, secondary } = pickExpansionSeeds(primaryResults, keyword, 3);
-  if (!primary.length) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
+  const allSeeds = [...primary, ...secondary];
+  const seedsToExpand = allSeeds.filter(seed => {
+    if (!skipBases || !skipBases.size) return true;
+    const p = seasonTitle(seed.series_title);
+    const bn = p.base && !p.invalid ? normalizeTitle(p.base) : normalizeTitle(seed.series_title);
+    return !skipBases.has(bn);
+  });
+  if (!seedsToExpand.length) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
-  const expandBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
+  const expandBudget = deadline ? Math.min(deadline, Date.now() + 2500) : Date.now() + 2500;
   if (expandBudget - Date.now() < 400) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
-  const parsedKeyword = seasonTitle(keyword);
-  const keywordNorm = normalizeTitle(keyword);
-  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
-  const coveredIds = new Set();
   const registerFamily = (seed, siblings) => {
     const seedId = String(seed.series_id);
     const otherSiblings = siblings.filter(item => String(item.series_id) !== seedId);
@@ -361,7 +419,6 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
     }
     for (const memberId of memberIds) {
       familyById.set(memberId, targetFamily);
-      coveredIds.add(memberId);
     }
     expandedItems.push(...otherSiblings);
     expandedCount += 1;
@@ -379,29 +436,22 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
     }
   };
 
-  const runBatch = async batch => {
-    const settled = await Promise.allSettled(
-      batch.map(seed => expandSeasons(String(seed.series_id), { deadline: expandBudget }))
-    );
-    batch.forEach((seed, idx) => {
-      const outcome = settled[idx];
-      if (outcome.status !== 'fulfilled') return;
-      const response = outcome.value;
-      const siblings = Array.isArray(response?.results) ? response.results.filter(item => item?.series_id && item.series_title) : [];
-      if (siblings.length) registerFamily(seed, siblings);
-    });
-  };
-
-  await runBatch(primary);
-  const remaining = secondary.filter(seed => !coveredIds.has(String(seed.series_id)));
-  if (remaining.length && expandBudget - Date.now() >= 400) {
-    await runBatch(remaining);
-  }
+  // 单批并发展开全部候选种子（至多 3 个），既保留不同制作方独立分组，又彻底消除两批串行等待。
+  const settled = await Promise.allSettled(
+    seedsToExpand.map(seed => expandSeasons(String(seed.series_id), { deadline: expandBudget }))
+  );
+  seedsToExpand.forEach((seed, idx) => {
+    const outcome = settled[idx];
+    if (outcome.status !== 'fulfilled') return;
+    const response = outcome.value;
+    const siblings = Array.isArray(response?.results) ? response.results.filter(item => item?.series_id && item.series_title) : [];
+    if (siblings.length) registerFamily(seed, siblings);
+  });
   return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 }
 
 // One primary search plus official series-season expansion (falling back to at most two season queries).
-async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, expandSeasons = null, supplementUpcoming = null } = {}) {
+async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, expandSeasons = null, supplementUpcoming = null, onPrimaryResults = null } = {}) {
   const kw = String(keyword || '').trim();
   if (!kw || kw.length > 200) return { success: false, results: [], error: '请输入 1 至 200 字的搜索词' };
   const parsed = seasonTitle(kw);
@@ -409,7 +459,7 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
   // 与主搜同步启动未上线预告补搜，既放宽跨海往返预算又不增加主搜之后的串行等待。
   const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2)
     ? (() => {
-        const upBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
+        const upBudget = deadline ? Math.min(deadline, Date.now() + 3000) : Date.now() + 3000;
         if (upBudget - Date.now() < 400) return Promise.resolve([]);
         return Promise.resolve()
           .then(() => supplementUpcoming(kw, { deadline: upBudget }))
@@ -420,7 +470,17 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
   if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
   const results = [...(primary.results || [])];
 
-  const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline);
+  const { familyById: localFamilyById, completeBases } = detectPrimarySeriesFamily(results, kw);
+  if (typeof onPrimaryResults === 'function' && results.length > 0) {
+    try {
+      onPrimaryResults({ ...primary, results: rankedUnique(results, kw, localFamilyById), stage: 'primary' });
+    } catch {}
+  }
+
+  const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline, {
+    localFamilyById,
+    skipBases: completeBases,
+  });
   if (expandedItems.length) results.push(...expandedItems);
 
   let queries = [];
@@ -445,18 +505,35 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
   }
   const errors = [];
   const addedFromFallback = [];
-  for (const query of queries) {
-    if (deadline && Date.now() >= deadline) { errors.push('搜索时间预算已用完'); break; }
-    try {
-      const response = await search(query, { fuzzy: false, deadline });
-      if (!response?.success) throw new Error(response?.error || '来源未返回结果');
-      const extraItems = response.results || [];
-      results.push(...extraItems);
-      addedFromFallback.push(...extraItems);
-    } catch (error) { errors.push(error.message); }
+  if (queries.length > 0) {
+    if (deadline && Date.now() >= deadline) {
+      errors.push('搜索时间预算已用完');
+    } else {
+      const settledFallback = await Promise.allSettled(
+        queries.map(query => search(query, { fuzzy: false, deadline }))
+      );
+      for (const entry of settledFallback) {
+        if (entry.status !== 'fulfilled') {
+          errors.push(entry.reason?.message || '来源未返回结果');
+          continue;
+        }
+        const response = entry.value;
+        if (!response?.success) {
+          errors.push(response?.error || '来源未返回结果');
+          continue;
+        }
+        const extraItems = response.results || [];
+        results.push(...extraItems);
+        addedFromFallback.push(...extraItems);
+      }
+    }
   }
   if (!expandedMatchesQuery && addedFromFallback.length && typeof expandSeasons === 'function') {
-    const fallbackExpanded = await expandResultSeasons(addedFromFallback, kw, expandSeasons, deadline);
+    const fallbackLocal = detectPrimarySeriesFamily(addedFromFallback, kw);
+    const fallbackExpanded = await expandResultSeasons(addedFromFallback, kw, expandSeasons, deadline, {
+      localFamilyById: fallbackLocal.familyById,
+      skipBases: fallbackLocal.completeBases,
+    });
     if (fallbackExpanded.expandedItems.length) results.push(...fallbackExpanded.expandedItems);
     for (const [id, fam] of fallbackExpanded.familyById.entries()) {
       if (!familyById.has(id)) familyById.set(id, fam);

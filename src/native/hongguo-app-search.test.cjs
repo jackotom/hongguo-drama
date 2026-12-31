@@ -848,3 +848,31 @@ test('parseSearchPayload recursively expands generic lynx_data and nested cell_d
   assert.equal(result.results[0].series_title, '偏要心动');
   assert.equal(result.results[0].episode_count, 77);
 });
+
+test('parseSearchPayload does not overwrite full video title with bare season badge in search_high_light', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [{
+        cell_name: '系列剧',
+        cell_data: [{
+          show_type: 659,
+          cell_name: '第1季',
+          search_high_light: { title: { text: '第1季' } },
+          video_data: [{
+            series_id: '7691938290202577944',
+            title: '公路求生榜一第一季',
+            content_type: 1004,
+            episode_cnt: 132,
+            video_detail: { series_title: '公路求生榜一第一季' },
+          }],
+        }],
+      }],
+    }],
+  });
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].series_title, '公路求生榜一第一季');
+  assert.equal(result.results[0].same_series, true);
+});

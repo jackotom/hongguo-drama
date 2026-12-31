@@ -179,11 +179,14 @@ function toSearchItem(video, cell = {}, extra = {}, { sharedCell = false } = {})
   const detail = video.video_detail && typeof video.video_detail === 'object' ? video.video_detail : {};
   const seriesId = safeIdString(contentType === '1003' ? (album.album_id_str ?? album.album_id) : video.series_id);
   const cellScope = sharedCell ? null : cell;
+  const highlightTitle = cleanTitle(cellScope?.search_high_light?.title?.text || '');
+  const fullVideoTitle = cleanTitle(album.title || video.title || detail.series_title || '');
+  // 系列剧横滑卡（show_type=659）的 search_high_light.title.text 仅是「第1季」这类短角标，
+  // 而 video.title / detail.series_title 才是完整剧名，避免短季标覆盖完整剧名导致匹配与排序失真。
+  const isBareSeasonLabel = /^(?:第\s*)?[一二三四五六七八九十百零两\d]+\s*[季部]$/.test(highlightTitle);
   const title = cleanTitle(
-    cellScope?.search_high_light?.title?.text
-    || album.title
-    || video.title
-    || detail.series_title
+    (highlightTitle && !(isBareSeasonLabel && fullVideoTitle) ? highlightTitle : '')
+    || fullVideoTitle
     || cellScope?.cell_name
     || ''
   );
@@ -499,6 +502,17 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
     let fetchedAnyPage = false;
     let completed = false;
     const pageLimit = Math.max(1, Math.min(10, Number(maxPages) || 5));
+    // 真实网络环境下直接用已注册设备 V5 74532 走 api5-normal-lq：一次请求即可带出含 1007 预告季的同系列全季，
+    // 彻底消除「匿名 73532 land_page -> 匿名 single_col -> V5 single_col -> V5 land_page」4 次串行瀑布流。
+    let v5Identity = null;
+    if (isDefaultTransport && allowV5Fallback) {
+      try {
+        v5Identity = await identityRequest(requestJson);
+      } catch {
+        v5Identity = null;
+      }
+    }
+    const useDirectV5 = Boolean(isDefaultTransport && allowV5Fallback && v5Identity);
     for (let pageIndex = 0; pageIndex < pageLimit; pageIndex += 1) {
       if (budget <= Date.now()) break;
       const params = {
@@ -508,12 +522,14 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
         offset: String(offset),
       };
       if (sessionId) params.session_id = sessionId;
-      const signed = signedMetadataRequest(
-        SERIES_PLAN_PATH,
-        params,
-        null,
-        isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined,
-      );
+      const signed = useDirectV5
+        ? signedV5ReadRequest(SERIES_PLAN_PATH, params, v5Identity, { host: 'api5-normal-lq.fqnovel.com' })
+        : signedMetadataRequest(
+            SERIES_PLAN_PATH,
+            params,
+            null,
+            isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined,
+          );
       const payload = await request(signed, budget);
       if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
         if (pageIndex === 0) {
@@ -546,63 +562,26 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
       if (paginationBlock.session_id) sessionId = String(paginationBlock.session_id);
       if (pageIndex === pageLimit - 1) completed = true;
     }
-    // 部分地区/实验组下 same_ip_same_series_land_page 会省略未上线预告季，
-    // 补查 single_col_same_ip_series（同系列单列元数据）可读取包含 content_type=1007 预告季的完整列表。
-    const needsSingleColSupplement = (!results.some(item => item.upcoming) && (completed || landPageFailed))
-      && budget - Date.now() > 300;
-    if (needsSingleColSupplement) {
-      try {
-        const singleColSigned = signedMetadataRequest(SERIES_PLAN_PATH, {
-          scene: '10',
-          from: 'single_col_same_ip_series',
-          book_id: id,
-          filter_ids: id,
-          user_is_login: '0',
-          session_uuid: crypto.randomUUID(),
-        }, null, isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined);
-        const singleColPayload = await request(singleColSigned, budget);
-        if (singleColPayload && typeof singleColPayload === 'object' && Number(singleColPayload.code ?? 0) === 0) {
-          const singleColBlocks = Array.isArray(singleColPayload.data) ? singleColPayload.data : [];
-          for (const block of singleColBlocks) {
-            extractSeasonsFromBlock(block, pushSeason);
-          }
-          if (!fetchedAnyPage) {
-            fetchedAnyPage = true;
-            completed = true;
-            recordSuccess();
-          }
-        }
-      } catch {
-        // 单季剧或网络抖动时安静忽略补查异常，保留主请求结果。
-      }
-    }
-    // 境外/实验组下未注册设备签名可能仍省略 1007 预告季；用已注册设备 V5 签名在 lq 节点补查一次。
-    if (allowV5Fallback && !results.some(item => item.upcoming) && budget - Date.now() > 600) {
-      try {
-        const identity = await identityRequest(requestJson);
-        const v5Attempts = [
-          {
+    // 直连 V5 74532 场景：单季剧（results.length === 0 且未失败）立即止步，不再串行追加补查；
+    // 仅在多季剧尚无预告项或 land_page 失败时，用 V5 补查 1 次 single_col_same_ip_series。
+    if (useDirectV5) {
+      const needsV5SingleCol = !results.some(item => item.upcoming)
+        && (landPageFailed || results.length > 0)
+        && budget - Date.now() > 400;
+      if (needsV5SingleCol) {
+        try {
+          const singleColSigned = signedV5ReadRequest(SERIES_PLAN_PATH, {
             scene: '10',
             from: 'single_col_same_ip_series',
             book_id: id,
             filter_ids: id,
             user_is_login: '0',
             session_uuid: crypto.randomUUID(),
-          },
-          {
-            scene: '10',
-            from: 'same_ip_same_series_land_page',
-            stick_ids: id,
-            offset: '0',
-          },
-        ];
-        for (const v5Params of v5Attempts) {
-          if (results.some(item => item.upcoming) || budget - Date.now() <= 400) break;
-          const v5Signed = signedV5ReadRequest(SERIES_PLAN_PATH, v5Params, identity, { host: 'api5-normal-lq.fqnovel.com' });
-          const v5Payload = await request(v5Signed, budget);
-          if (v5Payload && typeof v5Payload === 'object' && Number(v5Payload.code ?? 0) === 0) {
-            const v5Blocks = Array.isArray(v5Payload.data) ? v5Payload.data : [];
-            for (const block of v5Blocks) {
+          }, v5Identity, { host: 'api5-normal-lq.fqnovel.com' });
+          const singleColPayload = await request(singleColSigned, budget);
+          if (singleColPayload && typeof singleColPayload === 'object' && Number(singleColPayload.code ?? 0) === 0) {
+            const singleColBlocks = Array.isArray(singleColPayload.data) ? singleColPayload.data : [];
+            for (const block of singleColBlocks) {
               extractSeasonsFromBlock(block, pushSeason);
             }
             if (!fetchedAnyPage) {
@@ -611,9 +590,78 @@ async function fetchSeriesSeasons(seriesId, { deadline = 0, maxPages = 5, reques
               recordSuccess();
             }
           }
+        } catch {
+          // 单季剧或网络抖动时安静忽略补查异常，保留主请求结果。
         }
-      } catch {
-        // 安静忽略 V5 补查异常，保留已有结果。
+      }
+    } else {
+      // 非 V5 直连路径（单元测试自定义 request 或设备身份未就绪回退）：保持原渐进补查契约
+      const needsSingleColSupplement = (!results.some(item => item.upcoming) && (completed || landPageFailed))
+        && budget - Date.now() > 300;
+      if (needsSingleColSupplement) {
+        try {
+          const singleColSigned = signedMetadataRequest(SERIES_PLAN_PATH, {
+            scene: '10',
+            from: 'single_col_same_ip_series',
+            book_id: id,
+            filter_ids: id,
+            user_is_login: '0',
+            session_uuid: crypto.randomUUID(),
+          }, null, isDefaultTransport ? { host: 'api5-normal-lq.fqnovel.com' } : undefined);
+          const singleColPayload = await request(singleColSigned, budget);
+          if (singleColPayload && typeof singleColPayload === 'object' && Number(singleColPayload.code ?? 0) === 0) {
+            const singleColBlocks = Array.isArray(singleColPayload.data) ? singleColPayload.data : [];
+            for (const block of singleColBlocks) {
+              extractSeasonsFromBlock(block, pushSeason);
+            }
+            if (!fetchedAnyPage) {
+              fetchedAnyPage = true;
+              completed = true;
+              recordSuccess();
+            }
+          }
+        } catch {
+          // 单季剧或网络抖动时安静忽略补查异常，保留主请求结果。
+        }
+      }
+      if (allowV5Fallback && !results.some(item => item.upcoming) && budget - Date.now() > 600) {
+        try {
+          const identity = await identityRequest(requestJson);
+          const v5Attempts = [
+            {
+              scene: '10',
+              from: 'single_col_same_ip_series',
+              book_id: id,
+              filter_ids: id,
+              user_is_login: '0',
+              session_uuid: crypto.randomUUID(),
+            },
+            {
+              scene: '10',
+              from: 'same_ip_same_series_land_page',
+              stick_ids: id,
+              offset: '0',
+            },
+          ];
+          for (const v5Params of v5Attempts) {
+            if (results.some(item => item.upcoming) || budget - Date.now() <= 400) break;
+            const v5Signed = signedV5ReadRequest(SERIES_PLAN_PATH, v5Params, identity, { host: 'api5-normal-lq.fqnovel.com' });
+            const v5Payload = await request(v5Signed, budget);
+            if (v5Payload && typeof v5Payload === 'object' && Number(v5Payload.code ?? 0) === 0) {
+              const v5Blocks = Array.isArray(v5Payload.data) ? v5Payload.data : [];
+              for (const block of v5Blocks) {
+                extractSeasonsFromBlock(block, pushSeason);
+              }
+              if (!fetchedAnyPage) {
+                fetchedAnyPage = true;
+                completed = true;
+                recordSuccess();
+              }
+            }
+          }
+        } catch {
+          // 安静忽略 V5 补查异常，保留已有结果。
+        }
       }
     }
     if (!fetchedAnyPage) {
@@ -669,9 +717,22 @@ async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, reque
   if (budget <= Date.now()) throw appError('App 搜索超时', 'APP_TIMEOUT');
   const isDefaultTransport = request === defaultRequest;
   const allowV5 = v5Fallback === undefined ? isDefaultTransport : v5Fallback === true;
-  // 真实网络环境下优先直连 api5-normal-lq.fqnovel.com（与国内区标识 X-Tt-Store-Region: cn 配合），
-  // 一次请求即可返回已上线剧集与未上线预告季，兼顾海外可达性与低延迟。
+  // 真实网络环境下直接优先走 V5 74532（api5-normal-lq + X-Tt-Store-Region: cn / did），
+  // 单次请求即可返回完整已上线剧集与 1007 预告季，消除旧版 72232 -> 串行 V5 74532 的双倍往返耗时；
+  // 仅当 V5 异常失败时回退旧版 72232 签名。单元测试自定义 request 保持原有契约。
   const primaryHost = host || (isDefaultTransport ? 'api5-normal-lq.fqnovel.com' : '');
+  if (isDefaultTransport && allowV5 && !host) {
+    try {
+      const v5Signed = buildV5SearchRequest({ keyword: kw, page: pg, cursor, identity, host: primaryHost });
+      const v5Payload = await request(v5Signed, budget);
+      return parseSearchPayload(v5Payload, { page: pg });
+    } catch (v5Error) {
+      if (budget - Date.now() <= 800) throw v5Error;
+      const legacySigned = signedSearchRequest({ keyword: kw, page: pg, cursor, identity, host: primaryHost });
+      const legacyPayload = await request(legacySigned, budget);
+      return parseSearchPayload(legacyPayload, { page: pg });
+    }
+  }
   const signed = signedSearchRequest({ keyword: kw, page: pg, cursor, identity, ...(primaryHost ? { host: primaryHost } : {}) });
   let primary = null;
   let primaryError = null;
@@ -690,7 +751,6 @@ async function searchApp(keyword, { page = 1, cursor = null, deadline = 0, reque
   const kwNorm = normalizeMatchTitle(kw);
   const hasExactMatch = kwNorm.length >= 2 && primary.results.some(item => normalizeMatchTitle(item.series_title) === kwNorm);
   const hasUpcoming = primary.results.some(item => item.upcoming === true);
-  // 首屏若无精确标题命中且无未上线预告项，用 V5 签名在 lq 节点补查一次，弥补旧版签名/海外节点漏掉 1007 预告卡的情况。
   if (allowV5 && pg === 1 && !hasExactMatch && !hasUpcoming && budget - Date.now() > 1200) {
     try {
       const v5Signed = buildV5SearchRequest({ keyword: kw, page: 1, cursor: null, identity });

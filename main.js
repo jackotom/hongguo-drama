@@ -2447,15 +2447,23 @@ async function searchAtSourcePage(keyword, options = {}) {
   let appFallbackError = '';
   let appSearchSucceededEmpty = false;
   let appPreResults = null;
+  const parsedSeasonKw = watchHistory.seasonTitle(keyword);
+  const seasonBaseQuery = parsedSeasonKw?.explicit && parsedSeasonKw.base && !parsedSeasonKw.invalid
+    ? normalizeSearchTitle(parsedSeasonKw.base)
+    : '';
+  const hasBaseSeasonMatch = items => seasonBaseQuery.length >= 2
+    && items.some(item => normalizeSearchTitle(item.series_title).includes(seasonBaseQuery));
   if (appEnabled || preferAppDuringWebCooldown) {
     try {
       const appDeadline = Math.min(deadline || Date.now() + 8000, Date.now() + 8000);
       const app = await require('./src/native/hongguo-app-search').searchApp(keyword, { page: 1, deadline: appDeadline });
       appSearchCooldownUntil = 0;
-      if (app.results.length && (hasTitleMatch(app.results) || skipWebOnCooldown)) {
+      // 1) 主搜已有标题命中、或官网冷却中、或明确季号查询已命中同系列基名（便于后续 expandSeasons/预告补搜接力）、
+      // 2) 二次补季查询（fuzzy === false）若 App 已返回成功结果，直接返回而不跌落慢速官网窗口。
+      if (app.results.length && (hasTitleMatch(app.results) || skipWebOnCooldown || hasBaseSeasonMatch(app.results) || options?.fuzzy === false)) {
         return { ...app, via: 'app', pageTitle: '', meta: { total: app.results.length, page: 1, hasMore: app.hasMore, relaxed: false } };
       }
-      if (skipWebOnCooldown) {
+      if (skipWebOnCooldown || options?.fuzzy === false) {
         return { ...app, success: true, results: [], via: 'app', channel: 'app', page: 1, total: 0, totalPages: 0, hasMore: false, nextPage: null, cursor: null, pageTitle: '',
           meta: { total: 0, page: 1, hasMore: false, relaxed: false } };
       }
@@ -2662,6 +2670,18 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
   try {
     const deadline = Date.now() + 20000;
     const source = options?.source || 'hongguo';
+    const requestId = options?.requestId;
+    const wantProgressive = options?.progressive === true && requestId !== undefined
+      && event?.sender && typeof event.sender.send === 'function';
+    const onPrimaryResults = wantProgressive
+      ? (payload) => {
+          try {
+            if (!event.sender.isDestroyed()) {
+              event.sender.send('search-series-update', { ...payload, source, requestId });
+            }
+          } catch {}
+        }
+      : null;
     const appSearch = source === 'hongguo' && options?.appSearch !== false ? require('./src/native/hongguo-app-search') : null;
     const expandSeasons = typeof appSearch?.fetchSeriesSeasons === 'function'
       ? (seriesId, opts) => appSearch.fetchSeriesSeasons(seriesId, opts)
@@ -2679,7 +2699,7 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
       keyword,
       (kw, call) => searchAtSource(kw, { ...options, deadline, ...(call || {}) }),
       [],
-      { deadline, expandSeasons, supplementUpcoming }
+      { deadline, expandSeasons, supplementUpcoming, ...(onPrimaryResults ? { onPrimaryResults } : {}) }
     );
   } catch (error) {
     console.error('[Search] 失败:', error.message);

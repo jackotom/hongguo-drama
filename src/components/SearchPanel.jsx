@@ -22,7 +22,27 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
   const pendingSearch = useRef(null);
-  useEffect(() => () => { requestVersion.current++; metricsVersion.current++; cancelMore(); }, []);
+  const progressiveSearchRef = useRef(null);
+  useEffect(() => () => { requestVersion.current++; metricsVersion.current++; progressiveSearchRef.current = null; cancelMore(); }, []);
+  // 进入搜索页时静默预热设备身份，消除首次冷搜的设备注册等待
+  useEffect(() => {
+    if (!active) return undefined;
+    window.electronAPI?.prewarmNewDramas?.().catch?.(() => {});
+    return undefined;
+  }, [active]);
+  // 订阅搜索首屏渐进更新：App 主搜返回即先渲染卡片，后续同系列展开与预告补全无缝合入
+  useEffect(() => {
+    if (!window.electronAPI?.onSearchSeriesUpdate) return undefined;
+    const off = window.electronAPI.onSearchSeriesUpdate((payload) => {
+      const ctx = progressiveSearchRef.current;
+      if (!ctx || !payload?.success || payload.requestId !== ctx.request || ctx.request !== requestVersion.current) return;
+      const idx = ctx.sources.indexOf(payload.source || 'hongguo');
+      if (idx < 0 || ctx.settled[idx]) return;
+      ctx.preliminary[idx] = { status: 'fulfilled', value: payload };
+      ctx.publishPartial();
+    });
+    return () => { off?.(); };
+  }, []);
   const [keyword, setKeyword] = useState('');
   const [history, setHistory] = useState(readSearchHistory);
   const [historyError, setHistoryError] = useState('');
@@ -68,6 +88,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       requestVersion.current++;
       metricsVersion.current++;
       pendingSearch.current = null;
+      progressiveSearchRef.current = null;
       setPickingId('');
       setLoading(false);
       cancelMore(); setMoreLoading(false); setMoreError('');
@@ -241,22 +262,25 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     setSearchedKeyword(kw);
     const sources = source === 'all' ? mediaSources.map(item => item.id) : [source];
     const settled = new Array(sources.length);
+    const preliminary = new Array(sources.length);
     const publishPartial = () => {
       if (request !== requestVersion.current) return;
       const merged = [], nextMore = {};
       sources.forEach((searchSource, index) => {
-        const entry = settled[index];
+        const entry = settled[index] || preliminary[index];
         if (entry?.status !== 'fulfilled') return;
         merged.push(...(entry.value.results || []).map(item => ({ ...item, source: searchSource })));
-        if (entry.value.channel && entry.value.channel !== 'dom' && entry.value.hasMore) {
+        if (settled[index] && entry.value.channel && entry.value.channel !== 'dom' && entry.value.hasMore) {
           nextMore[searchSource] = { channel: entry.value.channel, cursor: entry.value.cursor || null, page: entry.value.page || 1, hasMore: true };
         }
       });
       if (merged.length) setResults(rankSearchResults(merged, kw));
-      if (sources.length === 1) setPageTitle(settled[0]?.value?.pageTitle || '');
+      if (sources.length === 1) setPageTitle((settled[0] || preliminary[0])?.value?.pageTitle || '');
       // Do not offer pagination until every source has settled; otherwise the button can shift under the user.
       if (sources.every((_, index) => settled[index])) setMore(nextMore);
     };
+    const supportsProgressive = typeof window.electronAPI?.onSearchSeriesUpdate === 'function';
+    progressiveSearchRef.current = supportsProgressive ? { request, sources, settled, preliminary, publishPartial } : null;
     const applyResponses = (timedOut) => {
       const merged = [], failures = [], warnings = [], nextMore = {};
       sources.forEach((searchSource, index) => {
@@ -301,7 +325,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     }, SEARCH_SAFETY_TIMEOUT_MS);
     try {
       // 每个来源完成就记下来；总超时到达时仍能展示已完成来源的结果。
-      const responses = await Promise.allSettled(sources.map((searchSource, index) => window.electronAPI.searchSeries(kw, { source: searchSource })
+      const responses = await Promise.allSettled(sources.map((searchSource, index) => window.electronAPI.searchSeries(
+        kw,
+        supportsProgressive && searchSource === 'hongguo'
+          ? { source: searchSource, progressive: true, requestId: request }
+          : { source: searchSource },
+      )
         .then(res => {
           if (!res?.success) throw new Error(res?.error || '搜索失败，请重试');
           const entry = { status: 'fulfilled', value: res };
@@ -325,6 +354,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       applyResponses(false);
     } finally {
       clearTimeout(safety);
+      if (progressiveSearchRef.current?.request === request) progressiveSearchRef.current = null;
       if (pendingSearch.current?.request === request) pendingSearch.current = null;
       if (request === requestVersion.current) setLoading(false);
     }

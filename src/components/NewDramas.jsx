@@ -443,20 +443,24 @@ export default function NewDramas({ active = true, onNavigate }) {
   const activeDayTotal = Array.isArray(activeDay?.items) ? activeDay.items.length : 0;
   const visibleActiveItems = activeDayTotal > 0 ? activeDay.items.slice(0, calVisibleCount) : [];
   const remainingActiveItems = Math.max(0, activeDayTotal - visibleActiveItems.length);
+  const activeDayCanFetchMore = Boolean(activeDay?.hasMore);
 
-  // 主日历列表滚动触底自动分批追加（消除单日 480 部一次性 DOM 挂载卡顿）
+  // 主日历列表滚动触底自动分批追加（先展开本地切片，本地见底且当日仍有远程分页时自动拉取下一批）
   useEffect(() => {
-    if (!active || tab !== 'calendar' || remainingActiveItems <= 0) return undefined;
+    if (!active || tab !== 'calendar' || (remainingActiveItems <= 0 && !activeDayCanFetchMore)) return undefined;
     const sentinel = calListSentinelRef.current;
     if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some(entry => entry.isIntersecting)) {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      if (remainingActiveItems > 0) {
         setCalVisibleCount(prev => prev + CALENDAR_DAY_PAGE_STEP);
+      } else if (activeDay?.dateKey && activeDay.hasMore && !calLoading && !calLoadingMore && !calSyncing) {
+        void loadCalendar({ loadMore: true, targetDateKey: activeDay.dateKey });
       }
     }, { rootMargin: '400px 0px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, tab, remainingActiveItems, selectedDateKey]);
+  }, [active, tab, remainingActiveItems, activeDayCanFetchMore, activeDay?.dateKey, activeDay?.hasMore, calLoading, calLoadingMore, calSyncing, loadCalendar]);
 
   const renderHorizontalRow = (item, { showRank = false } = {}) => {
     const id = String(item.series_id);
@@ -825,15 +829,26 @@ export default function NewDramas({ active = true, onNavigate }) {
                       <ul className="new-dramas-list">
                         {visibleActiveItems.map(item => renderHorizontalRow(item))}
                       </ul>
-                      {remainingActiveItems > 0 && (
+                      {(remainingActiveItems > 0 || activeDayCanFetchMore) && (
                         <div ref={calListSentinelRef} className="new-dramas-more">
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={() => setCalVisibleCount(prev => prev + CALENDAR_DAY_PAGE_STEP)}
-                          >
-                            {t('显示更多（剩余 {0} 部）', [remainingActiveItems])}
-                          </button>
+                          {remainingActiveItems > 0 ? (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setCalVisibleCount(prev => prev + CALENDAR_DAY_PAGE_STEP)}
+                            >
+                              {t('显示更多（剩余 {0} 部）', [remainingActiveItems])}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={calLoading || calLoadingMore || calSyncing}
+                              onClick={() => loadCalendar({ loadMore: true, targetDateKey: activeDay.dateKey })}
+                            >
+                              {t(calLoadingMore ? '加载中…' : '加载更多排期')}
+                            </button>
+                          )}
                         </div>
                       )}
                     </>
@@ -847,16 +862,13 @@ export default function NewDramas({ active = true, onNavigate }) {
                 </div>
               )}
 
-              {calHasMore && (
+              {calHasMore && !activeDayCanFetchMore && (
                 <div className="new-dramas-more">
                   <button
                     type="button"
                     className="btn btn-outline"
                     disabled={calLoading || calLoadingMore}
-                    onClick={() => loadCalendar({
-                      loadMore: true,
-                      ...(activeDay?.hasMore ? { targetDateKey: activeDay.dateKey } : {}),
-                    })}
+                    onClick={() => loadCalendar({ loadMore: true })}
                   >
                     {t(calLoadingMore ? '加载中…' : '加载更多排期')}
                   </button>
