@@ -22,7 +22,7 @@ function load(searchHongguo, searchApp = async () => { throw Object.assign(new E
   const electron = { app, ipcMain: { handle: (name, fn) => { handlers[name] = fn; } }, protocol: { registerSchemesAsPrivileged() {} } };
   const overrides = {
     electron,
-    './src/store': { getSettings: () => ({}) },
+    './src/store': { getSettings: () => ({ search_app_enabled: false }) },
     './src/native/hongguo-search': {
       searchHongguo,
       HongguoSearchError: class HongguoSearchError extends Error {

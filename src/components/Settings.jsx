@@ -282,7 +282,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         setSettings(fresh);
         setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
         setTasteBlockDraft((fresh.taste_block_tags || []).join('，'));
-        setPassthroughKeyDraft(fresh.mouse_passthrough_key || 'CommandOrControl+Shift+T');
+        setPassthroughKeyDraft(fresh.mouse_passthrough_key === undefined ? 'CommandOrControl+Shift+T' : String(fresh.mouse_passthrough_key || ''));
       }
     } catch (error) {
       if (version === refreshVersion.current) setLoadError(error.message || '设置加载失败，请重试');
@@ -754,7 +754,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           )}
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播完本季自动检索下一季")} checked={settings.auto_next_season !== false} disabled={instantSwitchSaving.auto_next_season} onChange={event => toggleInstantSwitch('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("播完本季自动检索下一季")}<em>{t("开启连播并看完最后一集时，自动检索同名续作并在播放区提示一键连看。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.auto_delete_watched === true} onChange={event => update('auto_delete_watched', event.target.checked)} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后删除该集已下载的视频、在线播放缓存和转码缓存。下载文件会永久删除；需要时可重新下载。保存后生效。")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled === true} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled !== false} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
         </div>
         {window.electronAPI.platform !== 'android' && window.electronAPI?.setMousePassthroughKey && (
           <div className="settings-group">
@@ -764,13 +764,15 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
                 <button key={preset} type="button" className={`btn-chip ${passthroughKeyDraft === preset ? 'btn-chip-primary' : ''}`}
                   onClick={() => { setPassthroughKeyDraft(preset); void applyPassthroughKey(preset); }}>{preset}</button>
               ))}
+              <button type="button" className={`btn-chip ${passthroughKeyDraft === '' ? 'btn-chip-primary' : ''}`}
+                onClick={() => { setPassthroughKeyDraft(''); void applyPassthroughKey(''); }}>{t("关闭快捷键")}</button>
             </div>
             <div className="folder-row mt8">
               <input id="mouse-passthrough-key" type="text" className="input-field" value={passthroughKeyDraft}
-                onChange={event => { editedKeys.current.add('mouse_passthrough_key'); setPassthroughKeyDraft(event.target.value); }} placeholder="CommandOrControl+Shift+T" />
+                onChange={event => { editedKeys.current.add('mouse_passthrough_key'); setPassthroughKeyDraft(event.target.value); }} placeholder={t("留空即关闭全局快捷键（例：CommandOrControl+Shift+T）")} />
               <button type="button" className="btn btn-outline" onClick={() => applyPassthroughKey()}>{t("应用快捷键")}</button>
             </div>
-            <p className="settings-hint">{t("开启鼠标穿透后，窗口会忽略鼠标点击，可用此全局快捷键或系统托盘菜单随时恢复。")}</p>
+            <p className="settings-hint">{t("开启鼠标穿透后，窗口会忽略鼠标点击，可用此全局快捷键或系统托盘菜单随时恢复。")}{t("如担心误触，可点击「关闭快捷键」彻底禁用全局热键，仍可通过系统托盘菜单恢复。")}</p>
             {passthroughKeyNotice && <p className="settings-hint" role="status">{t(passthroughKeyNotice)}</p>}
           </div>
         )}

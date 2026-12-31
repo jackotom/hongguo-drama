@@ -65,7 +65,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
     const group = groupById.get(row.series_id);
     if (!group || group[0].series_id !== row.series_id) return false;
     const suggestions = suggestionsByGroup.get(group);
-    return !!suggestions?.sequels?.some(sequel => !watchedIds.has(sequel.series_id));
+    return !!suggestions?.sequels?.some(sequel => sequel.upcoming !== true && !watchedIds.has(sequel.series_id));
   };
   const normalizedQuery = String(searchQuery || '').trim().toLowerCase();
   const matchesSearch = row => {
@@ -75,6 +75,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
     if (group && group[0].series_id === row.series_id) {
       const suggestions = suggestionsByGroup.get(group);
       if (suggestions?.sequels?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
+      if (suggestions?.upcomingSequels?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
       if (suggestions?.similarSeries?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
     }
     return false;
@@ -318,7 +319,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       const group = groupById.get(row.series_id);
       const groupHeadId = group[0].series_id;
       const isHead = visibleRows.find(item => groupById.get(item.series_id) === group) === row;
-      const { sequels, similarSeries: similar, hasUnreadSequels } = suggestionsByGroup.get(group);
+      const { sequels, upcomingSequels = [], similarSeries: similar, hasUnreadSequels } = suggestionsByGroup.get(group);
       const hasUpdates = row.unreadEpisodes > 0 || (isHead && hasUnreadSequels);
       return <li className={`history-row ${!isHead ? 'history-child' : ''}`} key={row.series_id}>
       <div className="history-main">
@@ -357,8 +358,33 @@ export default function WatchHistory({ active = true, onNavigate }) {
       </div>
       </div>
       {isHead && !!sequels.length && <div className="history-sequels"><span>{t("疑似续作")}</span>{sequels.map(sequel => <button key={sequel.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => resume(sequel.origin, sequel)}>{sequel.series_title}</button>)}</div>}
+      {isHead && !!upcomingSequels.length && <div className="history-sequels history-sequels-upcoming" title={t("尚未正式上线，仅作预约预告参考，不计入「待观看」")}>
+        <span>{t("待上线预告")}</span>
+        {upcomingSequels.map(sequel => (
+          <button
+            key={sequel.series_id}
+            type="button"
+            className="btn btn-outline btn-sm history-upcoming-btn"
+            disabled={!active || !!opening || !!removing}
+            onClick={() => setDetailSeries({
+              series_id: sequel.series_id,
+              series_title: sequel.series_title,
+              upcoming: true,
+              ...(sequel.schedule_text ? { schedule_text: sequel.schedule_text } : {}),
+              ...(sequel.preview_badge ? { preview_badge: sequel.preview_badge } : {}),
+            })}
+          >
+            <span className="history-upcoming-badge">{t(sequel.preview_badge || '预告')}</span>
+            <span>{sequel.series_title}</span>
+            {sequel.schedule_text && <span className="history-upcoming-schedule">{t(sequel.schedule_text)}</span>}
+          </button>
+        ))}
+      </div>}
       {isHead && !!similar.length && <div className="history-sequels" title={t("名称相近，仅供核对；不会用于隐藏低季或批量归组")}>
-        <span>{t("疑似同剧（仅提示）")}</span>{similar.map(candidate => <button key={candidate.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => resume(candidate.origin, candidate)}>{candidate.series_title}</button>)}
+        <span>{t("疑似同剧（仅提示）")}</span>{similar.map(candidate => <button key={candidate.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => (candidate.upcoming ? setDetailSeries({ series_id: candidate.series_id, series_title: candidate.series_title, upcoming: true, ...(candidate.schedule_text ? { schedule_text: candidate.schedule_text } : {}), ...(candidate.preview_badge ? { preview_badge: candidate.preview_badge } : {}) }) : resume(candidate.origin, candidate))}>
+          {candidate.upcoming && <span className="history-upcoming-badge">{t(candidate.preview_badge || '预告')}</span>}
+          {candidate.series_title}
+        </button>)}
         {similar.filter(candidate => rows.some(item => item.series_id === candidate.series_id)).map(candidate => <button key={`group:${candidate.series_id}`} className="btn btn-outline btn-sm" onClick={() => decide(candidate.series_id, row.series_id)}>{t("确认《")}{candidate.series_title}{t("》为同剧")}</button>)}
       </div>}
       {row.lastEpisodeCheckError && <p className="history-check-error">{t("分集更新检查未完成：")}{t(row.lastEpisodeCheckError)}</p>}

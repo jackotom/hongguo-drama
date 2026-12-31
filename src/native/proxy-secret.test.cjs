@@ -172,3 +172,55 @@ test('disk write failure rolls back the runtime password and ciphertext', () => 
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('store.init defers safeStorage decryption until secrets are explicitly requested', () => {
+  const { directory, file } = fixtureFile('lazy-decrypt');
+  try {
+    let decryptCalls = 0;
+    const base = fakeSafeStorage();
+    const tracked = {
+      ...base,
+      decryptString(value) {
+        decryptCalls += 1;
+        return base.decryptString(value);
+      },
+    };
+    store.init(file, { safeStorage: tracked });
+    store.saveSettings({ root: '/fixture-downloads', proxy_enabled: false, proxy_password: 'lazy-proxy-secret' });
+    store.saveAiConfig({ mode: 'cloud', provider: 'deepseek', api_key: 'lazy-ai-secret' });
+    const savedRaw = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+    decryptCalls = 0;
+    store.init(file, { safeStorage: tracked });
+    assert.equal(decryptCalls, 0, 'store.init must not synchronously call safeStorage.decryptString');
+
+    const peek = store.getSettings({ includeSecret: false });
+    assert.equal(peek.proxy_password_set, true);
+    assert.equal(decryptCalls, 0, 'getSettings({ includeSecret: false }) must not trigger keychain decryption');
+
+    const aiPublic = store.getAiConfig();
+    assert.equal(aiPublic.api_key_set, true);
+    assert.equal(decryptCalls, 0, 'getAiConfig() without includeSecret must not trigger keychain decryption');
+
+    // Unrelated saves must preserve both ciphertexts without triggering decryption.
+    store.saveSettings({ ...peek, root: '/fixture-downloads-2' });
+    store.saveAiConfig({ mode: 'cloud', provider: 'openai' });
+    assert.equal(decryptCalls, 0);
+    const persisted = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(persisted.settings.proxy_password_ciphertext, savedRaw.settings.proxy_password_ciphertext);
+    assert.equal(persisted.aiConfig.ai_api_key_ciphertext, savedRaw.aiConfig.ai_api_key_ciphertext);
+
+    // Explicit secret reads hydrate on demand and cache in memory.
+    assert.equal(store.getSettings({ includeSecret: true }).proxy_password, 'lazy-proxy-secret');
+    assert.equal(decryptCalls, 1);
+    assert.equal(store.getSettings({ includeSecret: true }).proxy_password, 'lazy-proxy-secret');
+    assert.equal(decryptCalls, 1);
+
+    assert.equal(store.getAiConfig({ includeSecret: true }).api_key, 'lazy-ai-secret');
+    assert.equal(decryptCalls, 2);
+    assert.equal(store.getAiConfig({ includeSecret: true }).api_key, 'lazy-ai-secret');
+    assert.equal(decryptCalls, 2);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -14,7 +14,7 @@ let preference;
 try { preference = readPreference(storage()); } catch { preference = 'system'; }
 let language = resolveLanguage(preference, locale);
 const listeners = new Set();
-const translateEnglish = createTranslator(english, templates);
+const translateEnglish = createTranslator(english, templates, { nested: true });
 const translateTraditionalChinese = createTranslator(traditionalChinese, templatesTraditionalChinese);
 const translateVietnamese = createTranslator(vietnamese, templatesVietnamese, { nested: true });
 
@@ -55,6 +55,11 @@ export function formatMonthDay(text) {
   const value = String(text ?? '');
   return language === 'vi' ? value.replace(/^(\d{1,2})\/(\d{1,2})(?!\/)/, '$2/$1') : value;
 }
+// Only translate explicit season/part labels such as "第2季" or "第二部"; leave drama subtitles untouched.
+export function translateSeasonLabel(text) {
+  const value = String(text ?? '').trim();
+  return /^第\s*(?:\d+|[一二三四五六七八九十]+)\s*[季部]$/.test(value) ? t(value) : value;
+}
 export function getLanguagePreference() { return preference; }
 export function getLanguage() { return language; }
 function refresh() {
@@ -66,10 +71,23 @@ function refresh() {
     Promise.resolve(window.electronAPI?.setInterfaceLanguage?.(language)).catch(() => {});
   } catch { /* Native menu updates must not block interface language or saved preferences. */ }
 }
+const APP_INFO_TIMEOUT_MS = 2000;
 export async function initializeLanguage() {
   try {
-    const info = await window.electronAPI?.getAppInfo?.();
-    locale = info?.systemLocale || locale;
+    const request = window.electronAPI?.getAppInfo?.();
+    if (request && typeof request.then === 'function') {
+      let info;
+      if (typeof setTimeout === 'function' && typeof clearTimeout === 'function') {
+        let timer;
+        info = await Promise.race([
+          request,
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), APP_INFO_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(timer));
+      } else {
+        info = await request;
+      }
+      locale = info?.systemLocale || locale;
+    }
   } catch { /* Browser locale remains available when the native bridge is absent. */ }
   refresh();
 }

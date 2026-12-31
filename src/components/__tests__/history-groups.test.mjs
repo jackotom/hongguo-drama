@@ -38,3 +38,16 @@ test('only unread external sequels create a group sequel dot; fuzzy and internal
  assert.equal(first.hasUpdates, true, 'group display must not modify stored update state');
  assert.equal(second.unreadEpisodes, 1, 'real episode updates remain on their own row');
 });
+
+test('upcoming reservation sequels are separated from playable sequels and do not trigger unread dots', () => {
+ const row = {
+  series_id: '1000001',
+  sequels: [{ series_id: '1000002', series_title: '测试剧第二季', upcoming: true, schedule_text: '预计1月10日上线' }],
+  upcomingSequels: [{ series_id: '1000003', series_title: '测试剧第三季', upcoming: true }],
+  unreadSequelIds: ['1000002'],
+ };
+ const state = historyGroupSuggestions([row]);
+ assert.deepEqual(state.sequels, []);
+ assert.deepEqual(state.upcomingSequels.map(item => item.series_id), ['1000002', '1000003']);
+ assert.equal(state.hasUnreadSequels, false);
+});

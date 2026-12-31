@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { signedAccountRequest, requestJson } = require('./app-source');
+const { signedAccountRequest, extractCookieStoreRegion, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { isPublicMediaUrl } = require('./web-media-guard');
 const { boundedSignal, withAbort } = require('./request-signal');
@@ -798,10 +798,12 @@ function createAccountService({
       if (Number.isFinite(requestOptions.deadline) && now() >= requestOptions.deadline) {
         throw lastError || Object.assign(new Error('红果账号请求超时，请稍后重试'), { code: 'ETIMEDOUT' });
       }
+      const storeRegion = extractCookieStoreRegion(targetCredentials.cookie);
       const signed = signedAccountRequest(apiPath, params, identity, {
         ...(hasPayload ? { payload: requestOptions.payload } : {}),
         ...(requestOptions.gzip ? { gzip: true } : {}),
         ...(requestOptions.extraHeaders ? { extraHeaders: requestOptions.extraHeaders } : {}),
+        storeRegion,
         host: hosts[index],
       });
       const csrfMatch = /(?:^|;\s*)passport_csrf_token=([^;\s]+)/.exec(String(targetCredentials.cookie || ''));
@@ -2536,6 +2538,24 @@ function createAccountService({
       });
       assertOkCode(raw, following !== false ? '关注失败' : '取消关注失败');
       return { success: true, following: following !== false };
+    },
+
+    async readSignedJson(apiPath, params = {}, options = {}) {
+      const allowed = new Set([
+        '/reading/bookapi/bookmall/cell/change/v',
+        '/reading/bookapi/search/suggest/v',
+        '/reading/bookapi/multi-detail/v1/',
+      ]);
+      if (!allowed.has(apiPath)) return null;
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return null;
+      return accountJson(current, apiPath, params, {
+        host: options?.host || 'api5-normal-lq.fqnovel.com',
+        ...(Number.isFinite(options?.deadline) ? { deadline: options.deadline } : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(Array.isArray(options?.preserveLargeIntegerFields) ? { preserveLargeIntegerFields: options.preserveLargeIntegerFields } : {}),
+      });
     },
 
     row(seriesId) {

@@ -60,6 +60,95 @@
   font-size: 11px;
   color: var(--text-secondary);
 }
+.season-pill-upcoming {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--warning, #d97706);
+}
+.season-batch-toggle {
+  margin-left: auto;
+}
+.season-batch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.season-batch-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.season-batch-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.season-batch-select {
+  width: auto;
+  min-width: 96px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.season-batch-sep {
+  color: var(--text-secondary);
+}
+.season-batch-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.season-batch-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.season-batch-check.is-checked {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.season-batch-check.is-upcoming {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.season-batch-check em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.season-batch-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.season-batch-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.season-batch-summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.season-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 
 /* 我的剧库章节排版：与「下载清晰度」「剧评与收藏」对齐（大标题 + 副说明 + 按钮行） */
 .season-switcher.season-switcher-section {
@@ -71,6 +160,17 @@
   border-radius: 0;
   background: transparent;
 }
+.season-switcher-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.season-switcher-section-meta {
+  min-width: 0;
+}
 .season-switcher-heading {
   margin: 0 0 6px;
   font-size: 17px;
@@ -78,12 +178,15 @@
   color: var(--text-primary);
 }
 .season-switcher-desc {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
 .season-switcher-section .season-switcher-list {
   gap: 10px;
+}
+.season-switcher-section .season-batch-panel {
+  margin-top: 12px;
 }
 .season-pill.season-pill-btn {
   padding: 8px 14px;

@@ -43,6 +43,19 @@ const MODEL_APIS = [
     'https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/',
 ];
 const SEARCH_API = 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v';
+const SEARCH_API_HOSTS = [
+    'api5-normal-lq.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-sinfonlineb.fqnovel.com',
+];
+function normalizeStoreRegion(value) {
+    const region = String(value ?? '').trim();
+    return /^[a-z0-9_-]{2,16}$/i.test(region) ? region : 'cn';
+}
+function extractCookieStoreRegion(cookie) {
+    const match = /(?:^|;\s*)store-region=([^;]+)/i.exec(String(cookie || ''));
+    return normalizeStoreRegion(match?.[1]);
+}
 const VIDEO_UA = 'com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
 const SEARCH_UA = 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 const DEVICE = {
@@ -441,13 +454,16 @@ function parseSearchInteger(value) {
     const number = Number(value);
     return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
-function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}) {
+function signedSearchRequest({ keyword, page = 1, cursor = null, identity, host = '', storeRegion = '' } = {}) {
     const pg = parseSearchInteger(page);
     if (pg === null || pg < 1 || pg > 50) throw Object.assign(new Error('App 搜索页码需为 1 至 50 的整数'), { code: 'APP_INPUT' });
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
         throw Object.assign(new Error('App 搜索设备身份无效'), { code: 'APP_INPUT' });
     }
+    const endpoint = host && SEARCH_API_HOSTS.includes(host)
+        ? `https://${host}/reading/bookapi/search/tab/v`
+        : SEARCH_API;
     // Search uses the hongguoTV 7.2.2.32 profile and only hash branch 0.
     const device = { ...DEVICE, version_code: '72232', version_name: '7.2.2.32', manifest_version_code: '72232',
         update_version_code: '72232', pv_player: '72232', iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
@@ -462,7 +478,7 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = pythonUrlEncode({ ...base, ts: String(khronos), _rticket: String(requestTicket) });
-        url = `${SEARCH_API}?${query}`;
+        url = `${endpoint}?${query}`;
         if (branchOf(url, null, khronos) === 0) break;
         if (n === 127) throw new Error('无法生成搜索请求签名');
     }
@@ -470,8 +486,8 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
     const headers = {
         'User-Agent': SEARCH_UA, Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
-        'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
+        'passport-sdk-version': '6031190', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
+        'x-tt-store-region': normalizeStoreRegion(storeRegion), 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, null, khronos, random), 'x-helios': helios(khronos),
         'x-medusa': buildMedusa(url, null, khronos, device), 'x-tt-dt': '',
@@ -487,14 +503,19 @@ const METADATA_API_HOSTS = [
     'api5-normal-sinfonlinea.fqnovel.com',
     'api5-normal-lq.fqnovel.com',
 ];
-function signedMetadataRequest(apiPath, values = {}, payload = null, { host } = {}) {
+function signedMetadataRequest(apiPath, values = {}, payload = null, { host, identity } = {}) {
     if (!['/reading/distribution/category/landpage/v/', '/reading/bookapi/bookmall/cell/change/v',
         '/novel/player/album_detail/v1/', '/reading/bookapi/plan/v'].includes(apiPath)) {
         throw new Error('不支持的 App 目录接口');
     }
     const targetHost = host && METADATA_API_HOSTS.includes(host) ? host : 'api5-normal-sinfonlineb.fqnovel.com';
-    const device = apiPath === '/novel/player/album_detail/v1/'
-        ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice;
+    const hasValidIdentity = identity
+        && [identity.device_id, identity.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
+        && typeof identity.cdid === 'string' && /^[a-f0-9-]{36}$/i.test(identity.cdid);
+    const device = hasValidIdentity
+        ? { ...metadataDevice, iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid }
+        : (apiPath === '/novel/player/album_detail/v1/'
+            ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice);
     const body = payload === null ? null : Buffer.from(JSON.stringify(payload));
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     let query, url, requestTicket;
@@ -507,7 +528,8 @@ function signedMetadataRequest(apiPath, values = {}, payload = null, { host } = 
     }
     const headers = {
         'User-Agent': VIDEO_UA.replace('71332', '73532'), Accept: 'application/json', 'Accept-Encoding': 'identity',
-        'x-xs-from-web': '0', 'sdk-version': '2', 'x-ss-dp': '8662', 'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did',
+        'x-xs-from-web': '0', 'sdk-version': '2', 'passport-sdk-version': '6031190', 'x-ss-dp': '8662',
+        'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did',
         'x-ss-req-ticket': String(requestTicket), 'x-khronos': String(khronos),
         'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
@@ -541,6 +563,8 @@ const ACCOUNT_API_ALLOWLIST = [
     '/reading/user/subscribe/delete/v',
     '/reading/bookapi/search/uncover_subscribe/v',
     '/reading/bookapi/search/suggest/v',
+    '/reading/bookapi/search/tab/v',
+    '/reading/bookapi/plan/v',
     '/reading/user/share/short_url/',
     '/reading/user/profile/get/v',
     '/reading/msgapi/getnewmsggroupcount/v',
@@ -552,7 +576,7 @@ const ACCOUNT_API_ALLOWLIST = [
     '/novel/commentapi/comment/del/v1/',
     '/novel/commentapi/user/profile/v1/',
 ];
-function signedAccountRequest(apiPath, values = {}, identity, { payload = null, gzip = false, host = 'api5-normal-sinfonlinea.fqnovel.com', extraHeaders = null } = {}) {
+function signedAccountRequest(apiPath, values = {}, identity, { payload = null, gzip = false, host = 'api5-normal-sinfonlinea.fqnovel.com', extraHeaders = null, storeRegion = '' } = {}) {
     if (!ACCOUNT_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的账号接口');
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
@@ -579,7 +603,8 @@ function signedAccountRequest(apiPath, values = {}, identity, { payload = null, 
     const headers = {
         'User-Agent': SEARCH_UA.replace('72232', versionCode), Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
+        'passport-sdk-version': '6031190', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
+        'x-tt-store-region': normalizeStoreRegion(storeRegion), 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-helios': helios(khronos),
@@ -596,6 +621,82 @@ function signedAccountRequest(apiPath, values = {}, identity, { payload = null, 
         }
     }
     return { url, headers, body };
+}
+
+const V5_READ_API_ALLOWLIST = [
+    '/reading/bookapi/bookmall/cell/change/v',
+    '/reading/bookapi/plan/v',
+    '/reading/bookapi/search/tab/v',
+    '/reading/bookapi/multi-detail/v1/',
+    '/reading/bookapi/search/suggest/v',
+    '/reading/user/subscribe/list/v1/',
+];
+const V5_READ_HOSTS = [
+    'api5-normal-lq.fqnovel.com',
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-lf.fqnovel.com',
+    'api5-normal-hl.fqnovel.com',
+];
+function signedV5ReadRequest(apiPath, values = {}, identity, {
+    host = 'api5-normal-lq.fqnovel.com',
+    extraHeaders = null,
+    channel = '',
+    versionCode = '74532',
+    versionName = '7.4.5.32',
+    includeRegionHeaders = true,
+    storeRegion = '',
+    userAgent = '',
+} = {}) {
+    if (!V5_READ_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的 App V5 读取接口');
+    if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
+        || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
+        throw new Error('App 设备身份无效');
+    }
+    const targetHost = host && V5_READ_HOSTS.includes(host) ? host : V5_READ_HOSTS[0];
+    const fp = identityProfileParams(identity);
+    const verCode = String(versionCode || '74532');
+    const verName = String(versionName || '7.4.5.32');
+    const device = {
+        ...DEVICE,
+        ...(channel ? { channel: String(channel) } : {}),
+        version_code: verCode,
+        version_name: verName,
+        manifest_version_code: verCode,
+        update_version_code: verCode,
+        pv_player: verCode,
+        device_type: fp.device_type,
+        device_brand: fp.device_brand,
+        os_version: fp.os_version,
+        os_api: fp.os_api,
+        resolution: fp.resolution,
+        dpi: fp.dpi,
+        iid: identity.iid,
+        device_id: identity.device_id,
+        cdid: identity.cdid,
+    };
+    const signed = signPlaybackV5({
+        base: `https://${targetHost}${apiPath}`,
+        values: { ...values, ...device },
+        body: null,
+        now: Date.now(),
+    });
+    const headers = {
+        ...signed.headers,
+        'User-Agent': userAgent || buildProfileUserAgent(identity, verCode),
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'x-xs-from-web': '0',
+        'sdk-version': '2',
+        'passport-sdk-version': '6031190',
+        'x-ss-dp': '8662',
+        ...(includeRegionHeaders ? { 'x-tt-store-region': normalizeStoreRegion(storeRegion), 'x-tt-store-region-src': 'did' } : {}),
+    };
+    if (extraHeaders && typeof extraHeaders === 'object') {
+        for (const [k, v] of Object.entries(extraHeaders)) {
+            if (v !== undefined && v !== null && String(v)) headers[k] = String(v);
+        }
+    }
+    return { url: signed.url, headers, body: null };
 }
 
 const PASSPORT_API_ALLOWLIST = [
@@ -1853,4 +1954,4 @@ async function probeUpstreamRequest(spec = {}, options = {}) {
     });
 }
 
-module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, probeUpstreamRequest, verifyPlayableStreamUrl: upstreamProbe.verifyPlayableStreamUrl, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, probeUpstreamRequest, verifyPlayableStreamUrl: upstreamProbe.verifyPlayableStreamUrl, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedV5ReadRequest, signedPassportRequest, normalizeStoreRegion, extractCookieStoreRegion, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

@@ -175,3 +175,36 @@ test('findSeriesSequels assigns unique ordered seasons and subtitle labels to un
   assert.notEqual(prevFromUnnumbered.atFirstSeason, true);
   assert.equal(prevFromUnnumbered.results[0].series_id, s19.series_id);
 });
+
+test('searchSeries does not mark explicit season query matched when expansion omits target season, and attaches upcoming supplement to family (#315)', async () => {
+  const { searchSeries } = require('./series-search');
+  const queried = [];
+  const search = async kw => {
+    queried.push(kw);
+    return {
+      success: true,
+      results: [
+        { series_id: '7691938290202577944', series_title: '公路求生榜一第一季', episode_count: 132 },
+      ],
+    };
+  };
+  const expandSeasons = async () => ({
+    success: true,
+    results: [
+      { series_id: '7700477891418524696', series_title: '公路求生榜一第二季', episode_count: 172 },
+      { series_id: '7717682679008742424', series_title: '公路求生榜一第四季', episode_count: 191 },
+    ],
+  });
+  const supplementUpcoming = async () => ([
+    { series_id: '7718788359488818238', series_title: '公路求生榜一第五季', episode_count: 0, upcoming: true, preview_badge: '预告' },
+  ]);
+
+  const res = await searchSeries('公路求生榜一第五季', search, [], { expandSeasons, supplementUpcoming });
+  assert.equal(res.success, true);
+  assert.ok(queried.includes('公路求生榜一'), 'missing explicit target season should still trigger base fallback query');
+  const s5 = res.results.find(item => item.series_id === '7718788359488818238');
+  assert.ok(s5, 'upcoming 5th season from supplement must appear in results');
+  assert.equal(s5.upcoming, true);
+  assert.equal(s5.same_series, true);
+  assert.equal(s5.season_number, 5);
+});

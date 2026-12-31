@@ -367,8 +367,13 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
     expandedCount += 1;
     if ([seed, ...otherSiblings].some(item => {
       const titleNorm = normalizeTitle(item.series_title);
-      const itemBaseNorm = normalizeTitle(seasonTitle(item.series_title).base);
-      return titleNorm === keywordNorm || (queryBaseNorm && itemBaseNorm === queryBaseNorm);
+      if (titleNorm === keywordNorm) return true;
+      const itemParsed = seasonTitle(item.series_title);
+      const itemBaseNorm = normalizeTitle(itemParsed.base);
+      if (!queryBaseNorm || itemBaseNorm !== queryBaseNorm) return false;
+      // 明确搜特定季号（如「公路求生榜一第五季」）时，只有真正命中目标季号才跳过后续补搜。
+      if (parsedKeyword.explicit) return itemParsed.season === parsedKeyword.season;
+      return true;
     })) {
       expandedMatchesQuery = true;
     }
@@ -396,12 +401,25 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
 }
 
 // One primary search plus official series-season expansion (falling back to at most two season queries).
-async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, expandSeasons = null } = {}) {
+async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, expandSeasons = null, supplementUpcoming = null } = {}) {
   const kw = String(keyword || '').trim();
   if (!kw || kw.length > 200) return { success: false, results: [], error: '请输入 1 至 200 字的搜索词' };
+  const parsed = seasonTitle(kw);
+  const kwNorm = normalizeTitle(kw);
+  // 与主搜同步启动未上线预告补搜，既放宽跨海往返预算又不增加主搜之后的串行等待。
+  const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2)
+    ? (() => {
+        const upBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
+        if (upBudget - Date.now() < 400) return Promise.resolve([]);
+        return Promise.resolve()
+          .then(() => supplementUpcoming(kw, { deadline: upBudget }))
+          .catch(() => []);
+      })()
+    : null;
   const primary = await search(kw, { fuzzy: true, deadline });
   if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
-  const results = [...(primary.results || [])], parsed = seasonTitle(kw);
+  const results = [...(primary.results || [])];
+
   const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline);
   if (expandedItems.length) results.push(...expandedItems);
 
@@ -442,6 +460,34 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
     if (fallbackExpanded.expandedItems.length) results.push(...fallbackExpanded.expandedItems);
     for (const [id, fam] of fallbackExpanded.familyById.entries()) {
       if (!familyById.has(id)) familyById.set(id, fam);
+    }
+  }
+  const hasExactHit = results.some(item => normalizeTitle(item?.series_title) === kwNorm);
+  const hasUpcomingHit = results.some(item => item?.upcoming === true);
+  if (upcomingTask && (!hasUpcomingHit || (parsed.explicit && !hasExactHit))) {
+    try {
+      const upcomingExtras = await upcomingTask;
+      if (Array.isArray(upcomingExtras) && upcomingExtras.length) {
+        const familyByBase = new Map();
+        for (const item of results) {
+          const fam = familyById.get(String(item?.series_id || ''));
+          if (!fam) continue;
+          const b = normalizeTitle(seasonTitle(item?.series_title).base);
+          if (b && !familyByBase.has(b)) familyByBase.set(b, fam);
+        }
+        for (const extra of upcomingExtras) {
+          if (!extra?.series_id || !extra.series_title) continue;
+          results.push(extra);
+          const extraId = String(extra.series_id);
+          const extraBase = normalizeTitle(seasonTitle(extra.series_title).base);
+          const matchedFamily = extraBase ? familyByBase.get(extraBase) : '';
+          if (matchedFamily && !familyById.has(extraId)) {
+            familyById.set(extraId, matchedFamily);
+          }
+        }
+      }
+    } catch {
+      // 预约榜兜底失败不影响已有搜索结果。
     }
   }
   const supplementError = errors.length ? `补充搜索未完成：${[...new Set(errors)].join('；')}` : '';

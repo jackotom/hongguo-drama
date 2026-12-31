@@ -338,9 +338,20 @@ function createAccountController({
     return position || null;
   }
 
+  async function readSignedJson(apiPath, params = {}, options = {}) {
+    try {
+      const current = getService();
+      if (typeof current?.readSignedJson !== 'function') return null;
+      return await current.readSignedJson(apiPath, params, options);
+    } catch {
+      return null;
+    }
+  }
+
   return {
     takeResumePosition,
     reportProgress: (...args) => service?.reportProgress(...args),
+    readSignedJson,
     peekWebSession: () => webSession,
     ready: () => webSessionReady,
   };

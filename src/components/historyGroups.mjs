@@ -31,17 +31,32 @@ export function groupHistory(rows, decisions = {}) {
 
 export function historyGroupSuggestions(items) {
   const members = new Set(items.map(row => row.series_id));
-  const sequels = new Map(), similar = new Map();
+  const sequels = new Map(), upcomingSequels = new Map(), similar = new Map();
   let hasUnreadSequels = false;
   for (const row of items) {
     for (const candidate of row.sequels || []) {
       if (members.has(candidate.series_id)) continue;
+      if (candidate.upcoming === true) {
+        if (!upcomingSequels.has(candidate.series_id)) upcomingSequels.set(candidate.series_id, { ...candidate, origin: row });
+        continue;
+      }
       if (!sequels.has(candidate.series_id)) sequels.set(candidate.series_id, { ...candidate, origin: row });
       if (row.unreadSequelIds?.includes(candidate.series_id)) hasUnreadSequels = true;
+    }
+    for (const candidate of row.upcomingSequels || []) {
+      if (members.has(candidate.series_id)) continue;
+      if (!upcomingSequels.has(candidate.series_id)) upcomingSequels.set(candidate.series_id, { ...candidate, upcoming: true, origin: row });
     }
     for (const candidate of row.similarSeries || []) {
       if (!members.has(candidate.series_id) && !similar.has(candidate.series_id)) similar.set(candidate.series_id, { ...candidate, origin: row });
     }
   }
-  return { sequels: [...sequels.values()], similarSeries: [...similar.values()].filter(candidate => !sequels.has(candidate.series_id)), hasUnreadSequels };
+  const filteredUpcoming = [...upcomingSequels.values()].filter(candidate => !sequels.has(candidate.series_id));
+  const upcomingIds = new Set(filteredUpcoming.map(candidate => candidate.series_id));
+  return {
+    sequels: [...sequels.values()],
+    upcomingSequels: filteredUpcoming,
+    similarSeries: [...similar.values()].filter(candidate => !sequels.has(candidate.series_id) && !upcomingIds.has(candidate.series_id)),
+    hasUnreadSequels,
+  };
 }

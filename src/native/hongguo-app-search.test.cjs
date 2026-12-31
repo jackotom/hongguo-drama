@@ -679,3 +679,172 @@ test('parseSearchPayload extracts singular subscribe_item and cell.cell_data upc
     ],
   );
 });
+
+test('fetchSeriesSeasons falls back to V5 signed lq request when metadata plan omits upcoming seasons', async () => {
+  const { fetchSeriesSeasons, resetSeriesSeasonsState } = loadSearch();
+  resetSeriesSeasonsState();
+  const calls = [];
+  const outcome = await fetchSeriesSeasons('7691938290202577944', {
+    useCache: false,
+    v5Fallback: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async signed => {
+      const u = new URL(signed.url);
+      calls.push({ host: u.host, from: u.searchParams.get('from'), vc: u.searchParams.get('version_code') });
+      if (u.host === 'api5-normal-lq.fqnovel.com' && u.searchParams.get('version_code') === '74532') {
+        return {
+          code: 0,
+          data: [{
+            video_data: [{
+              series_id: '7718788359488818238',
+              title: '公路求生榜一第五季',
+              content_type: 1007,
+              sub_title_list: [{ content: '预计1月9日上线' }],
+            }],
+          }],
+        };
+      }
+      return {
+        code: 0,
+        data: [{
+          has_more: false,
+          cell_data: [{ video_data: [{ series_id: '7700477891418524696', title: '公路求生榜一第二季', episode_cnt: 172, content_type: 1004 }] }],
+        }],
+      };
+    },
+  });
+  assert.equal(outcome.success, true);
+  assert.ok(calls.some(c => c.host === 'api5-normal-lq.fqnovel.com' && c.vc === '74532'));
+  assert.ok(outcome.results.some(item => item.series_id === '7718788359488818238' && item.upcoming === true));
+});
+
+test('searchApp supplements upcoming season via V5 lq request when primary search misses exact/upcoming hit', async () => {
+  const { searchApp } = loadSearch();
+  const calls = [];
+  const res = await searchApp('公路求生榜一第五季', {
+    v5Fallback: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async signed => {
+      const u = new URL(signed.url);
+      calls.push({ host: u.host, vc: u.searchParams.get('version_code') });
+      if (u.host === 'api5-normal-lq.fqnovel.com') {
+        return {
+          code: 0,
+          search_tabs: [{
+            tab_type: 11,
+            has_more: false,
+            data: [{
+              subscribe_items: [{
+                item_id_str: '7718788359488818238',
+                name: '公路求生榜一第五季',
+                sub_title_list: [{ content: '预计1月9日上线' }],
+              }],
+            }],
+          }],
+        };
+      }
+      return {
+        code: 0,
+        search_tabs: [{
+          tab_type: 11,
+          has_more: false,
+          data: [{ video_data: [{ series_id: '7717682679008742424', title: '公路求生榜一第四季', episode_cnt: 191, content_type: 1004 }] }],
+        }],
+      };
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].host, 'api5-normal-lq.fqnovel.com');
+  assert.equal(calls[1].vc, '74532');
+  assert.equal(res.results[0].series_id, '7718788359488818238');
+  assert.equal(res.results[0].upcoming, true);
+});
+
+test('App request signers inject mainland region and passport SDK headers and respect cookie store-region', () => {
+  const {
+    signedSearchRequest,
+    signedAccountRequest,
+    signedV5ReadRequest,
+    signedMetadataRequest,
+    extractCookieStoreRegion,
+  } = require('./app-source');
+  const id = {
+    device_id: '4025737861162000',
+    iid: '4025737861166096',
+    cdid: '11111111-2222-4333-8444-555555555555',
+  };
+  assert.equal(extractCookieStoreRegion(''), 'cn');
+  assert.equal(extractCookieStoreRegion('sessionid=abc; store-region=cn-zj; foo=bar'), 'cn-zj');
+  assert.equal(extractCookieStoreRegion('store-region=bad value!'), 'cn');
+
+  const searchSigned = signedSearchRequest({ keyword: '公路求生榜一', page: 1, identity: id, host: 'api5-normal-lq.fqnovel.com' });
+  assert.equal(new URL(searchSigned.url).host, 'api5-normal-lq.fqnovel.com');
+  assert.equal(searchSigned.headers['x-tt-store-region'], 'cn');
+  assert.equal(searchSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(searchSigned.headers['x-ss-dp'], '8662');
+  assert.equal(searchSigned.headers['sdk-version'], '2');
+  assert.equal(searchSigned.headers['passport-sdk-version'], '6031190');
+  assert.equal(searchSigned.headers['x-xs-from-web'], '0');
+
+  const acctSigned = signedAccountRequest('/reading/user/subscribe/list/v1/', { tab_type: '5' }, id, {
+    host: 'api5-normal-lq.fqnovel.com',
+    storeRegion: 'cn-sh',
+  });
+  assert.equal(acctSigned.headers['x-tt-store-region'], 'cn-sh');
+  assert.equal(acctSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(acctSigned.headers['passport-sdk-version'], '6031190');
+  assert.equal(acctSigned.headers['sdk-version'], '2');
+  assert.equal(acctSigned.headers['x-ss-dp'], '8662');
+  assert.equal(acctSigned.headers['x-xs-from-web'], '0');
+
+  const v5Signed = signedV5ReadRequest('/reading/bookapi/search/tab/v', { query: '测试' }, id, {
+    host: 'api5-normal-lq.fqnovel.com',
+  });
+  assert.equal(v5Signed.headers['x-tt-store-region'], 'cn');
+  assert.equal(v5Signed.headers['x-tt-store-region-src'], 'did');
+  assert.equal(v5Signed.headers['passport-sdk-version'], '6031190');
+
+  const metaSigned = signedMetadataRequest('/reading/bookapi/plan/v', { scene: '10' }, null, {
+    host: 'api5-normal-lq.fqnovel.com',
+  });
+  assert.equal(metaSigned.headers['x-tt-store-region'], 'cn');
+  assert.equal(metaSigned.headers['x-tt-store-region-src'], 'did');
+  assert.equal(metaSigned.headers['passport-sdk-version'], '6031190');
+});
+
+test('parseSearchPayload recursively expands generic lynx_data and nested cell_data playable items', () => {
+  const result = parseSearchPayload({
+    code: 0,
+    search_tabs: [{
+      tab_type: 11,
+      has_more: false,
+      data: [{
+        cell_name: '精选卡片',
+        lynx_data: JSON.stringify({
+          items: [{
+            cell_data: [{
+              video_data: [{
+                series_id: '7723939994166889496',
+                title: '偏要心动',
+                content_type: 1,
+                episode_cnt: 77,
+              }],
+            }],
+          }],
+        }),
+      }],
+    }],
+  });
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].series_id, '7723939994166889496');
+  assert.equal(result.results[0].series_title, '偏要心动');
+  assert.equal(result.results[0].episode_count, 77);
+});

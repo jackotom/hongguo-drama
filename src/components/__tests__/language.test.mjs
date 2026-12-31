@@ -146,6 +146,15 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(values.get('hongguo:language'), 'en');
   assert.deepEqual(calls, ['zh-CN', 'en']);
   assert.equal(language.t('《{0}》第 {1} 集', ['重生  {1}', 7]), '“重生  {1}” · Episode 7');
+  assert.equal(language.translateMetric('734.7万播放'), '7.3M plays');
+  assert.equal(language.translateMetric('12万在看'), '120K watching');
+  assert.equal(language.translateMetric('50万推荐'), '500K recommendations');
+  assert.equal(language.t('（今日 {0}）', ['2026-12-30']), ' (Today 2026-12-30)');
+  assert.equal(language.t('预计 {0} 上线', ['1/5 12:00']), 'Expected 1/5 12:00');
+  assert.equal(language.translateSeasonLabel('第2季'), 'Season 2');
+  assert.equal(language.translateSeasonLabel('第二部'), 'Part 2');
+  assert.equal(language.translateSeasonLabel('爱情'), '爱情');
+  assert.equal(language.translateSeasonLabel('逆命归来'), '逆命归来');
   language.setLanguagePreference('zh-TW');
   assert.equal(language.getLanguage(), 'zh-TW');
   assert.equal(document.documentElement.lang, 'zh-TW');
@@ -153,6 +162,8 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.t('画中画'), '子母畫面');
   assert.equal(language.t('下载目录'), '下載資料夾');
   assert.equal(language.t('正在下载更低质量片源：{0}（原选 {1}）', ['720P', '1080P']), '正在下載較低畫質片源：720P（原選 1080P）');
+  assert.equal(language.t('（今日 {0}）', ['2026-12-30']), '（今日 2026-12-30）');
+  assert.equal(language.t('预计 {0} 上线', ['1/5 12:00']), '預計 1/5 12:00 上線');
   language.setLanguagePreference('vi');
   assert.equal(language.getLanguage(), 'vi');
   assert.equal(document.documentElement.lang, 'vi');
@@ -163,10 +174,17 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.translateMetric('9.4分'), '9,4 điểm');
   assert.equal(language.translateMetric('1.8万人预约'), '18 nghìn lượt đặt trước');
   assert.equal(language.t('预计1月1日上线'), 'Dự kiến chiếu ngày 1 tháng 1');
+  assert.equal(language.t('预计1月上线'), 'Dự kiến chiếu trong tháng 1');
+  assert.equal(language.t('预计3天内上架'), 'Dự kiến chiếu trong 3 ngày tới');
+  assert.equal(language.t('官网预约榜返回 HTTP 500'), 'Trang chính thức trả về HTTP 500 khi lấy bảng đặt trước');
   assert.equal(language.translateMetric('734.7万播放'), '7,3 triệu lượt xem');
   assert.equal(language.translateMetric('12万在看'), '120 nghìn người đang xem');
+  assert.equal(language.translateMetric('50万推荐'), '500 nghìn lượt đề xuất');
   assert.equal(language.formatMonthDay('1/5 12:00'), '5/1 12:00');
+  assert.equal(language.t('（今日 {0}）', ['2026-12-30']), ' (hôm nay 2026-12-30)');
   assert.equal(language.t('第二季'), 'Phần 2');
+  assert.equal(language.translateSeasonLabel('第2季'), 'Phần 2');
+  assert.equal(language.translateSeasonLabel('爱情'), '爱情');
   assert.equal(language.t('共7集'), 'Tổng 7 tập');
   assert.equal(language.translateMetric('爱情'), 'Tình yêu');
   window.electronAPI.setInterfaceLanguage = () => { throw new Error('sync failure'); };
@@ -265,4 +283,35 @@ test('named placeholders interpolate safely across Simplified Chinese, Tradition
   assert.equal(translate('当前 v{version}，已是最新版本', { version: '10.1' }), 'Current v10.1, up to date.');
   assert.equal(translateTw('当前 v{version}，已是最新版本', { version: '10.1' }), '目前 v10.1，已是最新版本');
   assert.equal(formatMessage('safe {toString} {missing}', { version: '10.1' }), 'safe {toString} {missing}');
+});
+
+test('nested translation keeps titles, search terms, names and paths as written', () => {
+  const nested = createTranslator(dictionary, templates, { nested: true });
+  for (const [input, expected] of [
+    ['《系统》第1集', '系统'], ['收藏《重生》', '重生'], ['继续观看 重生 第1集', '重生'], ['选择剧集 重生', '重生'],
+    ['永久移除 系统 的剧库记录', '系统'], ['打开收藏的 美食', '美食'], ['闪婚海报', '闪婚'], ['选择 系统', '系统'],
+    ['删除搜索历史：空间', '空间'], ['（页面标题：系统）', '系统'], ['红果短剧：没有完整剧名匹配，已用「霸总」补搜。', '霸总'],
+    ['合并完成：重生、系统_合集.mp4', '重生、系统_合集.mp4'], ['打开失败: /Users/x/短剧/系统、重生', '/Users/x/短剧/系统、重生'],
+    ['确定将《重生》移动到“美食”吗？', '美食'],
+  ]) assert.ok(nested(input).includes(expected), `${input} => ${nested(input)}`);
+  assert.doesNotMatch(nested('红果短剧：没有完整剧名匹配，已用「霸总」补搜。').replace('霸总', ''), /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(nested('搜索失败：请求超时'), /[\u4e00-\u9fff]/);
+});
+
+test('progressive calendar syncing and slice labels translate across en, zh-TW and vi', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+
+  assert.equal(translate('正在同步全量排期…'), 'Syncing full schedule…');
+  assert.equal(translateTw('正在同步全量排期…'), '正在同步全量排期…');
+  assert.doesNotMatch(translateVi('正在同步全量排期…'), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('显示更多（剩余 {0} 部）', [444]), 'Show more (444 remaining)');
+  assert.equal(translateTw('显示更多（剩余 {0} 部）', [444]), '顯示更多（剩餘 444 部）');
+  assert.doesNotMatch(translateVi('显示更多（剩余 {0} 部）', [444]), /[\u4e00-\u9fff]/);
+  assert.match(translateVi('显示更多（剩余 {0} 部）', [444]), /444/);
 });

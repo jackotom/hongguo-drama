@@ -741,7 +741,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
                 </label>}
                 <div className="player-desktop-tool-buttons">
                   {onToggleMousePassthrough && <button type="button" className="player-popover-chip" aria-pressed={mousePassthrough}
-                    title={t('开启后鼠标点击将穿透窗口，按 {0} 或托盘菜单恢复', [mousePassthroughKey])}
+                    title={mousePassthroughKey ? t('开启后鼠标点击将穿透窗口，按 {0} 或托盘菜单恢复', [mousePassthroughKey]) : t('开启后鼠标点击将穿透窗口，可通过系统托盘菜单恢复')}
                     onClick={onToggleMousePassthrough}>{t(mousePassthrough ? '关闭鼠标穿透' : '鼠标穿透')}</button>}
                   {onFitPortraitWindow && <button type="button" className="player-popover-chip" aria-pressed={portraitFitted} onClick={() => { setMenuOpen(false); onFitPortraitWindow(); }}>{t(portraitFitted ? '恢复原窗口' : '贴合竖屏比例')}</button>}
                   {onSaveScreenshot && <button type="button" className="player-popover-chip" disabled={!available} onClick={() => { setMenuOpen(false); onSaveScreenshot(); }}>{t('高清截图')}</button>}

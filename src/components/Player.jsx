@@ -91,7 +91,7 @@ function sameMediaUrl(a, b) {
   try { return new URL(a).href === new URL(b).href; } catch { return false; }
 }
 
-function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
+function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
   useLanguage();
   const mobile = window.electronAPI.platform === 'android';
   const playbackGpu = usePlaybackGpuState();
@@ -229,6 +229,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const [merging, setMerging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);   // 剧集选择面板
   const [switchingSeasonId, setSwitchingSeasonId] = useState('');
+  const [seasonBatchState, setSeasonBatchState] = useState({ running: false, statusText: '' });
+  const seasonBatchCancelled = useRef(false);
+  const seasonBatchRunId = useRef(0);
   const [pickerQuery, setPickerQuery] = useState('');
 
   // 在线播放（按需流式或临时准备后缓存）
@@ -943,7 +946,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         setLocalLightsEnabled(!mobile && settings?.lights_off_mode === true);
         setBgCompatTranscode(!mobile && settings?.background_compat_transcode === true);
         setAutoNextSeason(settings?.auto_next_season !== false);
-        if (typeof settings?.mouse_passthrough_key === 'string' && settings.mouse_passthrough_key) setMousePassthroughKey(settings.mouse_passthrough_key);
+        if (typeof settings?.mouse_passthrough_key === 'string') setMousePassthroughKey(settings.mouse_passthrough_key);
         if (decoderRevision === playbackSettingRevision.current) {
           const fast = !mobile && settings?.fast_conversion === true;
           setFastConversion(fast);
@@ -2442,6 +2445,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     setWindowFill(fill);
   }, []);
 
+  useEffect(() => { onWindowFillChange?.(windowFill); }, [onWindowFillChange, windowFill]);
+  useEffect(() => () => onWindowFillChange?.(false), [onWindowFillChange]);
+
   useEffect(() => {
     if (windowFill) return;
     const frame = requestAnimationFrame(restoreFullscreenScroll);
@@ -2755,10 +2761,114 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     } catch (e) { showToast('清理播放缓存失败: ' + e.message); }
   };
 
+  const handleCancelBatchDownloadSeasons = () => {
+    seasonBatchCancelled.current = true;
+    setSeasonBatchState(prev => (prev.running ? { ...prev, statusText: t('正在停止加入后续季…') } : prev));
+  };
+
+  const handleBatchDownloadSeasons = async (seasons) => {
+    const list = Array.isArray(seasons) ? seasons.filter(item => item?.series_id && item.upcoming !== true) : [];
+    if (!list.length || seasonBatchState.running || qualityLoading) return;
+    if (typeof window.electronAPI?.hongguoDownloadBatch !== 'function' || typeof window.electronAPI?.searchResolve !== 'function') return;
+    const runId = ++seasonBatchRunId.current;
+    seasonBatchCancelled.current = false;
+    let queuedSeasons = 0;
+    let queuedEpisodes = 0;
+    let alreadyReadySeasons = 0;
+    let skippedUpcoming = 0;
+    const failedTitles = [];
+    const currentSid = String(activeSeriesId || '');
+    const currentDetail = detail;
+    const kinds = { ...exportTextPrefs, danmaku: downloadDanmaku };
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current || !mountedRef.current) break;
+        const item = list[i];
+        const sid = String(item.series_id);
+        const title = String(item.series_title || '').trim() || t('第 {0} 季', [item.season || i + 1]);
+        setSeasonBatchState({
+          running: true,
+          statusText: t('正在加入第 {0} / {1} 季：《{2}》…', [i + 1, list.length, title]),
+        });
+        try {
+          let resolved = (
+            sid === currentSid
+            && currentDetail
+            && Array.isArray(currentDetail.episodes)
+            && currentDetail.episodes.length > 0
+            && currentDetail.episodes.every(ep => ep?.vid)
+          ) ? currentDetail : null;
+          if (!resolved) {
+            const res = await window.electronAPI.searchResolve(sid);
+            if (!res?.success || !res.data) throw new Error(res?.error || '读取剧集分集失败');
+            resolved = res.data;
+          }
+          if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current || !mountedRef.current) break;
+          const playableEpisodes = Array.isArray(resolved.episodes) ? resolved.episodes.filter(ep => !ep.locked && !ep.account_locked) : [];
+          if (!playableEpisodes.length) {
+            skippedUpcoming += 1;
+            continue;
+          }
+          const isNumericSeason = /^\d{6,30}$/.test(sid);
+          const batchRes = await window.electronAPI.hongguoDownloadBatch({
+            seriesId: resolved.series_id,
+            seriesTitle: resolved.series_title,
+            episodes: playableEpisodes,
+            quality: downloadQuality,
+            export: isNumericSeason ? kinds : { danmaku: false, comments: false, reviews: false },
+          });
+          if (!batchRes?.success) throw new Error(batchRes?.error || '提交下载失败');
+          const addedCount = Number(batchRes.count ?? 0) || 0;
+          if (addedCount > 0) {
+            queuedSeasons += 1;
+            queuedEpisodes += addedCount;
+          } else {
+            alreadyReadySeasons += 1;
+          }
+        } catch (err) {
+          failedTitles.push(`${title}（${t(err?.message || '失败')}）`);
+        }
+      }
+      if (runId !== seasonBatchRunId.current || !mountedRef.current) return;
+      if (queuedSeasons > 0) {
+        await loadSeriesList().catch(() => {});
+      }
+      const notes = [];
+      if (skippedUpcoming > 0) notes.push(t('已跳过 {0} 季无可用分集', [skippedUpcoming]));
+      if (failedTitles.length > 0) notes.push(t('{0} 季失败：{1}', [failedTitles.length, failedTitles.slice(0, 3).join('、')]));
+      const suffix = notes.length ? `（${notes.join('；')}）` : '';
+      if (seasonBatchCancelled.current) {
+        showToast(queuedSeasons > 0
+          ? `${t('已停止继续加入；此前已将 {0} 季共 {1} 集提交至下载队列。', [queuedSeasons, queuedEpisodes])}${suffix}`
+          : t('已取消按季批量下载'));
+      } else if (queuedSeasons > 0) {
+        showToast(`${t('已将 {0} 季共 {1} 集加入下载队列，可在“下载管理”查看进度', [queuedSeasons, queuedEpisodes])}${suffix}`);
+      } else if (alreadyReadySeasons > 0) {
+        showToast(`${t('所选季的可下载集数均已完成或已在下载队列中')}${suffix}`);
+      } else {
+        showToast(failedTitles.length > 0
+          ? t('按季批量下载失败：{0}', [failedTitles.slice(0, 3).join('、')])
+          : t('所选季均暂无可下载分集'));
+      }
+    } finally {
+      if (runId === seasonBatchRunId.current && mountedRef.current) {
+        setSeasonBatchState({ running: false, statusText: '' });
+      }
+    }
+  };
+
+  useEffect(() => () => {
+    seasonBatchCancelled.current = true;
+    seasonBatchRunId.current += 1;
+  }, []);
+
   useEffect(() => {
     playerTextExportRef.current = null;
     setDanmakuExporting(false);
     setDanmakuProgress(null);
+    seasonBatchCancelled.current = true;
+    seasonBatchRunId.current += 1;
+    setSeasonBatchState({ running: false, statusText: '' });
   }, [activeSeriesId]);
 
   useEffect(() => {
@@ -3178,7 +3288,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (!res?.success) { showToast(res?.error || '鼠标穿透切换失败'); return; }
       setMousePassthrough(res.enabled === true);
       if (res.key) setMousePassthroughKey(res.key);
-      showToast(res.enabled ? `已开启鼠标穿透，按 ${res.key || mousePassthroughKey} 或托盘菜单恢复` : '已关闭鼠标穿透');
+      const activeKey = typeof res.key === 'string' ? res.key : mousePassthroughKey;
+      showToast(res.enabled
+        ? (activeKey ? `已开启鼠标穿透，按 ${activeKey} 或托盘菜单恢复` : '已开启鼠标穿透，可通过系统托盘菜单恢复')
+        : '已关闭鼠标穿透');
     } catch (error) {
       showToast(error.message || '鼠标穿透切换失败');
     }
@@ -3926,6 +4039,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           hintText="共 {0} 季，点击直接切换播放"
           variant="section"
           onSelectSeason={switchToSeason}
+          onBatchDownloadSeasons={!mobile && typeof window.electronAPI?.hongguoDownloadBatch === 'function' ? handleBatchDownloadSeasons : undefined}
+          onCancelBatchDownload={handleCancelBatchDownloadSeasons}
+          batchDownloading={seasonBatchState.running}
+          batchStatusText={seasonBatchState.statusText}
         />
       )}
 
