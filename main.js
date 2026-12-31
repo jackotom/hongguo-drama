@@ -1280,6 +1280,8 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
         return actualQuality;
       }
       const ffmpeg = resolveFfmpeg('ffmpeg');
+      // 任何路径进入统一转码前立即释放网络下载槽位（含复用在线播放缓存路径），避免编码排队阻塞后续下载。
+      releaseNetworkSlot?.();
       const notice = task.qualityNotice;
       const totalDuration = expectedDuration > 0 ? expectedDuration : Number(probed?.duration) || 0;
       let transcodeMeta = null;
@@ -2281,11 +2283,17 @@ ipcMain.handle('new-dramas-recommend', async (_event, options) => {
 });
 ipcMain.handle('new-dramas-calendar', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', todayKey: '', days: [], unscheduled: [] };
-  return require('./src/native/hongguo-new-dramas').fetchNewDramaCalendar(options);
+  const accountReadJson = typeof accountController?.readSignedJson === 'function'
+    ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
+    : null;
+  return require('./src/native/hongguo-new-dramas').fetchNewDramaCalendar({ ...(options || {}), accountReadJson });
 });
 ipcMain.handle('new-dramas-reservations', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', items: [], page: 1, hasMore: false };
-  return require('./src/native/hongguo-new-dramas').fetchNewDramaReservations(options);
+  const accountReadJson = typeof accountController?.readSignedJson === 'function'
+    ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
+    : null;
+  return require('./src/native/hongguo-new-dramas').fetchNewDramaReservations({ ...(options || {}), accountReadJson });
 });
 
 const normalizeSearchTitle = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
@@ -2526,7 +2534,8 @@ async function searchAtSourcePage(keyword, options = {}) {
     const webMeta = { ...meta, channel: 'web', cursor: { page: response.page, nextPage: response.nextPage || null }, hasMore: !!response.hasMore };
     const supplementalErrors = [
       ...fuzzyErrors,
-      ...(newRelease.error || (newRelease.checked && newRelease.partial)
+      // 已有正常搜索结果时，机会性 App 上新补搜超时不再向上层抛刺眼的错误横幅；仅无结果时如实报错。
+      ...(!results.length && (newRelease.error || (newRelease.checked && newRelease.partial))
         ? [newRelease.error || 'App 上新目录只读取到部分分类'] : []),
     ];
     if (supplementalErrors.length && !results.length) {
@@ -2626,8 +2635,11 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
     const newDramas = source === 'hongguo' && options?.appSearch !== false && !proxyStartupFallback
       ? require('./src/native/hongguo-new-dramas')
       : null;
+    const accountReadJson = typeof accountController?.readSignedJson === 'function'
+      ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
+      : null;
     const supplementUpcoming = typeof newDramas?.searchUpcomingReservations === 'function'
-      ? (kw, opts) => newDramas.searchUpcomingReservations(kw, opts)
+      ? (kw, opts) => newDramas.searchUpcomingReservations(kw, { ...(opts || {}), accountReadJson })
       : null;
     return await seriesSearch.searchSeries(
       keyword,

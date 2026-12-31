@@ -943,7 +943,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
         setLocalLightsEnabled(!mobile && settings?.lights_off_mode === true);
         setBgCompatTranscode(!mobile && settings?.background_compat_transcode === true);
         setAutoNextSeason(settings?.auto_next_season !== false);
-        if (typeof settings?.mouse_passthrough_key === 'string' && settings.mouse_passthrough_key) setMousePassthroughKey(settings.mouse_passthrough_key);
+        if (typeof settings?.mouse_passthrough_key === 'string') setMousePassthroughKey(settings.mouse_passthrough_key);
         if (decoderRevision === playbackSettingRevision.current) {
           const fast = !mobile && settings?.fast_conversion === true;
           setFastConversion(fast);
@@ -3181,7 +3181,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       if (!res?.success) { showToast(res?.error || '鼠标穿透切换失败'); return; }
       setMousePassthrough(res.enabled === true);
       if (res.key) setMousePassthroughKey(res.key);
-      showToast(res.enabled ? `已开启鼠标穿透，按 ${res.key || mousePassthroughKey} 或托盘菜单恢复` : '已关闭鼠标穿透');
+      const activeKey = typeof res.key === 'string' ? res.key : mousePassthroughKey;
+      showToast(res.enabled
+        ? (activeKey ? `已开启鼠标穿透，按 ${activeKey} 或托盘菜单恢复` : '已开启鼠标穿透，可通过系统托盘菜单恢复')
+        : '已关闭鼠标穿透');
     } catch (error) {
       showToast(error.message || '鼠标穿透切换失败');
     }

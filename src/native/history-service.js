@@ -254,9 +254,10 @@ function createHistoryService({
           }
           next.lastCheckError = next.lastSequelCheckError ? `续作检查未完成：${next.lastSequelCheckError}` : '';
           newEpisodes = next.knownTotal > (previousRecord.knownTotal ?? currentSeries.total ?? currentSeries.episodes?.length ?? 0);
-          knownSequels = new Set((previousRecord.sequels || []).map(item => item.series_id));
+          knownSequels = new Set((previousRecord.sequels || []).filter(item => item?.upcoming !== true).map(item => item.series_id));
           rowCandidates = sequelResponse
             ? watchHistory.findSequels(currentSeries, sequelResponse.candidates || sequelResponse.results || [], latestSeason)
+              .filter(item => item.upcoming !== true)
             : [];
           map[sid] = next;
           return true;

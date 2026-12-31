@@ -40,6 +40,10 @@
 .history-update { font-size: 12px; font-weight: 600; color: var(--accent); }
 .history-action { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; white-space: nowrap; }
 .history-sequels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 8px 4px 92px; color: var(--text-secondary); }
+.history-sequels-upcoming { padding-top: 8px; }
+.history-upcoming-btn { display: inline-flex; align-items: center; gap: 6px; border-style: dashed; }
+.history-upcoming-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: rgba(245, 158, 11, 0.16); color: var(--warning, #d97706); }
+.history-upcoming-schedule { font-size: 11px; color: var(--text-secondary); }
 .history-check-error { margin: 12px 8px 0 92px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .history-error { display: flex; gap: 16px; justify-content: space-between; align-items: center; color: var(--danger); margin: 12px 0 20px; }
 .history-empty { padding: 64px 20px; text-align: center; color: var(--text-secondary); }

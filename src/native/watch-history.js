@@ -9,6 +9,29 @@ function isWatched(record) {
     && Number.isFinite(record.updatedAt) && Number.isInteger(record.vid_index) && record.vid_index > 0;
 }
 
+function isUpcomingSequelCandidate(candidate) {
+  if (!candidate || typeof candidate !== 'object') return false;
+  if (candidate.upcoming === true || candidate.online === false) return true;
+  if (String(candidate.content_type || '') === '1007') return true;
+  const epCount = candidate.episode_count !== undefined ? Number(candidate.episode_count)
+    : candidate.total !== undefined ? Number(candidate.total) : NaN;
+  if (Number.isFinite(epCount) && epCount === 0 && (candidate.schedule_text || candidate.preview_badge)) return true;
+  return false;
+}
+
+function toSequelSummary(candidate) {
+  const upcoming = isUpcomingSequelCandidate(candidate);
+  const scheduleText = String(candidate?.schedule_text || '').trim();
+  const previewBadge = String(candidate?.preview_badge || '').trim();
+  return {
+    series_id: String(candidate.series_id),
+    series_title: String(candidate.series_title),
+    ...(upcoming ? { upcoming: true } : {}),
+    ...(upcoming && scheduleText ? { schedule_text: scheduleText } : {}),
+    ...(upcoming && previewBadge ? { preview_badge: previewBadge } : {}),
+  };
+}
+
 function listHistory(series, playback, showSequels = true) {
   const watched = series.filter(item => isWatched(playback[item.series_id]));
   const latestByFamily = new Map();
@@ -18,9 +41,11 @@ function listHistory(series, playback, showSequels = true) {
   }
   return watched.map(item => {
     const record = playback[item.series_id];
-    const sequels = showSequels && Array.isArray(record.sequels)
+    const allSequels = showSequels && Array.isArray(record.sequels)
       ? findSequels(item, record.sequels, latestByFamily.get(familyKey(item)) || 0) : [];
-    const confirmedIds = new Set(sequels.map(candidate => String(candidate.series_id)));
+    const sequels = allSequels.filter(candidate => candidate.upcoming !== true);
+    const upcomingSequels = allSequels.filter(candidate => candidate.upcoming === true);
+    const confirmedIds = new Set(allSequels.map(candidate => String(candidate.series_id)));
     const seen = new Set(record.seenSequelIds || []);
     const unreadSequelIds = sequels.filter(candidate => !seen.has(candidate.series_id)).map(candidate => candidate.series_id);
     const total = Math.max(totalEpisodes(item), record.knownTotal || 0);
@@ -29,7 +54,7 @@ function listHistory(series, playback, showSequels = true) {
       series_id: item.series_id, series_title: item.series_title, cover: normalizeCoverUrl(item.cover),
       total, completed: total > 0 && Number.isInteger(record.completedEpisode) && record.completedEpisode >= total,
       vid_index: record.vid_index, currentTime: record.currentTime, updatedAt: record.updatedAt,
-      unreadEpisodes: record.unreadEpisodes || 0, sequels, unreadSequelIds,
+      unreadEpisodes: record.unreadEpisodes || 0, sequels, upcomingSequels, unreadSequelIds,
       similarSeries: showSequels ? findSimilarSeries(item, [...(Array.isArray(record.similarSeries) ? record.similarSeries : []), ...watched])
         .filter(candidate => !confirmedIds.has(candidate.series_id)) : [],
       hasUpdates: record.unreadEpisodes > 0 || unreadSequelIds.length > 0,
@@ -120,7 +145,7 @@ function findSequels(series, candidates, afterSeason = 0) {
     seen.add(id);
     return true;
   }).sort((a, b) => seasonTitle(a.series_title).season - seasonTitle(b.series_title).season)
-    .slice(0, 10).map(candidate => ({ series_id: String(candidate.series_id), series_title: String(candidate.series_title) }));
+    .slice(0, 10).map(toSequelSummary);
 }
 
 function findPrequels(series, candidates, beforeSeason = Infinity) {
@@ -196,7 +221,7 @@ function findSimilarSeries(series, candidates) {
     if (seen.has(id) || sourceOf(id) !== source || next.invalid || familyKey(candidate) === family) continue;
     if (!similarTitles(title, normalize(next.base))) continue;
     seen.add(id);
-    results.push({ series_id: id, series_title: String(candidate.series_title) });
+    results.push(toSequelSummary(candidate));
     if (results.length === 5) break;
   }
   return results;
@@ -212,4 +237,4 @@ function acknowledge(record, snapshot) {
     seenSequelIds: [...new Set([...(record.seenSequelIds || []), ...visibleIds.filter(id => knownIds.has(id))])] };
 }
 
-module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, seasonTitle, sourceOf, familyKey, seasonOf, findSequels, findPrequels, findSeriesSeasons, findSimilarSeries, sequelKeyword, acknowledge };
+module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, seasonTitle, sourceOf, familyKey, seasonOf, findSequels, findPrequels, findSeriesSeasons, findSimilarSeries, sequelKeyword, acknowledge, isUpcomingSequelCandidate };

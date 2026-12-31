@@ -381,22 +381,22 @@ test('fetchNewDramaCalendar paginates multiple pages initially and supports load
   assert.equal(first.success, true);
   assert.equal(first.partial, false);
   assert.equal(first.hasMore, true);
-  assert.equal(first.totalLoaded, 7);
+  assert.equal(first.totalLoaded, 6);
   assert.deepEqual(tabTypes, [
     { offset: 0, tabType: '26' },
     { offset: 1, tabType: '18' },
-    { offset: 2, tabType: '18' },
   ]);
   assert.equal(detailCalls.length, 1);
-  assert.equal(detailCalls[0].length, 7);
+  assert.equal(detailCalls[0].length, 6);
 
   const second = await fetchNewDramaCalendar({ now, loadMore: true, request: mockRequest, multiDetailLoader });
   assert.equal(second.success, true);
   assert.equal(second.hasMore, false);
   assert.equal(second.totalLoaded, 8);
+  assert.deepEqual(tabTypes[2], { offset: 2, tabType: '18' });
   assert.deepEqual(tabTypes[3], { offset: 3, tabType: '18' });
   assert.equal(detailCalls.length, 2);
-  assert.deepEqual(detailCalls[1], ['7800000000000000004']);
+  assert.deepEqual(detailCalls[1], ['7800000000000000003', '7800000000000000004']);
   assert.deepEqual(second.days.map(d => d.dateKey), ['2026-12-28', '2026-12-29', '2026-12-30', '2027-01-05']);
 });
 
@@ -709,4 +709,84 @@ test('searchUpcomingReservations matches exact season and base title from reserv
   assert.equal(items[0].series_id, '7718788359488818238');
   assert.equal(items[0].upcoming, true);
   assert.equal(items[0].preview_badge, '预告');
+});
+
+test('searchUpcomingViaSuggest resolves unreleased sequel via base title suggest + multi-detail', async () => {
+  const { searchUpcomingViaSuggest } = require('./hongguo-new-dramas');
+  const queried = [];
+  const items = await searchUpcomingViaSuggest('公路求生榜一第五季', {
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    accountRequest: async (url) => {
+      const q = new URL(url).searchParams.get('query');
+      queried.push(q);
+      if (q === '公路求生榜一') {
+        return {
+          code: 0,
+          data: {
+            query_result_v2: [
+              { name: '公路求生榜一第一季', keyword: '7691938290202577944', video_data: { vid: '111' } },
+              { name: '公路求生榜一第五季', keyword: '7718788359488818238' },
+            ],
+          },
+        };
+      }
+      return { code: 0, data: { query_result_v2: [] } };
+    },
+    multiDetailLoader: async (ids) => {
+      assert.deepEqual(ids, ['7718788359488818238']);
+      return new Map([
+        ['7718788359488818238', {
+          series_title: '公路求生榜一第五季',
+          cover: 'https://example.com/c.jpg',
+          description: '预告简介',
+          tags: ['奇幻'],
+          episode_count: 0,
+          schedule_publish_time: Date.UTC(2027, 0, 8, 16, 0, 0), // 2027-01-09 00:00 CST
+        }],
+      ]);
+    },
+  });
+  assert.ok(queried.includes('公路求生榜一第五季'));
+  assert.ok(queried.includes('公路求生榜一'));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].series_id, '7718788359488818238');
+  assert.equal(items[0].upcoming, true);
+  assert.equal(items[0].schedule_text, '预计1月9日上线');
+});
+
+test('fetchNewDramaReservations falls back to accountReadJson when anonymous endpoints return APP_SCHEMA', async () => {
+  clearNewDramasCache();
+  let accountCalled = 0;
+  const res = await fetchNewDramaReservations({
+    category: 'all',
+    page: 1,
+    forceRefresh: true,
+    fallbackEnabled: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async () => ({ code: 0, data: { cell_view: { cell_data: null } } }),
+    accountReadJson: async (apiPath) => {
+      accountCalled += 1;
+      assert.equal(apiPath, '/reading/bookapi/bookmall/cell/change/v');
+      return {
+        code: 0,
+        data: {
+          cell_view: {
+            has_more: false,
+            cell_data: [{ video_data: [{ series_id: '7890000000000000099', title: '账号会话预约剧', episode_cnt: 0 }] }],
+          },
+        },
+      };
+    },
+  });
+  assert.equal(res.success, true);
+  assert.equal(accountCalled, 1);
+  assert.equal(res.items[0].series_title, '账号会话预约剧');
 });

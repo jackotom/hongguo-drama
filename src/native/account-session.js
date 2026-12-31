@@ -2538,6 +2538,24 @@ function createAccountService({
       return { success: true, following: following !== false };
     },
 
+    async readSignedJson(apiPath, params = {}, options = {}) {
+      const allowed = new Set([
+        '/reading/bookapi/bookmall/cell/change/v',
+        '/reading/bookapi/search/suggest/v',
+        '/reading/bookapi/multi-detail/v1/',
+      ]);
+      if (!allowed.has(apiPath)) return null;
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return null;
+      return accountJson(current, apiPath, params, {
+        host: options?.host || 'api5-normal-lq.fqnovel.com',
+        ...(Number.isFinite(options?.deadline) ? { deadline: options.deadline } : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(Array.isArray(options?.preserveLargeIntegerFields) ? { preserveLargeIntegerFields: options.preserveLargeIntegerFields } : {}),
+      });
+    },
+
     row(seriesId) {
       return fullHistory.find(row => row.series_id === String(seriesId)) || null;
     },

@@ -604,14 +604,24 @@ const V5_READ_API_ALLOWLIST = [
     '/reading/bookapi/plan/v',
     '/reading/bookapi/search/tab/v',
     '/reading/bookapi/multi-detail/v1/',
+    '/reading/bookapi/search/suggest/v',
 ];
 const V5_READ_HOSTS = [
     'api5-normal-lq.fqnovel.com',
     'api5-normal-sinfonlineb.fqnovel.com',
     'api5-normal-sinfonlinea.fqnovel.com',
     'api5-normal-lf.fqnovel.com',
+    'api5-normal-hl.fqnovel.com',
 ];
-function signedV5ReadRequest(apiPath, values = {}, identity, { host = 'api5-normal-lq.fqnovel.com', extraHeaders = null } = {}) {
+function signedV5ReadRequest(apiPath, values = {}, identity, {
+    host = 'api5-normal-lq.fqnovel.com',
+    extraHeaders = null,
+    channel = '',
+    versionCode = '74532',
+    versionName = '7.4.5.32',
+    includeRegionHeaders = true,
+    userAgent = '',
+} = {}) {
     if (!V5_READ_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的 App V5 读取接口');
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
@@ -619,13 +629,16 @@ function signedV5ReadRequest(apiPath, values = {}, identity, { host = 'api5-norm
     }
     const targetHost = host && V5_READ_HOSTS.includes(host) ? host : V5_READ_HOSTS[0];
     const fp = identityProfileParams(identity);
+    const verCode = String(versionCode || '74532');
+    const verName = String(versionName || '7.4.5.32');
     const device = {
         ...DEVICE,
-        version_code: '74532',
-        version_name: '7.4.5.32',
-        manifest_version_code: '74532',
-        update_version_code: '74532',
-        pv_player: '74532',
+        ...(channel ? { channel: String(channel) } : {}),
+        version_code: verCode,
+        version_name: verName,
+        manifest_version_code: verCode,
+        update_version_code: verCode,
+        pv_player: verCode,
         device_type: fp.device_type,
         device_brand: fp.device_brand,
         os_version: fp.os_version,
@@ -644,13 +657,12 @@ function signedV5ReadRequest(apiPath, values = {}, identity, { host = 'api5-norm
     });
     const headers = {
         ...signed.headers,
-        'User-Agent': buildProfileUserAgent(identity, '74532'),
+        'User-Agent': userAgent || buildProfileUserAgent(identity, verCode),
         Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-xs-from-web': '0',
         'sdk-version': '2',
         'x-ss-dp': '8662',
-        'x-tt-store-region': 'cn',
-        'x-tt-store-region-src': 'did',
+        ...(includeRegionHeaders ? { 'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did' } : {}),
     };
     if (extraHeaders && typeof extraHeaders === 'object') {
         for (const [k, v] of Object.entries(extraHeaders)) {

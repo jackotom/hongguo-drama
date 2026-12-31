@@ -52,6 +52,9 @@ function HongguoDownload({ onNavigate, active = true }) {
   const [openingPlayer, setOpeningPlayer] = useState(false);
   const playPending = useRef(false);
   const [switchingSeasonId, setSwitchingSeasonId] = useState('');
+  const [seasonBatchState, setSeasonBatchState] = useState({ running: false, statusText: '' });
+  const seasonBatchCancelled = useRef(false);
+  const seasonBatchRunId = useRef(0);
   const firstPlayable = seriesData?.episodes.find((ep) => !ep.locked);
   // 评论/弹幕/剧评仅红果来源可取（取数函数都以纯数字 ID 为前置校验）；其它来源隐藏导出勾选。
   const isHongguoSource = /^\d{6,30}$/.test(String(seriesData?.series_id || ''));
@@ -88,7 +91,7 @@ function HongguoDownload({ onNavigate, active = true }) {
     return () => { cancelled = true; };
   }, [seriesData, seriesDescription]);
 
-  useEffect(() => () => { resolveRequest.current++; }, []);
+  useEffect(() => () => { resolveRequest.current++; seasonBatchCancelled.current = true; }, []);
   useEffect(() => { if (!active) { resolveRequest.current++; playPending.current = false; setLoading(false); setSwitchingSeasonId(''); pendingResolve.current = null; } }, [active]);
   useEffect(() => {
     resolveRequest.current++; pendingResolve.current = null; setLoading(false);
@@ -417,6 +420,90 @@ function HongguoDownload({ onNavigate, active = true }) {
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelBatchDownloadSeasons = () => {
+    seasonBatchCancelled.current = true;
+    setSeasonBatchState(prev => (prev.running ? { ...prev, statusText: t('正在停止加入后续季…') } : prev));
+  };
+
+  const handleBatchDownloadSeasons = async (seasons) => {
+    const list = Array.isArray(seasons) ? seasons.filter(item => item?.series_id && item.upcoming !== true) : [];
+    if (!list.length || seasonBatchState.running || submitting) return;
+    const runId = ++seasonBatchRunId.current;
+    seasonBatchCancelled.current = false;
+    setSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    let queuedSeasons = 0;
+    let queuedEpisodes = 0;
+    let skippedUpcoming = 0;
+    const failedTitles = [];
+    const currentSid = String(seriesData?.series_id || '');
+    const kinds = isHongguoSource ? { ...exportKinds } : { danmaku: false, comments: false, reviews: false };
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current) break;
+        const item = list[i];
+        const sid = String(item.series_id);
+        const title = String(item.series_title || '').trim() || t('第 {0} 季', [item.season || i + 1]);
+        setSeasonBatchState({
+          running: true,
+          statusText: t('正在加入第 {0} / {1} 季：《{2}》…', [i + 1, list.length, title]),
+        });
+        try {
+          let resolved = sid === currentSid && seriesData ? seriesData : null;
+          if (!resolved) {
+            const res = await window.electronAPI.searchResolve(sid);
+            if (!res?.success || !res.data) throw new Error(res?.error || '读取剧集分集失败');
+            resolved = res.data;
+          }
+          if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current) break;
+          const episodes = Array.isArray(resolved.episodes) ? resolved.episodes.filter(ep => !ep.locked && !ep.account_locked) : [];
+          if (!episodes.length) {
+            skippedUpcoming += 1;
+            continue;
+          }
+          const isNumericSeason = /^\d{6,30}$/.test(sid);
+          const batchRes = await window.electronAPI.hongguoDownloadBatch({
+            seriesId: resolved.series_id,
+            seriesTitle: resolved.series_title,
+            episodes,
+            quality: downloadQuality,
+            export: isNumericSeason ? kinds : { danmaku: false, comments: false, reviews: false },
+          });
+          if (!batchRes?.success) throw new Error(batchRes?.error || '提交下载失败');
+          queuedSeasons += 1;
+          queuedEpisodes += Number(batchRes.count ?? episodes.length) || episodes.length;
+        } catch (err) {
+          failedTitles.push(`${title}（${err?.message || '失败'}）`);
+        }
+      }
+      if (runId !== seasonBatchRunId.current) return;
+      if (isHongguoSource && queuedSeasons > 0) {
+        Promise.resolve().then(() => window.electronAPI.saveSettings({ export_text: kinds })).catch(() => {});
+      }
+      const notes = [];
+      if (skippedUpcoming > 0) notes.push(t('已跳过 {0} 季无可用分集', [skippedUpcoming]));
+      if (failedTitles.length > 0) notes.push(t('{0} 季失败：{1}', [failedTitles.length, failedTitles.slice(0, 3).join('、')]));
+      const suffix = notes.length ? `（${notes.join('；')}）` : '';
+      if (seasonBatchCancelled.current) {
+        setSuccessMsg(queuedSeasons > 0
+          ? `${t('已停止继续加入；此前已将 {0} 季共 {1} 集提交至下载队列。', [queuedSeasons, queuedEpisodes])}${suffix}`
+          : t('已取消按季批量下载'));
+      } else if (queuedSeasons > 0) {
+        setSuccessMsg(`${t('已成功将 {0} 季共 {1} 集提交至下载队列！点击上方按钮跳转至“下载管理”查看实时进度。', [queuedSeasons, queuedEpisodes])}${suffix}`);
+      } else {
+        setErrorMsg(failedTitles.length > 0
+          ? t('按季批量下载失败：{0}', [failedTitles.slice(0, 3).join('、')])
+          : t('所选季均暂无可下载分集'));
+      }
+    } finally {
+      if (runId === seasonBatchRunId.current) {
+        setSeasonBatchState({ running: false, statusText: '' });
+        setSubmitting(false);
+      }
     }
   };
 
@@ -813,6 +900,10 @@ function HongguoDownload({ onNavigate, active = true }) {
             switchingId={switchingSeasonId}
             hintText="共 {0} 季，点击直接切换下载"
             onSelectSeason={handleSwitchSeason}
+            onBatchDownloadSeasons={handleBatchDownloadSeasons}
+            onCancelBatchDownload={handleCancelBatchDownloadSeasons}
+            batchDownloading={seasonBatchState.running}
+            batchStatusText={seasonBatchState.statusText}
           />
 
           {/* 筛选与操作栏 */}

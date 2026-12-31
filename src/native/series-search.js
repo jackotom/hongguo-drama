@@ -407,6 +407,20 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
   const primary = await search(kw, { fuzzy: true, deadline });
   if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
   const results = [...(primary.results || [])], parsed = seasonTitle(kw);
+  const kwNorm = normalizeTitle(kw);
+  const preHasExact = results.some(item => normalizeTitle(item?.series_title) === kwNorm);
+  const preHasUpcoming = results.some(item => item?.upcoming === true);
+  // 将同系列季度扩展与未上线预告补搜并行发出，缩短整体搜索等待时间。
+  const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2 && (!preHasUpcoming || (parsed.explicit && !preHasExact)))
+    ? (() => {
+        const upBudget = deadline ? Math.min(deadline, Date.now() + 2800) : Date.now() + 2800;
+        if (upBudget - Date.now() < 400) return Promise.resolve([]);
+        return Promise.resolve()
+          .then(() => supplementUpcoming(kw, { deadline: upBudget }))
+          .catch(() => []);
+      })()
+    : null;
+
   const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline);
   if (expandedItems.length) results.push(...expandedItems);
 
@@ -449,36 +463,32 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
       if (!familyById.has(id)) familyById.set(id, fam);
     }
   }
-  const kwNorm = normalizeTitle(kw);
   const hasExactHit = results.some(item => normalizeTitle(item?.series_title) === kwNorm);
   const hasUpcomingHit = results.some(item => item?.upcoming === true);
-  if (typeof supplementUpcoming === 'function' && kwNorm.length >= 2 && (!hasUpcomingHit || (parsed.explicit && !hasExactHit))) {
-    const upBudget = deadline ? Math.min(deadline, Date.now() + 2500) : Date.now() + 2500;
-    if (upBudget - Date.now() >= 400) {
-      try {
-        const upcomingExtras = await supplementUpcoming(kw, { deadline: upBudget });
-        if (Array.isArray(upcomingExtras) && upcomingExtras.length) {
-          const familyByBase = new Map();
-          for (const item of results) {
-            const fam = familyById.get(String(item?.series_id || ''));
-            if (!fam) continue;
-            const b = normalizeTitle(seasonTitle(item?.series_title).base);
-            if (b && !familyByBase.has(b)) familyByBase.set(b, fam);
-          }
-          for (const extra of upcomingExtras) {
-            if (!extra?.series_id || !extra.series_title) continue;
-            results.push(extra);
-            const extraId = String(extra.series_id);
-            const extraBase = normalizeTitle(seasonTitle(extra.series_title).base);
-            const matchedFamily = extraBase ? familyByBase.get(extraBase) : '';
-            if (matchedFamily && !familyById.has(extraId)) {
-              familyById.set(extraId, matchedFamily);
-            }
+  if (upcomingTask && (!hasUpcomingHit || (parsed.explicit && !hasExactHit))) {
+    try {
+      const upcomingExtras = await upcomingTask;
+      if (Array.isArray(upcomingExtras) && upcomingExtras.length) {
+        const familyByBase = new Map();
+        for (const item of results) {
+          const fam = familyById.get(String(item?.series_id || ''));
+          if (!fam) continue;
+          const b = normalizeTitle(seasonTitle(item?.series_title).base);
+          if (b && !familyByBase.has(b)) familyByBase.set(b, fam);
+        }
+        for (const extra of upcomingExtras) {
+          if (!extra?.series_id || !extra.series_title) continue;
+          results.push(extra);
+          const extraId = String(extra.series_id);
+          const extraBase = normalizeTitle(seasonTitle(extra.series_title).base);
+          const matchedFamily = extraBase ? familyByBase.get(extraBase) : '';
+          if (matchedFamily && !familyById.has(extraId)) {
+            familyById.set(extraId, matchedFamily);
           }
         }
-      } catch {
-        // 预约榜兜底失败不影响已有搜索结果。
       }
+    } catch {
+      // 预约榜兜底失败不影响已有搜索结果。
     }
   }
   const supplementError = errors.length ? `补充搜索未完成：${[...new Set(errors)].join('；')}` : '';
