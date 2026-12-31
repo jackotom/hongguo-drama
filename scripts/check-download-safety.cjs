@@ -1264,6 +1264,13 @@ async function crashedTemporary(overrides = {}) {
     assert.throws(() => store.saveTasks([{ id: 'unsaved' }]));
     assert.equal(fs.readFileSync(path.join(moved, 'data.json'), 'utf8'), before); assert.equal(store.getTasks()[0].id, 'saved');
   });
+  await check('naming templates replace variables joined by underscores or nothing', () => {
+    const { context } = load(), episode = { vid_index: 2, title: 'Pilot' };
+    for (const [name_format, expected] of [['剧名_集数', 'Short_002.mp4'], ['剧名集数', 'Short002.mp4'],
+      ['剧名_集数_标题', 'Short_002_Pilot.mp4'], ['剧名_第集数集', 'Short_第002集.mp4']]) {
+      assert.equal(context.uniqueEpisodeFilename({ name_format }, 'Short', episode), expected, name_format);
+    }
+  });
   await check('folder names reject Windows reserved device names without splitting emoji', () => {
     const name = load().context.sanitizeFolderName;
     assert.equal(name('CON'), '_CON');

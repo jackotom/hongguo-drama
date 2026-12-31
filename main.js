@@ -567,10 +567,8 @@ function renderName(format, seriesTitle, vidIndex, epTitle) {
     '集数': 'vid_index',
     '标题': 'ep_title',
   };
-  const zhRe = /剧名|集数|标题/g;
-  let name = fmt
-    .replace(zhRe, (w) => zhMap[w] || w)
-    .replace(/([A-Za-z]+(?:_[A-Za-z]+)*)/g, (tok) => (vars[tok] !== undefined ? (vars[tok] || '') : tok));
+  // 一次性匹配变量名：变量之间用下划线相连或紧挨着时也能识别。
+  let name = fmt.replace(/剧名|集数|标题|series_title|vid_index|ep_title/g, (tok) => vars[zhMap[tok] || tok]);
   name = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim();
   return name || null;
 }
