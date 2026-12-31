@@ -97,6 +97,8 @@ export default function NewDramas({ active = true, onNavigate }) {
   const [resLoading, setResLoading] = useState(false);
   const [resError, setResError] = useState('');
   const resReqRef = useRef(0);
+  const resListSentinelRef = useRef(null);
+  const resLoadingMoreRef = useRef(false);
 
   const showNotice = useCallback((text, type = 'info', showLogin = false) => {
     setNotice(text ? { text, type, showLogin } : null);
@@ -315,7 +317,9 @@ export default function NewDramas({ active = true, onNavigate }) {
 
   const loadReservations = useCallback(async ({ page = 1, append = false, forceRefresh = false, nextCategory = resCategory } = {}) => {
     if (!window.electronAPI?.getNewDramaReservations) return;
+    if (append && resLoadingMoreRef.current) return;
     const req = ++resReqRef.current;
+    resLoadingMoreRef.current = true;
     setResLoading(true);
     setResError('');
     try {
@@ -330,14 +334,18 @@ export default function NewDramas({ active = true, onNavigate }) {
       setResItems(prev => {
         if (!append) return incoming;
         const seen = new Set(prev.map(i => String(i.series_id)));
-        return [...prev, ...incoming.filter(i => !seen.has(String(i.series_id)))];
+        const fresh = incoming.filter(i => !seen.has(String(i.series_id)));
+        return fresh.length ? [...prev, ...fresh] : prev;
       });
       setResPage(res.page || page);
-      setResHasMore(Boolean(res.hasMore));
+      setResHasMore(Boolean(res.hasMore) && (!append || incoming.length > 0));
     } catch (error) {
       if (req === resReqRef.current) setResError(error?.message || '新剧预约榜加载失败，请重试');
     } finally {
-      if (req === resReqRef.current) setResLoading(false);
+      if (req === resReqRef.current) {
+        resLoadingMoreRef.current = false;
+        setResLoading(false);
+      }
     }
   }, [resCategory]);
 
@@ -357,7 +365,10 @@ export default function NewDramas({ active = true, onNavigate }) {
     showNotice('');
     if (tab === 'recommend') void loadRecommendations({ page: 1, append: false, forceRefresh: true });
     else if (tab === 'calendar') void loadCalendar({ forceRefresh: true });
-    else void loadReservations({ page: 1, append: false, forceRefresh: true });
+    else {
+      resLoadingMoreRef.current = false;
+      void loadReservations({ page: 1, append: false, forceRefresh: true });
+    }
   };
 
   const switchGender = (next) => {
@@ -374,7 +385,12 @@ export default function NewDramas({ active = true, onNavigate }) {
 
   const switchResCategory = (next) => {
     if (next === resCategory) return;
+    resLoadingMoreRef.current = false;
     setResCategory(next);
+    setResItems([]);
+    setResPage(1);
+    setResHasMore(false);
+    setResError('');
     void loadReservations({ page: 1, append: false, nextCategory: next });
   };
 
@@ -461,6 +477,20 @@ export default function NewDramas({ active = true, onNavigate }) {
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [active, tab, remainingActiveItems, activeDayCanFetchMore, activeDay?.dateKey, activeDay?.hasMore, calLoading, calLoadingMore, calSyncing, loadCalendar]);
+
+  // 「新剧预约」滚动触底自动加载更多（加载中防重入、无更多数据或加载失败时停止自动触发，切页/切筛选后正常重置）
+  useEffect(() => {
+    if (!active || tab !== 'reservations' || !resHasMore || resLoading || resError || !resItems.length) return undefined;
+    const sentinel = resListSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      if (resLoadingMoreRef.current) return;
+      void loadReservations({ page: resPage + 1, append: true });
+    }, { rootMargin: '400px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [active, tab, resHasMore, resLoading, resError, resItems.length, resPage, loadReservations]);
 
   const renderHorizontalRow = (item, { showRank = false } = {}) => {
     const id = String(item.series_id);
@@ -963,16 +993,34 @@ export default function NewDramas({ active = true, onNavigate }) {
               <ul className="new-dramas-list">
                 {resItems.map(item => renderHorizontalRow(item, { showRank: true }))}
               </ul>
-              {resHasMore && (
-                <div className="new-dramas-more">
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    disabled={resLoading}
-                    onClick={() => loadReservations({ page: resPage + 1, append: true })}
-                  >
-                    {t(resLoading ? '加载中…' : '加载更多')}
-                  </button>
+              {resHasMore ? (
+                <div ref={resListSentinelRef} className="new-dramas-more">
+                  {resError ? (
+                    <div className="new-dramas-more-error" role="alert">
+                      <span>{t(resError)}</span>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={resLoading}
+                        onClick={() => loadReservations({ page: resPage + 1, append: true })}
+                      >
+                        {t('重试')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={resLoading}
+                      onClick={() => loadReservations({ page: resPage + 1, append: true })}
+                    >
+                      {t(resLoading ? '正在加载更多…' : '加载更多')}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="new-dramas-more" role="status">
+                  <span className="browse-stat">{t('已加载全部 {0} 部预约新剧', [resItems.length])}</span>
                 </div>
               )}
             </>

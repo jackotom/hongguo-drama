@@ -612,5 +612,8 @@
   "官网预约榜返回 HTTP {0}": "Trang chính thức trả về HTTP {0} khi lấy bảng đặt trước",
   "预计{0}月上线": "Dự kiến chiếu trong tháng {0}",
   "预计{0}天内上架": "Dự kiến chiếu trong {0} ngày tới",
-  "预计{0}周内上架": "Dự kiến chiếu trong {0} tuần tới"
+  "预计{0}周内上架": "Dự kiến chiếu trong {0} tuần tới",
+  "已取消追更《{0}》": "Đã bỏ theo dõi \"{0}\"",
+  "追更时间：{0}": "Theo dõi lúc: {0}",
+  "已加载全部 {0} 部预约新剧": "Đã tải tất cả {0} phim đặt trước"
 }

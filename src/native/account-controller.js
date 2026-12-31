@@ -258,6 +258,13 @@ function createAccountController({
   ipcMain.handle('set-account-favorite', async (_event, seriesId, favorite) => action(current => (
     current.setFavorite(String(seriesId || ''), favorite !== false)
   )));
+  // 官方「我的 → 追更」：仅读写账号云端追剧书架（bookshelf/video），与官方收藏夹（bookshelf_folder）分离。
+  ipcMain.handle('get-account-follows', async (_event, options) => action(current => (
+    current.follows(options && typeof options === 'object' ? options : {})
+  )));
+  ipcMain.handle('set-account-follow', async (_event, seriesId, following) => action(current => (
+    current.setFollow(String(seriesId || ''), following !== false)
+  )));
   ipcMain.handle('move-account-favorite', async (_event, options) => action(current => (
     current.moveFavorite(options && typeof options === 'object' ? options : {})
   )));

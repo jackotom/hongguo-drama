@@ -611,5 +611,8 @@
   "官网预约榜返回 HTTP {0}": "The official reservation ranking returned HTTP {0}",
   "预计{0}月上线": "Expected in month {0}",
   "预计{0}天内上架": "Expected within {0} days",
-  "预计{0}周内上架": "Expected within {0} week(s)"
+  "预计{0}周内上架": "Expected within {0} week(s)",
+  "已取消追更《{0}》": "Unfollowed “{0}”",
+  "追更时间：{0}": "Followed: {0}",
+  "已加载全部 {0} 部预约新剧": "Loaded all {0} upcoming dramas"
 }

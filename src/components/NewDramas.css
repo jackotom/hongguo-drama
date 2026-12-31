@@ -463,6 +463,16 @@
   padding: 8px 0 18px;
 }
 
+.new-dramas-more-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  color: var(--danger);
+  font-size: 13px;
+}
+
 .new-dramas-unscheduled {
   margin-top: 10px;
   display: flex;

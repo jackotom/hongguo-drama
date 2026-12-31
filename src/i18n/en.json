@@ -4043,5 +4043,18 @@
   "养崽文": "Raising Kids",
   "宠物": "Pets",
   "都市生活": "City Life",
-  "乡村爱情": "Rural Romance"
+  "乡村爱情": "Rural Romance",
+  "我的追更": "My Follows",
+  "请先登录红果账号查看追更列表。": "Sign in to your Hongguo account to view your followed dramas.",
+  "正在读取追更列表…": "Loading followed dramas…",
+  "还没有追更的短剧。": "No followed dramas yet.",
+  "没有匹配的追更短剧。": "No matching followed dramas.",
+  "追更列表加载失败": "Failed to load followed dramas",
+  "取消追更": "Unfollow",
+  "取消追更失败": "Failed to unfollow",
+  "红果追更剧集编号无效": "Invalid Hongguo follow series ID",
+  "账号已切换，请刷新追更列表": "Account switched. Refresh your followed dramas list",
+  "加入追更结果未确认，请刷新后重试": "Could not confirm following this drama. Refresh and try again",
+  "取消追更结果未确认，请刷新后重试": "Could not confirm unfollowing this drama. Refresh and try again",
+  "正在加载更多…": "Loading more…"
 }

@@ -3,23 +3,34 @@ import { t, useLanguage } from '../i18n';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 
 const ACCOUNT_CACHE_TTL_MS = 60_000;
-const SYNC_EVENT = 'hongguo:series-quick-actions-changed';
+export const ACCOUNT_QUICK_ACTIONS_SYNC_EVENT = 'hongguo:series-quick-actions-changed';
 
 const accountState = {
   signedIn: null,
-  favorites: new Set(),
-  favoritesAt: 0,
-  favoritesPending: null,
+  follows: new Set(),
+  followsAt: 0,
+  followsPending: null,
   reservations: new Set(),
   reservationsAt: 0,
   reservationsPending: null,
   accountListenerAttached: false,
 };
 
-function notifySync() {
+function notifySync(detail = null) {
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(SYNC_EVENT));
+    const event = detail && typeof CustomEvent === 'function'
+      ? new CustomEvent(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, { detail })
+      : new Event(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT);
+    window.dispatchEvent(event);
   }
+}
+
+export function syncAccountFollowsCache(items) {
+  if (!Array.isArray(items)) return;
+  accountState.signedIn = true;
+  accountState.follows = new Set(items.map(item => String(item?.series_id || '')).filter(Boolean));
+  accountState.followsAt = Date.now();
+  notifySync({ kind: 'follows-cache', items });
 }
 
 function attachAccountListener() {
@@ -27,11 +38,11 @@ function attachAccountListener() {
   if (typeof window.electronAPI?.onAccountUpdated !== 'function') return;
   accountState.accountListenerAttached = true;
   window.electronAPI.onAccountUpdated((payload) => {
-    accountState.favoritesAt = 0;
+    accountState.followsAt = 0;
     accountState.reservationsAt = 0;
     if (payload?.signedIn === false) {
       accountState.signedIn = false;
-      accountState.favorites = new Set();
+      accountState.follows = new Set();
       accountState.reservations = new Set();
     } else {
       accountState.signedIn = null;
@@ -40,24 +51,28 @@ function attachAccountListener() {
   });
 }
 
-async function ensureAccountFavorites(force = false) {
-  if (!window.electronAPI?.getAccountFavorites) return;
-  if (!force && accountState.favoritesAt > 0 && Date.now() - accountState.favoritesAt < ACCOUNT_CACHE_TTL_MS) return;
-  if (accountState.favoritesPending) return accountState.favoritesPending;
-  accountState.favoritesPending = window.electronAPI.getAccountFavorites().then((res) => {
-    accountState.favoritesAt = Date.now();
-    if (res?.success && res.signedIn && Array.isArray(res.results)) {
+async function ensureAccountFollows(force = false) {
+  const fetcher = window.electronAPI?.getAccountFollows || window.electronAPI?.getAccountFavorites;
+  if (!fetcher) return;
+  if (!force && accountState.followsAt > 0 && Date.now() - accountState.followsAt < ACCOUNT_CACHE_TTL_MS) return;
+  if (accountState.followsPending) return accountState.followsPending;
+  const usesFollowsApi = Boolean(window.electronAPI?.getAccountFollows);
+  accountState.followsPending = fetcher().then((res) => {
+    accountState.followsAt = Date.now();
+    const list = Array.isArray(res?.items) ? res.items : Array.isArray(res?.results) ? res.results : null;
+    if (res?.success && res.signedIn && list) {
       accountState.signedIn = true;
-      accountState.favorites = new Set(res.results.map(item => String(item.series_id || '')).filter(Boolean));
+      const shelfOnly = usesFollowsApi ? list : list.filter(item => item?.onShelf !== false);
+      accountState.follows = new Set(shelfOnly.map(item => String(item.series_id || '')).filter(Boolean));
     } else if (res?.signedIn === false) {
       accountState.signedIn = false;
-      accountState.favorites = new Set();
+      accountState.follows = new Set();
     }
     notifySync();
   }).catch(() => {}).finally(() => {
-    accountState.favoritesPending = null;
+    accountState.followsPending = null;
   });
-  return accountState.favoritesPending;
+  return accountState.followsPending;
 }
 
 async function ensureAccountReservations(force = false) {
@@ -105,20 +120,20 @@ export default function SeriesQuickActions({
   useEffect(() => {
     attachAccountListener();
     const bump = () => setTick(n => n + 1);
-    window.addEventListener(SYNC_EVENT, bump);
-    return () => window.removeEventListener(SYNC_EVENT, bump);
+    window.addEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, bump);
+    return () => window.removeEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, bump);
   }, []);
 
   useEffect(() => {
     if (!id || !isHongguoId) return;
-    if (showAccountFollow) void ensureAccountFavorites();
+    if (showAccountFollow) void ensureAccountFollows();
     if (showAccountReserve || upcoming) void ensureAccountReservations();
   }, [id, isHongguoId, showAccountFollow, showAccountReserve, upcoming]);
 
   if (!id) return null;
 
   const localFavorite = library.items.some(item => String(item.id) === id && item.favorite);
-  const accountFollowed = isHongguoId && accountState.favorites.has(id);
+  const accountFollowed = isHongguoId && accountState.follows.has(id);
   const accountReserved = isHongguoId && accountState.reservations.has(id);
   const sizeClass = size === 'sm' ? ' btn-sm' : '';
 
@@ -133,19 +148,26 @@ export default function SeriesQuickActions({
   };
 
   const toggleAccountFollow = async () => {
-    if (!isHongguoId || followBusy || !window.electronAPI?.setAccountFavorite) return;
+    const updater = window.electronAPI?.setAccountFollow || window.electronAPI?.setAccountFavorite;
+    if (!isHongguoId || followBusy || !updater) return;
     const next = !accountFollowed;
     setFollowBusy(true);
     try {
-      const res = await window.electronAPI.setAccountFavorite(id, next);
+      const res = await updater(id, next);
       if (!res?.success || res.signedIn === false) {
         throw new Error(res?.error || '请先登录红果账号后再追更');
       }
       accountState.signedIn = true;
-      if (next) accountState.favorites.add(id);
-      else accountState.favorites.delete(id);
-      accountState.favoritesAt = Date.now();
-      notifySync();
+      const list = Array.isArray(res.items) ? res.items : (window.electronAPI?.setAccountFollow && Array.isArray(res.results) ? res.results : null);
+      if (list) {
+        accountState.follows = new Set(list.map(item => String(item?.series_id || '')).filter(Boolean));
+      } else if (next) {
+        accountState.follows.add(id);
+      } else {
+        accountState.follows.delete(id);
+      }
+      accountState.followsAt = Date.now();
+      notifySync({ kind: 'follows', seriesId: id, following: next, ...(list ? { items: list } : {}) });
       emitFeedback(next ? t('已追更到红果账号') : t('已取消账号追更'), 'success');
     } catch (error) {
       emitFeedback(error?.message || '追更操作失败，请先登录红果账号', 'error');
@@ -176,7 +198,10 @@ export default function SeriesQuickActions({
     }
   };
 
-  const canFollow = showAccountFollow && isHongguoId && typeof window.electronAPI?.setAccountFavorite === 'function';
+  const canFollow = showAccountFollow && isHongguoId && (
+    typeof window.electronAPI?.setAccountFollow === 'function'
+    || typeof window.electronAPI?.setAccountFavorite === 'function'
+  );
   const canReserve = (showAccountReserve || upcoming) && isHongguoId && typeof window.electronAPI?.setSeriesReservation === 'function';
 
   if (!showLocalFavorite && !canFollow && !canReserve) return null;

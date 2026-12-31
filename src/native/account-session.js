@@ -943,6 +943,16 @@ function createAccountService({
     };
   }
 
+  async function readShelf(current, token, targetUserId) {
+    try {
+      const params = /^\d{1,30}$/.test(targetUserId) ? { target_user_id: targetUserId } : {};
+      return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/list/v1/', params));
+    } catch (listError) {
+      if (token !== generation) throw listError;
+    }
+    return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/info/v1/'));
+  }
+
   async function readFolderDetail(current, token, folder, { deadline, maxPages = 500 } = {}) {
     const items = [];
     let itemOffset = 0;
@@ -1996,18 +2006,6 @@ function createAccountService({
       const token = generation;
       const targetUserId = String(profile.id || '');
 
-      const readShelf = async () => {
-        try {
-          const params = /^\d{1,30}$/.test(targetUserId) ? { target_user_id: targetUserId } : {};
-          return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/list/v1/', params));
-        } catch (listError) {
-          if (token !== generation) throw listError;
-        }
-        try {
-          return parseFavorites(await accountJson(current, '/reading/bookapi/bookshelf/video/info/v1/'));
-        } catch (error) { throw error; }
-      };
-
       const readFolders = async () => {
         const listStart = now();
         const listDeadline = listStart + 20000;
@@ -2122,7 +2120,7 @@ function createAccountService({
       };
 
       const [shelfOutcome, folderOutcome] = await Promise.all([
-        readShelf()
+        readShelf(current, token, targetUserId)
           .then(rows => ({ rows, error: null }))
           .catch(error => {
             if (token === generation) console.warn('[Account] 读取云端书架失败:', safeMessage(error));
@@ -2281,6 +2279,94 @@ function createAccountService({
         ...(confirmed ? {} : {
           success: false,
           error: safeMessage(writeError, favorite ? '加入收藏结果未确认，请刷新后重试' : '取消收藏结果未确认，请刷新后重试'),
+        }),
+      };
+    },
+
+    /**
+     * 官方「我的 → 追更」：仅读取账号云端追剧书架（`/reading/bookapi/bookshelf/video/list/v1/`，
+     * 失败时回退 `info/v1`），不混入官方收藏夹（`bookshelf_folder`），保留国内区请求头。
+     */
+    async follows({ offset = 0, limit = 0 } = {}) {
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) {
+        return { success: true, signedIn: false, account: null, items: [], results: [], total: 0, hasMore: false, nextOffset: 0 };
+      }
+      const token = generation;
+      const targetUserId = String(profile.id || '');
+      const rows = await readShelf(current, token, targetUserId);
+      if (token !== generation || credentials !== current) {
+        return { success: true, signedIn: false, account: null, items: [], results: [], total: 0, hasMore: false, nextOffset: 0 };
+      }
+      const allItems = rows.map(row => ({ ...row }));
+      const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+      const safeLimit = Math.max(0, Math.min(200, Math.floor(Number(limit) || 0)));
+      const items = safeLimit > 0 ? allItems.slice(safeOffset, safeOffset + safeLimit) : allItems;
+      const nextOffset = safeLimit > 0 ? safeOffset + items.length : allItems.length;
+      const hasMore = safeLimit > 0 && nextOffset < allItems.length;
+      return publicAccount({
+        items,
+        results: items,
+        total: allItems.length,
+        hasMore,
+        nextOffset,
+      });
+    },
+
+    /**
+     * 加入或取消账号追更：仅操作云端追剧书架（`/reading/bookapi/bookshelf/video/update/v1/`），
+     * 不影响用户自定义的官方收藏夹（`bookshelf_folder`），写后回读云端书架确认。
+     */
+    async setFollow(seriesId, following = true) {
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return { success: false, signedIn: false, error: '请先登录红果账号' };
+      const sid = String(seriesId || '').trim();
+      if (!/^\d{1,30}$/.test(sid) || !/[1-9]/.test(sid)) throw new Error('红果追更剧集编号无效');
+      const token = generation;
+      const targetUserId = String(profile.id || '');
+      let beforeRows;
+      try { beforeRows = await readShelf(current, token, targetUserId); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation || credentials !== current) {
+        return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新追更列表' };
+      }
+      const exists = beforeRows.some(item => item.series_id === sid);
+      if (following && exists) {
+        const snapshot = beforeRows.map(row => ({ ...row }));
+        return { ...publicAccount({ items: snapshot, results: snapshot, total: snapshot.length }), confirmed: true, following: true };
+      }
+      if (!following && !exists) {
+        const snapshot = beforeRows.map(row => ({ ...row }));
+        return { ...publicAccount({ items: snapshot, results: snapshot, total: snapshot.length }), confirmed: true, following: false };
+      }
+      let writeError = null;
+      try {
+        responseDataAllowingEmpty(await accountJson(current, '/reading/bookapi/bookshelf/video/update/v1/', {}, {
+          payload: favoriteUpdatePayload(sid, following !== false),
+        }));
+      } catch (error) { writeError = error; }
+      if (token !== generation || credentials !== current) {
+        return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新追更列表' };
+      }
+      let afterRows;
+      try { afterRows = await readShelf(current, token, targetUserId); }
+      catch (error) { return { success: false, signedIn: false, confirmed: false, error: safeMessage(error) }; }
+      if (token !== generation || credentials !== current) {
+        return { success: false, signedIn: false, confirmed: false, error: '账号已切换，请刷新追更列表' };
+      }
+      const present = afterRows.some(item => item.series_id === sid);
+      const confirmed = following ? present : !present;
+      const snapshot = afterRows.map(row => ({ ...row }));
+      return {
+        ...publicAccount({ items: snapshot, results: snapshot, total: snapshot.length }),
+        success: confirmed,
+        confirmed,
+        following: following === true,
+        ...(confirmed ? {} : {
+          success: false,
+          error: safeMessage(writeError, following ? '加入追更结果未确认，请刷新后重试' : '取消追更结果未确认，请刷新后重试'),
         }),
       };
     },

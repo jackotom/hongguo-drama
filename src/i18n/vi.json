@@ -4043,5 +4043,18 @@
   "养崽文": "Nuôi con",
   "宠物": "Thú cưng",
   "都市生活": "Đời sống đô thị",
-  "乡村爱情": "Tình yêu làng quê"
+  "乡村爱情": "Tình yêu làng quê",
+  "我的追更": "Đang theo dõi",
+  "请先登录红果账号查看追更列表。": "Hãy đăng nhập tài khoản Hồng Quả để xem danh sách đang theo dõi.",
+  "正在读取追更列表…": "Đang tải danh sách đang theo dõi…",
+  "还没有追更的短剧。": "Chưa có phim đang theo dõi nào.",
+  "没有匹配的追更短剧。": "Không có phim đang theo dõi nào khớp.",
+  "追更列表加载失败": "Tải danh sách đang theo dõi thất bại",
+  "取消追更": "Bỏ theo dõi",
+  "取消追更失败": "Bỏ theo dõi thất bại",
+  "红果追更剧集编号无效": "Mã phim theo dõi Hồng Quả không hợp lệ",
+  "账号已切换，请刷新追更列表": "Tài khoản đã thay đổi, hãy làm mới danh sách đang theo dõi",
+  "加入追更结果未确认，请刷新后重试": "Chưa xác nhận được việc thêm theo dõi, hãy làm mới và thử lại",
+  "取消追更结果未确认，请刷新后重试": "Chưa xác nhận được việc bỏ theo dõi, hãy làm mới và thử lại",
+  "正在加载更多…": "Đang tải thêm…"
 }

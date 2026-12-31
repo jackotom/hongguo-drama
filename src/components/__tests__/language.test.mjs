@@ -315,3 +315,39 @@ test('progressive calendar syncing and slice labels translate across en, zh-TW a
   assert.doesNotMatch(translateVi('显示更多（剩余 {0} 部）', [444]), /[\u4e00-\u9fff]/);
   assert.match(translateVi('显示更多（剩余 {0} 部）', [444]), /444/);
 });
+
+test('account follows subpage and reservation auto-load labels translate across en, zh-TW and vi', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+
+  for (const label of [
+    '我的追更',
+    '请先登录红果账号查看追更列表。',
+    '正在读取追更列表…',
+    '还没有追更的短剧。',
+    '没有匹配的追更短剧。',
+    '取消追更',
+    '正在加载更多…',
+  ]) {
+    assert.doesNotMatch(translate(label), /[\u4e00-\u9fff]/, `en: ${label}`);
+    assert.doesNotMatch(translateVi(label), /[\u4e00-\u9fff]/, `vi: ${label}`);
+    assert.ok(translateTw(label).length > 0, `zh-TW: ${label}`);
+  }
+
+  assert.equal(translate('已取消追更《{0}》', ['春日来信']), 'Unfollowed “春日来信”');
+  assert.equal(translateTw('已取消追更《{0}》', ['春日来信']), '已取消追更《春日来信》');
+  assert.doesNotMatch(translateVi('已取消追更《{0}》', ['Spring']), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('追更时间：{0}', ['2027-01-01']), 'Followed: 2027-01-01');
+  assert.equal(translateTw('追更时间：{0}', ['2027-01-01']), '追更時間：2027-01-01');
+  assert.doesNotMatch(translateVi('追更时间：{0}', ['2027-01-01']), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('已加载全部 {0} 部预约新剧', [45]), 'Loaded all 45 upcoming dramas');
+  assert.equal(translateTw('已加载全部 {0} 部预约新剧', [45]), '已載入全部 45 部預約新劇');
+  assert.doesNotMatch(translateVi('已加载全部 {0} 部预约新剧', [45]), /[\u4e00-\u9fff]/);
+  assert.match(translateVi('已加载全部 {0} 部预约新剧', [45]), /45/);
+});

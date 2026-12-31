@@ -18,7 +18,7 @@ function compile(file) {
   transformed.set(file, code);
   return code;
 }
-async function mount(file, api, props = {}, storage = null) {
+async function mount(file, api, props = {}, storage = null, options = {}) {
   const slots = [], effects = [], cleanups = [], cache = new Map();
   const timers = new Map();
   let timerId = 0;
@@ -63,7 +63,14 @@ async function mount(file, api, props = {}, storage = null) {
     location: { href: 'http://localhost/' },
   });
   class ResizeObserver { observe() {} unobserve() {} disconnect() {} }
-  const shared = { window, document, localStorage, navigator: window.navigator, console, crypto: require('node:crypto').webcrypto, Event, CustomEvent, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, queueMicrotask, structuredClone, ResizeObserver, setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; }, clearTimeout: id => timers.delete(id), setInterval: () => 1, clearInterval() {}, requestAnimationFrame: fn => { const id = ++timerId; timers.set(id, { fn, delay: 16 }); return id; }, cancelAnimationFrame: id => timers.delete(id) };
+  const activeObservers = new Set();
+  class MockIntersectionObserver {
+    constructor(cb, opts) { this.cb = cb; this.opts = opts; this.targets = new Set(); }
+    observe(target) { this.targets.add(target); activeObservers.add(this); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); activeObservers.delete(this); }
+  }
+  const shared = { window, document, localStorage, navigator: window.navigator, console, crypto: require('node:crypto').webcrypto, Event, CustomEvent, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, queueMicrotask, structuredClone, ResizeObserver, ...(options.enableIntersectionObserver ? { IntersectionObserver: MockIntersectionObserver } : {}), setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; }, clearTimeout: id => timers.delete(id), setInterval: () => 1, clearInterval() {}, requestAnimationFrame: fn => { const id = ++timerId; timers.set(id, { fn, delay: 16 }); return id; }, cancelAnimationFrame: id => timers.delete(id) };
   const loadModule = (resolved) => {
     if (resolved.endsWith('.json')) return JSON.parse(fs.readFileSync(resolved, 'utf8'));
     if (cache.has(resolved)) return cache.get(resolved).exports;
@@ -88,18 +95,31 @@ async function mount(file, api, props = {}, storage = null) {
   };
   const Loaded = loadModule(path.resolve(__dirname, `${file}.jsx`)).default;
   Component = (next) => Loaded(file === 'Player' ? { setEpisodesOpen() {}, ...next } : next);
+  const syncDivRefs = (root) => {
+    if (!options.enableIntersectionObserver) return;
+    const walk = n => {
+      if (!n || typeof n !== 'object') return;
+      if (n.type === 'div' && n.props?.ref && typeof n.props.ref === 'object') {
+        n.props.ref.current = n;
+      }
+      n.children?.forEach(walk);
+    };
+    walk(root);
+  };
   const render = () => {
     let guard = 0;
     do {
       queued = false;
       cursor = 0;
       tree = Component(props);
+      syncDivRefs(tree);
       effects.splice(0).forEach((fn) => fn());
       guard += 1;
     } while (queued && guard < 25);
     if (guard > 1) {
       cursor = 0;
       tree = Component(props);
+      syncDivRefs(tree);
       effects.splice(0).forEach((fn) => fn());
     }
     return tree;
@@ -117,7 +137,13 @@ async function mount(file, api, props = {}, storage = null) {
     render();
   }
   const advanceTimers = (ms, exact = false) => { for (const [id, timer] of [...timers]) if (exact ? timer.delay === ms : timer.delay <= ms) { timers.delete(id); timer.fn(); } };
-  return { render, flush, find, nodes, button, advanceTimers, timerDelays: () => [...timers.values()].map(timer => timer.delay), dispatchEvent: event => window.dispatchEvent(event), localStorage, setProps: next => { props = { ...props, ...next }; render(); }, text: () => text(tree), unmount: () => cleanups.forEach(fn => fn?.()) };
+  const triggerIntersection = (isIntersecting = true) => {
+    for (const observer of [...activeObservers]) {
+      const entries = [...observer.targets].map(target => ({ isIntersecting, target }));
+      if (entries.length) observer.cb(entries, observer);
+    }
+  };
+  return { render, flush, find, nodes, button, advanceTimers, triggerIntersection, observerCount: () => activeObservers.size, timerDelays: () => [...timers.values()].map(timer => timer.delay), dispatchEvent: event => window.dispatchEvent(event), localStorage, setProps: next => { props = { ...props, ...next }; render(); }, text: () => text(tree), unmount: () => cleanups.forEach(fn => fn?.()) };
 }
 
 (async () => {
@@ -2269,6 +2295,175 @@ async function mount(file, api, props = {}, storage = null) {
       showMoreBtn.props.onClick();
       await ui.flush();
       assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 84);
+    } finally { ui.unmount(); }
+  });
+
+  await test('AccountManagement My Follows tab lists cloud follows, paginates, filters, plays, and unfollows with confirmed readback', async () => {
+    const makeFollow = idx => ({
+      series_id: `760000000000000${String(idx).padStart(4, '0')}`,
+      series_title: `追更短剧${idx}`,
+      cover: '',
+      intro: `追更简介${idx}`,
+      total: 40 + idx,
+      collectedAt: 1700000000000 + idx * 1000,
+      onShelf: true,
+    });
+    let currentFollows = Array.from({ length: 25 }, (_, i) => makeFollow(i + 1));
+    const played = [];
+    const unfollowCalls = [];
+    let allowUnfollow = false;
+    const ui = await mount('AccountManagement', {
+      getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),
+      getAccountHistory: async () => ({ success: true, signedIn: true, results: [] }),
+      getAccountFollows: async () => ({
+        success: true, signedIn: true, items: [...currentFollows], results: [...currentFollows], total: currentFollows.length, hasMore: false, nextOffset: currentFollows.length,
+      }),
+      setAccountFollow: async (seriesId, following) => {
+        unfollowCalls.push([seriesId, following]);
+        if (!allowUnfollow) return { success: false, signedIn: true, confirmed: false, error: '取消追更结果未确认' };
+        currentFollows = currentFollows.filter(item => item.series_id !== seriesId);
+        return { success: true, signedIn: true, confirmed: true, following: false, items: [...currentFollows], results: [...currentFollows], total: currentFollows.length };
+      },
+      playAccountFavorite: async (seriesId) => {
+        played.push(seriesId);
+        return { success: true };
+      },
+    });
+    try {
+      await ui.flush();
+      const followTab = ui.button('我的追更');
+      assert.ok(followTab, '我的追更 tab must be rendered');
+      followTab.props.onClick();
+      await ui.flush();
+
+      const panel = () => ui.find(n => n.props?.id === 'account-follows-panel');
+      assert.equal(panel().props.hidden, false);
+      const countRows = () => {
+        const out = [];
+        const walk = n => {
+          if (!n || typeof n !== 'object') return;
+          if (n.type === 'li' && n.props?.className === 'official-favorite-item') out.push(n);
+          n.children?.forEach(walk);
+        };
+        walk(panel());
+        return out.length;
+      };
+      assert.equal(countRows(), 20, 'My Follows initially renders 20 rows');
+      assert.ok(ui.text().includes('追更短剧1'));
+      assert.ok(!ui.text().includes('追更短剧25'));
+
+      // 点击加载更多展开剩余 5 条
+      const loadMoreBtn = ui.nodes().find(n => n.type === 'button' && n.children?.join('').includes('加载更多'));
+      assert.ok(loadMoreBtn);
+      loadMoreBtn.props.onClick();
+      await ui.flush();
+      assert.equal(countRows(), 25);
+      assert.ok(ui.text().includes('追更短剧25'));
+
+      // 播放第一条
+      const openBtn = ui.nodes().find(n => n.type === 'button' && n.props?.className === 'official-favorite-open');
+      await openBtn.props.onClick();
+      await ui.flush();
+      assert.equal(played[0], currentFollows[0].series_id);
+
+      // 取消追更失败时保留该行并提示错误
+      const unfollowBtn = () => ui.nodes().find(n => n.type === 'button' && n.children?.join('').includes('取消追更'));
+      await unfollowBtn().props.onClick();
+      await ui.flush();
+      assert.deepEqual(unfollowCalls[0], [currentFollows[0].series_id, false]);
+      assert.equal(countRows(), 25);
+      assert.ok(ui.text().includes('取消追更结果未确认'));
+
+      // 取消追更确认后移除该行并提示状态
+      allowUnfollow = true;
+      await unfollowBtn().props.onClick();
+      await ui.flush();
+      assert.equal(countRows(), 24);
+      assert.ok(ui.text().includes('已取消追更《追更短剧1》'));
+    } finally { ui.unmount(); }
+  });
+
+  await test('NewDramas reservations tab auto-loads on scroll bottom, prevents re-entry, stops on error/end, and resets on category switch', async () => {
+    const resCalls = [];
+    let page2Gate = null;
+    let failPage3 = false;
+    const makeResItems = (category, page, count) => Array.from({ length: count }, (_, idx) => ({
+      rank: (page - 1) * 20 + idx + 1,
+      series_id: `${category}_${page}_${idx + 1}`,
+      series_title: `${category}预约剧P${page}_${idx + 1}`,
+      cover: '',
+      episode_count: 0,
+      upcoming: true,
+      reservation_text: '10万人预约',
+    }));
+
+    const ui = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      getNewDramaReservations: async (opts) => {
+        resCalls.push(opts);
+        if (opts.category === 'all' && opts.page === 1) {
+          return { success: true, items: makeResItems('all', 1, 20), page: 1, hasMore: true };
+        }
+        if (opts.category === 'all' && opts.page === 2) {
+          if (page2Gate) await page2Gate.promise;
+          return { success: true, items: makeResItems('all', 2, 20), page: 2, hasMore: true };
+        }
+        if (opts.category === 'all' && opts.page === 3) {
+          if (failPage3) return { success: false, error: '预约榜第3页超时', items: [], page: 3, hasMore: true };
+          return { success: true, items: makeResItems('all', 3, 5), page: 3, hasMore: false };
+        }
+        if (opts.category === 'comic' && opts.page === 1) {
+          return { success: true, items: makeResItems('comic', 1, 6), page: 1, hasMore: false };
+        }
+        return { success: true, items: [], page: opts.page, hasMore: false };
+      },
+    }, { active: true }, null, { enableIntersectionObserver: true });
+
+    try {
+      await ui.flush();
+      // 切换到「新剧预约」标签
+      ui.button('新剧预约').props.onClick();
+      await ui.flush();
+      assert.equal(resCalls.length, 1);
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 20);
+      assert.equal(ui.observerCount(), 1, 'reservations sentinel observer must be active when hasMore=true');
+
+      // 触底触发第 2 页加载，加载期间再次触发必须防重入
+      page2Gate = deferred();
+      ui.triggerIntersection(true);
+      ui.triggerIntersection(true);
+      await ui.flush();
+      assert.equal(resCalls.filter(c => c.category === 'all' && c.page === 2).length, 1, 'must prevent duplicate concurrent page-2 requests');
+      page2Gate.resolve();
+      page2Gate = null;
+      await ui.flush();
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 40);
+
+      // 第 3 页失败后必须断开自动观察避免死循环，并允许手动重试
+      failPage3 = true;
+      ui.triggerIntersection(true);
+      await ui.flush();
+      assert.equal(resCalls.filter(c => c.category === 'all' && c.page === 3).length, 1);
+      assert.equal(ui.observerCount(), 0, 'observer must detach on load-more error to prevent retry loops');
+      assert.ok(ui.text().includes('预约榜第3页超时'));
+
+      // 手动点击重试成功后，hasMore=false 时停止观察并展示已全部加载提示
+      failPage3 = false;
+      ui.button('重试').props.onClick();
+      await ui.flush();
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 45);
+      assert.equal(ui.observerCount(), 0, 'observer must stop when hasMore=false');
+      assert.ok(ui.text().includes('已加载全部 45 部预约新剧'));
+
+      // 切换分类筛选「漫剧」后正常重置分页与列表
+      ui.button('漫剧').props.onClick();
+      await ui.flush();
+      assert.equal(resCalls.at(-1).category, 'comic');
+      assert.equal(resCalls.at(-1).page, 1);
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 6);
+      assert.ok(ui.text().includes('已加载全部 6 部预约新剧'));
     } finally { ui.unmount(); }
   });
 

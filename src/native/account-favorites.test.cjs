@@ -167,3 +167,106 @@ test('setFavorite(seriesId, true) does not treat a folder-only row as a confirme
   assert.equal(result.confirmed, false);
   assert.equal(result.results.find(item => item.series_id === '1001')?.onShelf, false);
 });
+
+test('follows() reads only the cloud bookshelf without querying custom folders and preserves CN region headers', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-follows-contract-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const calls = [];
+  const service = createAccountService({
+    filePath: path.join(root, 'session.bin'),
+    safeStorage: { isEncryptionAvailable: () => false },
+    webRequest: async () => ({ status: 200, headers: {}, data: JSON.stringify({ message: 'success', data: { user_id_str: '42', name: '账号 42' } }) }),
+    identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
+    accountRequest: async (url, options) => {
+      const parsed = new URL(url);
+      calls.push({ path: parsed.pathname, headers: options.headers });
+      if (parsed.pathname.includes('/bookshelf/video/list/')) {
+        return {
+          code: 0,
+          data: {
+            video_shelf_info: [
+              { series_title: '追更剧一', collect_time: 1700000003, video_data: { series_id: '3001', title: '追更剧一', episode_cnt: 40 } },
+              { series_title: '追更剧二', collect_time: 1700000002, video_data: { series_id: '3002', title: '追更剧二', episode_cnt: 50 } },
+              { series_title: '追更剧三', collect_time: 1700000001, video_data: { series_id: '3003', title: '追更剧三', episode_cnt: 60 } },
+            ],
+          },
+        };
+      }
+      if (parsed.pathname.includes('/bookshelf_folder/')) {
+        throw new Error('follows() must not query custom folders');
+      }
+      throw new Error(`Unexpected request: ${parsed.pathname}`);
+    },
+  });
+  await service.completeWebLogin('sessionid=simulated');
+
+  const full = await service.follows();
+  assert.equal(full.success, true);
+  assert.equal(full.signedIn, true);
+  assert.equal(full.total, 3);
+  assert.equal(full.hasMore, false);
+  assert.deepEqual(full.items.map(item => item.series_id), ['3001', '3002', '3003']);
+  assert.equal(calls.some(call => call.path.includes('/bookshelf_folder/')), false);
+  assert.equal(calls[0].headers['x-tt-store-region'], 'cn');
+  assert.equal(calls[0].headers['x-tt-store-region-src'], 'did');
+
+  const page1 = await service.follows({ offset: 0, limit: 2 });
+  assert.deepEqual(page1.items.map(item => item.series_id), ['3001', '3002']);
+  assert.equal(page1.hasMore, true);
+  assert.equal(page1.nextOffset, 2);
+
+  const page2 = await service.follows({ offset: 2, limit: 2 });
+  assert.deepEqual(page2.items.map(item => item.series_id), ['3003']);
+  assert.equal(page2.hasMore, false);
+  assert.equal(page2.nextOffset, 3);
+});
+
+test('setFollow() toggles only the cloud shelf and leaves custom folders untouched', async t => {
+  const shelfIds = new Set(['1001']);
+  const { service, calls } = await fixture(t, call => {
+    if (call.path.includes('/bookshelf/video/list/')) return shelf([...shelfIds]);
+    if (call.path.includes('/bookshelf/video/update/')) {
+      const op = call.body?.update_bookshelf_video_list?.[0];
+      if (op?.video_shelf_operate_type === 0) shelfIds.add(op.book_id);
+      if (op?.video_shelf_operate_type === 1) shelfIds.delete(op.book_id);
+      return { code: 0, data: {} };
+    }
+    if (call.path.includes('/bookshelf_folder/')) {
+      throw new Error('setFollow() must not read or mutate custom folders');
+    }
+  });
+
+  const added = await service.setFollow('1002', true);
+  assert.equal(added.success, true);
+  assert.equal(added.confirmed, true);
+  assert.equal(added.following, true);
+  assert.deepEqual(added.items.map(item => item.series_id).sort(), ['1001', '1002']);
+
+  const removed = await service.setFollow('1001', false);
+  assert.equal(removed.success, true);
+  assert.equal(removed.confirmed, true);
+  assert.equal(removed.following, false);
+  assert.deepEqual(removed.items.map(item => item.series_id), ['1002']);
+  assert.equal(calls.some(call => call.path.includes('/bookshelf_folder/')), false);
+});
+
+test('setFollow() rejects unconfirmed readback and account switches during readback', async t => {
+  const gate = deferred();
+  const entered = deferred();
+  let reads = 0;
+  const { service, switchAccount } = await fixture(t, async call => {
+    if (call.path.includes('/bookshelf/video/list/') && ++reads === 2) {
+      entered.resolve();
+      await gate.promise;
+      return shelf([]);
+    }
+    if (call.path.includes('/bookshelf/video/update/')) return { code: 0, data: {} };
+  });
+  const pending = service.setFollow('1001', false);
+  await entered.promise;
+  await switchAccount();
+  gate.resolve();
+  const result = await pending;
+  assert.equal(result.success, false);
+  assert.equal(result.confirmed, false);
+});

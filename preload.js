@@ -329,6 +329,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAccountFavorites: () => ipcRenderer.invoke('get-account-favorites'),
   getAccountFolderFavorites: (folderId, folderName) => ipcRenderer.invoke('get-account-folder-favorites', folderId, folderName),
   setAccountFavorite: (seriesId, favorite) => ipcRenderer.invoke('set-account-favorite', seriesId, favorite),
+  getAccountFollows: (options) => ipcRenderer.invoke('get-account-follows', options),
+  setAccountFollow: (seriesId, following) => ipcRenderer.invoke('set-account-follow', seriesId, following),
   moveAccountFavorite: (options) => ipcRenderer.invoke('move-account-favorite', options),
   createAccountFolder: (name) => ipcRenderer.invoke('create-account-folder', name),
   renameAccountFolder: (folderId, name) => ipcRenderer.invoke('rename-account-folder', folderId, name),

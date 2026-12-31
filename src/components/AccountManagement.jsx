@@ -3,8 +3,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, Upload, User } from './icons';
 import ReleaseCalendar from './ReleaseCalendar';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
+import { ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, syncAccountFollowsCache } from './SeriesQuickActions';
 import { readLocalLibrary } from '../localLibrary';
 import './AccountManagement.css';
+
+const FOLLOWS_PAGE_SIZE = 20;
 
 const LOGIN_REGION_STORAGE_KEY = 'hongguo.accountLoginRegion';
 const DEFAULT_LOGIN_REGIONS = [
@@ -65,6 +68,9 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const sectionRef = useRef('history');
   sectionRef.current = section;
   const [likes, setLikes] = useState({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
+  const [follows, setFollows] = useState({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
+  const [followQuery, setFollowQuery] = useState('');
+  const [followBusyId, setFollowBusyId] = useState('');
   const [reservations, setReservations] = useState({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
   const reservationsOnlineRef = useRef(false);
   reservationsOnlineRef.current = reservations.online;
@@ -73,6 +79,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   messagesGroupRef.current = messages.groupType;
   const request = useRef(0);
   const historyRequest = useRef(0);
+  const followsRequest = useRef(0);
   const likesRequest = useRef(0);
   const reservationsRequest = useRef(0);
   const messagesRequest = useRef(0);
@@ -83,6 +90,9 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const mfaPollTimer = useRef(null);
   const cooldownTimer = useRef(null);
   const visibleRows = rows.filter(row => !query.trim() || row.series_title.includes(query.trim()));
+  const filteredFollows = follows.items.filter(row => !followQuery.trim() || row.series_title.includes(followQuery.trim()));
+  const visibleFollows = filteredFollows.slice(0, follows.visibleCount);
+  const hasMoreFollows = visibleFollows.length < filteredFollows.length || follows.hasMore;
   const selectedHistorySet = new Set(selectedHistoryIds);
   const allVisibleSelected = visibleRows.length > 0 && visibleRows.every(row => selectedHistorySet.has(row.series_id));
   const supportsDeleteHistory = Boolean(window.electronAPI?.deleteAccountHistory);
@@ -133,6 +143,81 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         setReservations(prev => ({ ...prev, onlineNoticeCount: Number(onlineRes.onlineTotal) || (Array.isArray(onlineRes.items) ? onlineRes.items.length : 0) }));
       }
     } catch {}
+  };
+
+  const loadFollows = async (append = false) => {
+    if (!window.electronAPI?.getAccountFollows) return;
+    const version = ++followsRequest.current;
+    const offset = append ? follows.nextOffset : 0;
+    setFollows(prev => ({ ...prev, loading: true }));
+    try {
+      const res = append
+        ? await window.electronAPI.getAccountFollows({ offset, limit: FOLLOWS_PAGE_SIZE })
+        : await window.electronAPI.getAccountFollows();
+      if (version !== followsRequest.current) return;
+      if (!res?.success) throw new Error(res?.error || '追更列表加载失败');
+      const incoming = Array.isArray(res.items) ? res.items : Array.isArray(res.results) ? res.results : [];
+      if (res.signedIn === false) {
+        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: true });
+        return;
+      }
+      setFollows(prev => {
+        let nextItems;
+        if (append) {
+          const seen = new Set(prev.items.map(item => String(item.series_id)));
+          nextItems = [...prev.items, ...incoming.filter(item => !seen.has(String(item.series_id)))];
+        } else {
+          nextItems = incoming;
+        }
+        syncAccountFollowsCache(nextItems);
+        return {
+          items: nextItems,
+          hasMore: Boolean(res.hasMore),
+          nextOffset: Number(res.nextOffset) || nextItems.length,
+          visibleCount: append ? Math.max(prev.visibleCount + FOLLOWS_PAGE_SIZE, nextItems.length) : FOLLOWS_PAGE_SIZE,
+          loading: false,
+          loaded: true,
+        };
+      });
+    } catch (failure) {
+      if (version !== followsRequest.current) return;
+      setFollows(prev => ({ ...prev, loading: false, loaded: true }));
+      setError(failure.message || '追更列表加载失败');
+    }
+  };
+
+  const loadMoreFollows = () => {
+    if (visibleFollows.length < filteredFollows.length) {
+      setFollows(prev => ({ ...prev, visibleCount: prev.visibleCount + FOLLOWS_PAGE_SIZE }));
+      return;
+    }
+    if (follows.hasMore && !follows.loading) {
+      void loadFollows(true);
+    }
+  };
+
+  const cancelFollow = async item => {
+    const updater = window.electronAPI?.setAccountFollow || window.electronAPI?.setAccountFavorite;
+    if (!item?.series_id || busy || followBusyId || !updater) return;
+    setFollowBusyId(item.series_id);
+    setBusy(true);
+    setError('');
+    try {
+      const res = await updater(item.series_id, false);
+      if (!res?.success || res.signedIn === false) throw new Error(res?.error || '取消追更失败');
+      const confirmedItems = Array.isArray(res.items) ? res.items : (window.electronAPI?.setAccountFollow && Array.isArray(res.results) ? res.results : null);
+      setFollows(prev => {
+        const nextItems = confirmedItems || prev.items.filter(row => row.series_id !== item.series_id);
+        syncAccountFollowsCache(nextItems);
+        return { ...prev, items: nextItems };
+      });
+      setStatus(t('已取消追更《{0}》', [item.series_title]));
+    } catch (failure) {
+      setError(failure.message || '取消追更失败');
+    } finally {
+      setFollowBusyId('');
+      setBusy(false);
+    }
   };
 
   const loadLikes = async (append = false) => {
@@ -270,11 +355,13 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       if (result.signedIn) {
         await loadHistory();
         void loadUnreadAndOnline();
-        if (sectionRef.current === 'likes') void loadLikes(false);
+        if (sectionRef.current === 'follows') void loadFollows(false);
+        else if (sectionRef.current === 'likes') void loadLikes(false);
         else if (sectionRef.current === 'reservations') void loadReservations(reservationsOnlineRef.current, false);
         else if (sectionRef.current === 'messages') void loadMessages(messagesGroupRef.current, false);
       } else {
         historyRequest.current++;
+        followsRequest.current++;
         likesRequest.current++;
         reservationsRequest.current++;
         messagesRequest.current++;
@@ -282,6 +369,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         setRows([]);
         setManagingHistory(false);
         setSelectedHistoryIds([]);
+        setFollowQuery('');
+        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
         setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
         setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
         setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
@@ -605,11 +694,13 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const result = await window.electronAPI.logoutAccount?.();
       if (!result?.success) throw new Error(result?.error || '退出账号失败');
       historyRequest.current++;
+      followsRequest.current++;
       likesRequest.current++;
       reservationsRequest.current++;
       messagesRequest.current++;
       unreadRequest.current++;
-      setAccount(null); setProgress(null); setRows([]); setQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
+      setAccount(null); setProgress(null); setRows([]); setQuery(''); setFollowQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
+      setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
       setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
       setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
       setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
@@ -689,12 +780,30 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     return () => {
       request.current++;
       historyRequest.current++;
+      followsRequest.current++;
       likesRequest.current++;
       reservationsRequest.current++;
       messagesRequest.current++;
       unreadRequest.current++;
     };
   }, [active]);
+  useEffect(() => {
+    if (!active || typeof window === 'undefined') return undefined;
+    const onQuickActionSync = (event) => {
+      const detail = event?.detail;
+      if (!detail || detail.kind !== 'follows') return;
+      if (Array.isArray(detail.items)) {
+        setFollows(prev => ({ ...prev, items: detail.items, loaded: true }));
+      } else if (detail.following === false && detail.seriesId) {
+        setFollows(prev => ({ ...prev, items: prev.items.filter(row => String(row.series_id) !== String(detail.seriesId)) }));
+      } else if (detail.following === true && account) {
+        if (sectionRef.current === 'follows') void loadFollows(false);
+        else setFollows(prev => ({ ...prev, loaded: false }));
+      }
+    };
+    window.addEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, onQuickActionSync);
+    return () => window.removeEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, onQuickActionSync);
+  }, [active, account]);
   useEffect(() => window.electronAPI.onAccountProgress?.(setProgress), []);
   useEffect(() => window.electronAPI.onAccountUpdated?.(result => {
     if (!active) return;
@@ -881,6 +990,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             onClick={() => setSection('history')}>{t("观看记录")}<span>{rows.length}</span></button>
           <button type="button" role="tab" aria-selected={section === 'favorites'} aria-controls="account-favorites-panel"
             onClick={() => setSection('favorites')}>{t("收藏与上新")}</button>
+          {window.electronAPI?.getAccountFollows && <button type="button" role="tab" aria-selected={section === 'follows'} aria-controls="account-follows-panel"
+            onClick={() => { setSection('follows'); if (account && !follows.loaded) void loadFollows(false); }}>{t("我的追更")}{follows.items.length > 0 && <span>{follows.items.length}</span>}</button>}
           {window.electronAPI?.getAccountLikes && <button type="button" role="tab" aria-selected={section === 'likes'} aria-controls="account-likes-panel"
             onClick={() => { setSection('likes'); if (account && !likes.loaded) void loadLikes(false); }}>{t("我的点赞")}{likes.items.length > 0 && <span>{likes.items.length}</span>}</button>}
           {window.electronAPI?.getAccountReservations && <button type="button" role="tab" aria-selected={section === 'reservations'} aria-controls="account-reservations-panel"
@@ -967,6 +1078,54 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
 
         <section id="account-favorites-panel" role="tabpanel" hidden={section !== 'favorites'} className="account-panel account-favorites-panel">
           <ReleaseCalendar active={active && section === 'favorites'} opening={opening} onPlay={onPlay} onNavigate={onNavigate} onOpenDetail={setDetailSeries} embedded />
+        </section>
+
+        <section id="account-follows-panel" role="tabpanel" hidden={section !== 'follows'} className="account-panel">
+          <div className="account-history-heading">
+            <h3>{t("我的追更")}</h3>
+            <div className="account-history-tools">
+              <label>{t("搜索")}<input className="input-field" type="search" value={followQuery} onChange={event => setFollowQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+              <button className="btn btn-outline btn-sm" type="button" disabled={!account || follows.loading} onClick={() => loadFollows(false)}>
+                <RefreshCw size={14} />{t("刷新")}
+              </button>
+            </div>
+          </div>
+          {!account ? <div className="account-history-empty">{t("请先登录红果账号查看追更列表。")}</div>
+            : follows.loading && !follows.items.length ? <div className="account-history-empty" role="status">{t("正在读取追更列表…")}</div>
+            : !follows.items.length ? <div className="account-history-empty">{t("还没有追更的短剧。")}</div>
+            : !visibleFollows.length ? <div className="account-history-empty">{t("没有匹配的追更短剧。")}</div>
+            : <>
+              <ul className="account-history-list">{visibleFollows.map(row => <li key={row.series_id} className="official-favorite-item">
+                <button type="button" className="official-favorite-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                  <span className="account-history-cover">
+                    {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
+                    <Play size={18} />
+                  </span>
+                  <span className="account-history-copy">
+                    <strong>{row.series_title}</strong>
+                    <small>{[
+                      row.total ? t('共 {0} 集', [row.total]) : t('集数未知'),
+                      row.collectedAt ? t('追更时间：{0}', [new Date(row.collectedAt).toLocaleDateString(getLanguage())]) : '',
+                    ].filter(Boolean).join(' · ')}</small>
+                    {row.intro && <span className="official-favorite-intro">{row.intro}</span>}
+                  </span>
+                  <span className="account-history-action"><Play size={14} />{t("播放")}</span>
+                </button>
+                <div className="official-favorite-actions">
+                  <button type="button" className="btn btn-outline btn-sm official-favorite-remove" disabled={busy || followBusyId === row.series_id} onClick={() => cancelFollow(row)}>
+                    {t(followBusyId === row.series_id ? '处理中…' : '取消追更')}
+                  </button>
+                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                    aria-label={t(`查看《${row.series_title}》详情`)}
+                    onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '' })}>
+                    {t("详情")}
+                  </button>
+                </div>
+              </li>)}</ul>
+              {hasMoreFollows && <div className="account-load-more">
+                <button type="button" className="btn btn-outline btn-sm" disabled={follows.loading} onClick={loadMoreFollows}>{t(follows.loading ? '加载中…' : '加载更多')}</button>
+              </div>}
+            </>}
         </section>
 
         <section id="account-likes-panel" role="tabpanel" hidden={section !== 'likes'} className="account-panel">
