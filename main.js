@@ -2281,12 +2281,29 @@ ipcMain.handle('new-dramas-recommend', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', items: [], page: 1, hasMore: false };
   return require('./src/native/hongguo-new-dramas').fetchNewDramaRecommendations(options);
 });
-ipcMain.handle('new-dramas-calendar', async (_event, options) => {
+ipcMain.handle('new-dramas-calendar', async (event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', todayKey: '', days: [], unscheduled: [] };
   const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
     ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
     : null;
-  return require('./src/native/hongguo-new-dramas').fetchNewDramaCalendar({ ...(options || {}), accountReadJson });
+  const opts = options && typeof options === 'object' ? { ...options } : {};
+  const requestId = opts.requestId;
+  const wantProgressive = opts.progressive === true && event?.sender && typeof event.sender.send === 'function';
+  const onUpdate = wantProgressive
+    ? (payload) => {
+        try {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('new-dramas-calendar-update', { ...payload, requestId });
+          }
+        } catch {}
+      }
+    : null;
+  return require('./src/native/hongguo-new-dramas').fetchNewDramaCalendar({
+    ...opts,
+    progressive: wantProgressive,
+    ...(onUpdate ? { onUpdate } : {}),
+    accountReadJson,
+  });
 });
 ipcMain.handle('new-dramas-reservations', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', items: [], page: 1, hasMore: false };
@@ -2294,6 +2311,11 @@ ipcMain.handle('new-dramas-reservations', async (_event, options) => {
     ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
     : null;
   return require('./src/native/hongguo-new-dramas').fetchNewDramaReservations({ ...(options || {}), accountReadJson });
+});
+ipcMain.handle('new-dramas-prewarm', async () => {
+  if (proxyStartupFallback) return { success: false };
+  const ready = await require('./src/native/hongguo-new-dramas').prewarmNewDramasDevice();
+  return { success: Boolean(ready) };
 });
 
 const normalizeSearchTitle = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');

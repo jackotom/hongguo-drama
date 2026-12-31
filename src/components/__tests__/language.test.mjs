@@ -294,3 +294,21 @@ test('nested translation keeps titles, search terms, names and paths as written'
   assert.doesNotMatch(nested('红果短剧：没有完整剧名匹配，已用「霸总」补搜。').replace('霸总', ''), /[\u4e00-\u9fff]/);
   assert.doesNotMatch(nested('搜索失败：请求超时'), /[\u4e00-\u9fff]/);
 });
+
+test('progressive calendar syncing and slice labels translate across en, zh-TW and vi', () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+
+  assert.equal(translate('正在同步全量排期…'), 'Syncing full schedule…');
+  assert.equal(translateTw('正在同步全量排期…'), '正在同步全量排期…');
+  assert.doesNotMatch(translateVi('正在同步全量排期…'), /[\u4e00-\u9fff]/);
+
+  assert.equal(translate('显示更多（剩余 {0} 部）', [444]), 'Show more (444 remaining)');
+  assert.equal(translateTw('显示更多（剩余 {0} 部）', [444]), '顯示更多（剩餘 444 部）');
+  assert.doesNotMatch(translateVi('显示更多（剩余 {0} 部）', [444]), /[\u4e00-\u9fff]/);
+  assert.match(translateVi('显示更多（剩余 {0} 部）', [444]), /444/);
+});

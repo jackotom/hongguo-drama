@@ -330,6 +330,7 @@
   "已加载 {0} 个日期 · 共 {1} 部": "{0} dates loaded · {1} titles total",
   "暂无 {0} 的已加载排期": "No loaded schedules for {0}",
   "展开全部（{0} 部）": "Show all ({0} titles)",
+  "显示更多（剩余 {0} 部）": "Show more ({0} remaining)",
   "近期已上线（暂无精确日期，{0} 部）": "Recently released (no exact date, {0} titles)",
   "{0}已取消自动重试，请手动重试": "{0}Auto-retry was canceled. Retry manually",
   "{0}缺少有效视频轨、分辨率或时长，未完成下载{1}": "{0} lacks a valid video track, resolution or duration. The download is not complete{1}",

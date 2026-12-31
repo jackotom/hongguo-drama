@@ -248,8 +248,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   browseCategories: () => ipcRenderer.invoke('browse-categories'),
   browseList: (options) => ipcRenderer.invoke('browse-list', options),
+  prewarmNewDramas: () => ipcRenderer.invoke('new-dramas-prewarm'),
   getNewDramaRecommendations: (options) => ipcRenderer.invoke('new-dramas-recommend', options),
   getNewDramaCalendar: (options) => ipcRenderer.invoke('new-dramas-calendar', options),
+  onNewDramaCalendarUpdate: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on('new-dramas-calendar-update', listener);
+    return () => ipcRenderer.removeListener('new-dramas-calendar-update', listener);
+  },
   getNewDramaReservations: (options) => ipcRenderer.invoke('new-dramas-reservations', options),
   playSeries: (payload) => ipcRenderer.invoke('play-series', payload),
   onNavigate: (cb) => {

@@ -1475,3 +1475,378 @@ test('fetchNewDramaCalendar fused mode degrades gracefully when either landpage 
   assert.equal(landOnly.days[0].items[0].series_title, '全量源兜底新剧');
   assert.equal(landOnly.days[0].items[0].publish_time_text, '12/31 18:10');
 });
+
+test('fetchNewDramaCalendar progressive mode returns Phase 1 fast, merges Phase 2 + non-blocking SSR, and isolates stale generations', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2026-12-31T10:15:00Z');
+  let releaseComic;
+  const comicGate = new Promise(r => { releaseComic = r; });
+  let releaseSsr;
+  const ssrGate = new Promise(r => { releaseSsr = r; });
+
+  const request = async (signed) => {
+    const body = JSON.parse(signed.body.toString());
+    const genre = body.select_items.genre[0];
+    const sort = body.select_items.sort[0];
+    if (genre === 'short_play' && sort === 'online_time' && body.offset === 0) {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          video_data: [
+            {
+              series_id: '7791000000000000001',
+              title: '今日秒开真人剧',
+              episode_cnt: 60,
+              sub_title_list: [{ content: '今日上新' }, { content: '都市' }],
+            },
+            {
+              series_id: '7791000000000000002',
+              title: '昨日真人剧待查时间',
+              episode_cnt: 50,
+              sub_title_list: [{ content: '都市' }],
+            },
+          ],
+        },
+      };
+    }
+    if (genre === 'comic_series' && sort === 'online_time' && body.offset === 0) {
+      await comicGate;
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          video_data: [{
+            series_id: '7792000000000000001',
+            title: 'Phase2 补全漫剧',
+            episode_cnt: 30,
+          }],
+        },
+      };
+    }
+    return { code: 0, data: { has_more: false, video_data: [] } };
+  };
+
+  const calendarRequest = async (signed) => {
+    const q = Object.fromEntries(new URL(signed.url).searchParams.entries());
+    if (!q.target_date || q.target_date === '20261231') {
+      return {
+        code: 0,
+        data: {
+          calendar_schema: {
+            date_list: ['20261230', '20261231', '20270101'],
+            default_date: '20261231',
+            current_date: '20261231',
+          },
+          has_more: false,
+          next_offset: 1,
+          subscribe_items: [{
+            is_online: false,
+            item_id: '7793000000000000001',
+            name: '今日官方预约剧',
+            expected_rec_text: '99万人预约',
+            schedule_publish_time: Math.floor(Date.parse('2026-12-31T12:00:00Z') / 1000),
+          }],
+        },
+      };
+    }
+    if (q.target_date === '20270101') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 1,
+          subscribe_items: [{
+            is_online: false,
+            item_id: '7793000000000000002',
+            name: '明日预约剧',
+            schedule_publish_time: Math.floor(Date.parse('2027-01-01T02:00:00Z') / 1000),
+          }],
+        },
+      };
+    }
+    return { code: 0, data: { has_more: false, next_offset: 0, subscribe_items: [] } };
+  };
+
+  const multiDetailLoader = async (ids) => {
+    const map = new Map();
+    for (const id of ids) {
+      if (id === '7791000000000000001') map.set(id, { first_online_time: Date.parse('2026-12-31T08:00:00Z'), schedule_publish_time: 0 });
+      if (id === '7791000000000000002') map.set(id, { first_online_time: Date.parse('2026-12-30T08:00:00Z'), schedule_publish_time: 0 });
+      if (id === '7792000000000000001') map.set(id, { first_online_time: Date.parse('2026-12-31T09:00:00Z'), schedule_publish_time: 0 });
+    }
+    return map;
+  };
+
+  const ssrHtml = `<script>window._ROUTER_DATA=${JSON.stringify({
+    loaderData: {
+      rankPage: {
+        content: {
+          isSuccess: true,
+          pagination: { pageNum: 1, totalPages: 1 },
+          rankList: [{
+            id: '7794000000000000001',
+            seriesId: '7794000000000000001',
+            rank: 1,
+            title: '延迟到达的SSR远期剧',
+            reservationOnly: true,
+            subscribeText: '50万人预约',
+            expectedPublishText: '预计1月20日上线',
+            tags: ['AI剧'],
+          }],
+        },
+      },
+    },
+  })};</script>`;
+
+  const updates = [];
+  let onPhase2;
+  const phase2Done = new Promise(r => { onPhase2 = r; });
+  let onSsrPatch;
+  const ssrPatchDone = new Promise(r => { onSsrPatch = r; });
+
+  // Phase 1 必须在 comicGate 和 ssrGate 都未放行前就立即返回
+  const phase1 = await fetchNewDramaCalendar({
+    now,
+    progressive: true,
+    onUpdate: (u) => {
+      updates.push(u);
+      if (u.ssrPatched) onSsrPatch(u);
+      else if (!u.syncing) onPhase2(u);
+    },
+    identityRequest: mockIdentity,
+    request,
+    calendarRequest,
+    multiDetailLoader,
+    ssrRequest: async () => {
+      await ssrGate;
+      return { status: 200, data: ssrHtml };
+    },
+  });
+
+  assert.equal(phase1.success, true);
+  assert.equal(phase1.stage, 'initial');
+  assert.equal(phase1.syncing, true);
+  assert.equal(phase1.days.length, 3, 'Phase 1 must immediately render 15-day/calendar skeleton');
+  assert.equal(phase1.undatedReleased.length, 0, 'Phase 1 must suppress undatedReleased before multi-detail');
+  const p1Today = phase1.days.find(d => d.dateKey === '2026-12-31');
+  assert.equal(p1Today.count, 2, 'Phase 1 today includes official upcoming + released_today short_play');
+
+  // 放行 comicGate，不放行 ssrGate：Phase 2 必须在 SSR 仍挂起时正常完成（证明 SSR 不阻断）
+  releaseComic();
+  const phase2 = await phase2Done;
+  assert.equal(phase2.stage, 'complete');
+  assert.equal(phase2.syncing, false);
+  assert.equal(phase2.days.find(d => d.dateKey === '2026-12-31').count, 3, 'Phase 2 merges comic today item');
+  assert.equal(phase2.days.find(d => d.dateKey === '2026-12-30').count, 1, 'Phase 2 places dated yesterday item');
+  assert.equal(phase2.days.find(d => d.dateKey === '2027-01-01').count, 1, 'Phase 2 loads remaining subscribe dates');
+  assert.ok(!phase2.days.some(d => d.dateKey === '2027-01-20'), 'SSR has not resolved yet');
+
+  // 放行 ssrGate：SSR 独立在后台补丁合入远期日期
+  releaseSsr();
+  const patched = await ssrPatchDone;
+  assert.equal(patched.ssrPatched, true);
+  assert.equal(patched.syncing, false);
+  assert.equal(patched.days.find(d => d.dateKey === '2027-01-20')?.items[0]?.series_title, '延迟到达的SSR远期剧');
+
+  // 代次隔离防串台测试：启动第 1 代请求挂起在 Phase 2，紧接着 forceRefresh 第 2 代，放行第 1 代后不得触发第 1 代 onUpdate
+  clearNewDramasCache();
+  let releaseGen1;
+  const gen1Gate = new Promise(r => { releaseGen1 = r; });
+  let gen1UpdateCount = 0;
+  let gen2Update;
+  const gen2Done = new Promise(r => { gen2Update = r; });
+  let callBatch = 0;
+
+  const raceRequest = async (signed) => {
+    const body = JSON.parse(signed.body.toString());
+    const genre = body.select_items.genre[0];
+    const sort = body.select_items.sort[0];
+    if (genre === 'short_play' && sort === 'online_time' && body.offset === 0) {
+      return {
+        code: 0,
+        data: { has_more: false, video_data: [{ series_id: `779500000000000000${callBatch}`, title: `代次${callBatch}`, episode_cnt: 20, sub_title_list: [{ content: '今日上新' }] }] },
+      };
+    }
+    if (genre === 'comic_series' && sort === 'online_time' && body.offset === 0 && callBatch === 1) {
+      await gen1Gate;
+    }
+    return { code: 0, data: { has_more: false, video_data: [] } };
+  };
+
+  callBatch = 1;
+  const g1 = await fetchNewDramaCalendar({
+    now,
+    forceRefresh: true,
+    progressive: true,
+    onUpdate: () => { gen1UpdateCount += 1; },
+    identityRequest: mockIdentity,
+    request: raceRequest,
+    calendarRequest,
+    multiDetailLoader: async () => new Map(),
+    ssrRequest: async () => ({ status: 500, data: '' }),
+  });
+
+  callBatch = 2;
+  const g2 = await fetchNewDramaCalendar({
+    now,
+    forceRefresh: true,
+    progressive: true,
+    onUpdate: (u) => { if (!u.syncing) gen2Update(u); },
+    identityRequest: mockIdentity,
+    request: raceRequest,
+    calendarRequest,
+    multiDetailLoader: async () => new Map(),
+    ssrRequest: async () => ({ status: 500, data: '' }),
+  });
+  assert.ok(g2.calendarGeneration > g1.calendarGeneration, 'forceRefresh must bump calendarGeneration');
+  await gen2Done;
+  releaseGen1();
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(gen1UpdateCount, 0, 'superseded generation must never emit stale onUpdate');
+});
+
+test('fetchCalendarSourcePages supports parallel stateless landpage offsets and falls back to serial session_id on duplicate or error', async () => {
+  const { fetchCalendarSourcePages } = require('./hongguo-new-dramas');
+  const source = { key: 'land:short_play:online_time', kind: 'released', genre: 'short_play', sort: 'online_time', limit: 100, initialPages: 3 };
+  const deadline = Date.now() + 10000;
+
+  // 场景 A：并发无 session_id offset 正常返回（即使第 2/3 页返回空 session_id，也应保留全部 3 页且续上第 1 页 session_id）
+  const seenOffsetsA = [];
+  const resA = await fetchCalendarSourcePages(source, { offset: 0, sessionId: '', page: 1 }, {
+    maxPages: 3,
+    deadline,
+    parallelOffsets: true,
+    request: async (signed) => {
+      const body = JSON.parse(signed.body.toString());
+      seenOffsetsA.push({ offset: body.offset, session: body.session_id });
+      const base = body.offset / 100;
+      return {
+        code: 0,
+        data: {
+          has_more: true,
+          next_offset: body.offset + 100,
+          session_id: body.offset === 0 ? 'sess-p0' : '',
+          video_data: [
+            { series_id: `779600000000000${base}01`, title: `P${base}-1`, episode_cnt: 40 },
+            { series_id: `779600000000000${base}02`, title: `P${base}-2`, episode_cnt: 40 },
+          ],
+        },
+      };
+    },
+  });
+  assert.equal(resA.ok, true);
+  assert.equal(resA.parallelFallbackUsed, false);
+  assert.equal(resA.rows.length, 6);
+  assert.deepEqual(resA.nextCursor, { offset: 300, sessionId: 'sess-p0', page: 4 });
+  assert.deepEqual(seenOffsetsA.map(x => x.offset), [0, 100, 200]);
+
+  // 场景 B：无 session_id 的并发 offset 重复返回第 1 页数据（重复率 >= 50%）-> 自动回退到带 session_id 的串行翻页
+  const serialCallsB = [];
+  const resB = await fetchCalendarSourcePages(source, { offset: 0, sessionId: '', page: 1 }, {
+    maxPages: 3,
+    deadline,
+    parallelOffsets: true,
+    request: async (signed) => {
+      const body = JSON.parse(signed.body.toString());
+      if (body.session_id) serialCallsB.push({ offset: body.offset, session: body.session_id });
+      if (body.offset === 0 || !body.session_id) {
+        return {
+          code: 0,
+          data: {
+            has_more: true,
+            next_offset: 100,
+            session_id: 'sess-serial-b',
+            video_data: [
+              { series_id: '7797000000000000001', title: '首页剧1', episode_cnt: 40 },
+              { series_id: '7797000000000000002', title: '首页剧2', episode_cnt: 40 },
+            ],
+          },
+        };
+      }
+      const idx = body.offset / 100;
+      return {
+        code: 0,
+        data: {
+          has_more: idx < 2,
+          next_offset: body.offset + 100,
+          session_id: 'sess-serial-b',
+          video_data: [{ series_id: `7797000000000000${idx}01`, title: `串行页${idx}`, episode_cnt: 40 }],
+        },
+      };
+    },
+  });
+  assert.equal(resB.ok, true);
+  assert.equal(resB.parallelFallbackUsed, true);
+  assert.equal(resB.rows.length, 4);
+  assert.equal(resB.nextCursor, null);
+  assert.deepEqual(serialCallsB, [
+    { offset: 100, session: 'sess-serial-b' },
+    { offset: 200, session: 'sess-serial-b' },
+  ]);
+
+  // 场景 C：无 session_id 的并发 offset 报错 -> 自动回退到带 session_id 的串行翻页
+  const resC = await fetchCalendarSourcePages(source, { offset: 0, sessionId: '', page: 1 }, {
+    maxPages: 2,
+    deadline,
+    parallelOffsets: true,
+    request: async (signed) => {
+      const body = JSON.parse(signed.body.toString());
+      if (body.offset > 0 && !body.session_id) throw new Error('session_id required');
+      if (body.offset === 0) {
+        return {
+          code: 0,
+          data: {
+            has_more: true,
+            next_offset: 100,
+            session_id: 'sess-serial-c',
+            video_data: [{ series_id: '7798000000000000001', title: 'C1', episode_cnt: 40 }],
+          },
+        };
+      }
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 200,
+          session_id: 'sess-serial-c',
+          video_data: [{ series_id: '7798000000000000002', title: 'C2', episode_cnt: 40 }],
+        },
+      };
+    },
+  });
+  assert.equal(resC.ok, true);
+  assert.equal(resC.parallelFallbackUsed, true);
+  assert.deepEqual(resC.rows.map(r => r.row.series_id), ['7798000000000000001', '7798000000000000002']);
+});
+
+test('shanghaiParts reuses module-level Intl.DateTimeFormat and prewarmNewDramasDevice handles success/failure', async () => {
+  const { shanghaiParts, prewarmNewDramasDevice } = require('./hongguo-new-dramas');
+  const OrigDTF = Intl.DateTimeFormat;
+  let constructed = 0;
+  Intl.DateTimeFormat = function SpyDTF(...args) {
+    constructed += 1;
+    return new OrigDTF(...args);
+  };
+  try {
+    const p1 = shanghaiParts(Date.parse('2026-12-31T10:15:00Z'));
+    const p2 = shanghaiParts(Date.parse('2026-12-31T16:05:00Z'));
+    assert.deepEqual(p1, { dateKey: '2026-12-31', md: '12/31', hm: '18:15', weekday: '周四' });
+    assert.deepEqual(p2, { dateKey: '2027-01-01', md: '01/01', hm: '00:05', weekday: '周五' });
+    assert.equal(constructed, 0, 'shanghaiParts must not instantiate Intl.DateTimeFormat per call');
+  } finally {
+    Intl.DateTimeFormat = OrigDTF;
+  }
+
+  assert.equal(await prewarmNewDramasDevice({
+    identityRequest: async () => ({ device_id: '123', iid: '456', cdid: 'abc' }),
+  }), true);
+  assert.equal(await prewarmNewDramasDevice({
+    identityRequest: async () => { throw new Error('offline'); },
+  }), false);
+});

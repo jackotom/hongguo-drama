@@ -71,7 +71,7 @@ async function mount(file, api, props = {}, storage = null) {
     cache.set(resolved, module);
     const localRequire = (spec) => {
       if (spec === 'react' || spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return react;
-      if (spec === '../i18n' || spec === './i18n') return { t: require('../i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN', translateMetric: text => text };
+      if (spec === '../i18n' || spec === './i18n') return { t: require('../i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN', translateMetric: text => text, formatMonthDay: text => String(text ?? ''), translateSeasonLabel: text => String(text ?? '') };
       if (spec === 'react-dom') return { createPortal: children => children };
       if (spec.endsWith('.css')) return {};
       if (spec.startsWith('.')) {
@@ -2170,6 +2170,105 @@ async function mount(file, api, props = {}, storage = null) {
       await ui.flush();
       assert.ok(ui.text().includes('收藏夹读取不完整'));
       assert.ok(ui.button('取消收藏'));
+    } finally { ui.unmount(); }
+  });
+
+  await test('NewDramas prewarms device, handles progressive calendar updates with requestId isolation, and slices large day lists', async () => {
+    let prewarmCalls = 0;
+    let calendarUpdateListener = null;
+    const calendarCalls = [];
+    const makeItems = (count, prefix) => Array.from({ length: count }, (_, idx) => ({
+      series_id: `${prefix}${String(idx + 1).padStart(4, '0')}`,
+      series_title: `${prefix}剧${idx + 1}`,
+      cover: '',
+      episode_count: 50,
+      upcoming: false,
+      publish_time_text: '12/31 18:00',
+    }));
+
+    const ui = await mount('NewDramas', {
+      prewarmNewDramas: async () => { prewarmCalls += 1; return { success: true }; },
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      onNewDramaCalendarUpdate: (cb) => {
+        calendarUpdateListener = cb;
+        return () => { calendarUpdateListener = null; };
+      },
+      getNewDramaCalendar: async (opts) => {
+        calendarCalls.push(opts);
+        return {
+          success: true,
+          todayKey: '2026-12-31',
+          stage: 'initial',
+          syncing: true,
+          hasMore: true,
+          partial: false,
+          totalLoaded: 10,
+          days: [
+            { dateKey: '2026-12-31', md: '12/31', weekday: '周四', isToday: true, isTomorrow: false, isFuture: false, count: 10, items: makeItems(10, 'P1_') },
+            { dateKey: '2027-01-01', md: '01/01', weekday: '周五', isToday: false, isTomorrow: true, isFuture: true, count: 0, items: [] },
+          ],
+          unscheduled: [],
+          undatedReleased: [],
+        };
+      },
+    }, { active: true });
+
+    try {
+      await ui.flush();
+      assert.equal(prewarmCalls, 1, 'mounting NewDramas must prewarm device identity');
+
+      // 切换到上新日历标签
+      ui.button('上新日历').props.onClick();
+      await ui.flush();
+      assert.equal(calendarCalls.length, 1);
+      assert.equal(calendarCalls[0].progressive, true);
+      assert.ok(calendarCalls[0].requestId > 0);
+      assert.ok(ui.text().includes('正在同步全量排期…'), 'Phase 1 syncing indicator must be visible');
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 10);
+
+      // 发送过期 requestId 更新 -> 必须忽略，不串台
+      calendarUpdateListener({
+        success: true,
+        requestId: calendarCalls[0].requestId + 999,
+        todayKey: '2026-12-31',
+        stage: 'complete',
+        syncing: false,
+        totalLoaded: 999,
+        days: [{ dateKey: '2026-12-31', md: '12/31', weekday: '周四', isToday: true, isTomorrow: false, isFuture: false, count: 1, items: makeItems(1, 'STALE_') }],
+        unscheduled: [],
+        undatedReleased: [],
+      });
+      await ui.flush();
+      assert.ok(!ui.text().includes('STALE_剧1'), 'stale requestId update must be ignored');
+      assert.ok(ui.text().includes('正在同步全量排期…'));
+
+      // 发送当前 requestId 的 Phase 2 全量 120 部更新 -> 解除同步态且首屏切片渲染 36 条
+      calendarUpdateListener({
+        success: true,
+        requestId: calendarCalls[0].requestId,
+        todayKey: '2026-12-31',
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        totalLoaded: 120,
+        days: [
+          { dateKey: '2026-12-31', md: '12/31', weekday: '周四', isToday: true, isTomorrow: false, isFuture: false, count: 120, items: makeItems(120, 'FULL_') },
+          { dateKey: '2027-01-01', md: '01/01', weekday: '周五', isToday: false, isTomorrow: true, isFuture: true, count: 2, items: makeItems(2, 'TOM_') },
+        ],
+        unscheduled: [],
+        undatedReleased: [],
+      });
+      await ui.flush();
+      assert.ok(!ui.text().includes('正在同步全量排期…'), 'syncing badge must clear on Phase 2 complete');
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 36, 'large day list must initially slice to 36 rows');
+      const showMoreBtn = ui.button('显示更多（剩余 84 部）');
+      assert.ok(showMoreBtn, 'slice expand button must show remaining count');
+
+      // 点击“显示更多”追加 48 条（36 + 48 = 84）
+      showMoreBtn.props.onClick();
+      await ui.flush();
+      assert.equal(ui.nodes().filter(n => n.type === 'li' && n.props?.className === 'new-drama-row').length, 84);
     } finally { ui.unmount(); }
   });
 
