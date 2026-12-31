@@ -2283,14 +2283,14 @@ ipcMain.handle('new-dramas-recommend', async (_event, options) => {
 });
 ipcMain.handle('new-dramas-calendar', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', todayKey: '', days: [], unscheduled: [] };
-  const accountReadJson = typeof accountController?.readSignedJson === 'function'
+  const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
     ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
     : null;
   return require('./src/native/hongguo-new-dramas').fetchNewDramaCalendar({ ...(options || {}), accountReadJson });
 });
 ipcMain.handle('new-dramas-reservations', async (_event, options) => {
   if (proxyStartupFallback) return { success: false, error: '网络代理配置无效，请先在设置中修复或明确关闭代理。', items: [], page: 1, hasMore: false };
-  const accountReadJson = typeof accountController?.readSignedJson === 'function'
+  const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
     ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
     : null;
   return require('./src/native/hongguo-new-dramas').fetchNewDramaReservations({ ...(options || {}), accountReadJson });
@@ -2635,7 +2635,7 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
     const newDramas = source === 'hongguo' && options?.appSearch !== false && !proxyStartupFallback
       ? require('./src/native/hongguo-new-dramas')
       : null;
-    const accountReadJson = typeof accountController?.readSignedJson === 'function'
+    const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
       ? (apiPath, params, opts) => accountController.readSignedJson(apiPath, params, opts)
       : null;
     const supplementUpcoming = typeof newDramas?.searchUpcomingReservations === 'function'
