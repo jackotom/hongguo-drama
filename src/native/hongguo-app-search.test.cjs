@@ -679,3 +679,91 @@ test('parseSearchPayload extracts singular subscribe_item and cell.cell_data upc
     ],
   );
 });
+
+test('fetchSeriesSeasons falls back to V5 signed lq request when metadata plan omits upcoming seasons', async () => {
+  const { fetchSeriesSeasons, resetSeriesSeasonsState } = loadSearch();
+  resetSeriesSeasonsState();
+  const calls = [];
+  const outcome = await fetchSeriesSeasons('7691938290202577944', {
+    useCache: false,
+    v5Fallback: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async signed => {
+      const u = new URL(signed.url);
+      calls.push({ host: u.host, from: u.searchParams.get('from'), vc: u.searchParams.get('version_code') });
+      if (u.host === 'api5-normal-lq.fqnovel.com' && u.searchParams.get('version_code') === '74532') {
+        return {
+          code: 0,
+          data: [{
+            video_data: [{
+              series_id: '7718788359488818238',
+              title: '公路求生榜一第五季',
+              content_type: 1007,
+              sub_title_list: [{ content: '预计1月9日上线' }],
+            }],
+          }],
+        };
+      }
+      return {
+        code: 0,
+        data: [{
+          has_more: false,
+          cell_data: [{ video_data: [{ series_id: '7700477891418524696', title: '公路求生榜一第二季', episode_cnt: 172, content_type: 1004 }] }],
+        }],
+      };
+    },
+  });
+  assert.equal(outcome.success, true);
+  assert.ok(calls.some(c => c.host === 'api5-normal-lq.fqnovel.com' && c.vc === '74532'));
+  assert.ok(outcome.results.some(item => item.series_id === '7718788359488818238' && item.upcoming === true));
+});
+
+test('searchApp supplements upcoming season via V5 lq request when primary search misses exact/upcoming hit', async () => {
+  const { searchApp } = loadSearch();
+  const calls = [];
+  const res = await searchApp('公路求生榜一第五季', {
+    v5Fallback: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async signed => {
+      const u = new URL(signed.url);
+      calls.push({ host: u.host, vc: u.searchParams.get('version_code') });
+      if (u.host === 'api5-normal-lq.fqnovel.com') {
+        return {
+          code: 0,
+          search_tabs: [{
+            tab_type: 11,
+            has_more: false,
+            data: [{
+              subscribe_items: [{
+                item_id_str: '7718788359488818238',
+                name: '公路求生榜一第五季',
+                sub_title_list: [{ content: '预计1月9日上线' }],
+              }],
+            }],
+          }],
+        };
+      }
+      return {
+        code: 0,
+        search_tabs: [{
+          tab_type: 11,
+          has_more: false,
+          data: [{ video_data: [{ series_id: '7717682679008742424', title: '公路求生榜一第四季', episode_cnt: 191, content_type: 1004 }] }],
+        }],
+      };
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].host, 'api5-normal-lq.fqnovel.com');
+  assert.equal(calls[1].vc, '74532');
+  assert.equal(res.results[0].series_id, '7718788359488818238');
+  assert.equal(res.results[0].upcoming, true);
+});

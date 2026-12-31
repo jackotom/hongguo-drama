@@ -8,6 +8,7 @@ const {
   fetchNewDramaRecommendations,
   fetchNewDramaCalendar,
   fetchNewDramaReservations,
+  searchUpcomingReservations,
   clearNewDramasCache,
 } = require('./hongguo-new-dramas');
 
@@ -635,4 +636,77 @@ test('extractRankCellView accepts schema variants and reservations fall back to 
   assert.equal(seen.length, 2);
   assert.equal(seen[0].host, 'api5-normal-sinfonlineb.fqnovel.com');
   assert.equal(seen[1].host, 'api5-normal-lq.fqnovel.com');
+});
+
+test('extractRankCellView accepts direct video_data/tab_list and reservations retry V5 on empty primary', async () => {
+  const directView = extractRankCellView({ data: { video_data: [{ series_id: '7890000000000000002', title: '直挂预告剧', episode_cnt: 0 }] } });
+  assert.equal(directView.cell_data[0].video_data.length, 1);
+  const tabView = extractRankCellView({ data: { tab_list: [{ cell_view: { cell_data: [{ video_data: [{ series_id: '7890000000000000003', title: '分页预告剧', episode_cnt: 0 }] }] } }] } });
+  assert.equal(tabView.cell_data[0].video_data.length, 1);
+
+  clearNewDramasCache();
+  const seen = [];
+  const res = await fetchNewDramaReservations({
+    category: 'all',
+    page: 1,
+    forceRefresh: true,
+    fallbackEnabled: true,
+    identityRequest: async () => ({
+      device_id: '1234567890123456789',
+      iid: '9876543210987654321',
+      cdid: '12345678-1234-4234-8234-123456789012',
+    }),
+    request: async (signed) => {
+      const u = new URL(signed.url);
+      seen.push({ host: u.host, vc: u.searchParams.get('version_code'), region: signed.headers['x-tt-store-region'] });
+      if (seen.length === 1) {
+        return { code: 0, data: { cell_view: { has_more: false, cell_data: [] } } };
+      }
+      return {
+        code: 0,
+        data: {
+          cell_view: {
+            has_more: false,
+            cell_data: [{ video_data: [{ series_id: '7718788359488818238', title: '公路求生榜一第五季', episode_cnt: 0 }] }],
+          },
+        },
+      };
+    },
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.items[0].series_title, '公路求生榜一第五季');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].host, 'api5-normal-lq.fqnovel.com');
+  assert.equal(seen[1].vc, '74532');
+  assert.equal(seen[1].region, 'cn');
+});
+
+test('searchUpcomingReservations matches exact season and base title from reservation pool', async () => {
+  clearNewDramasCache();
+  const items = await searchUpcomingReservations('公路求生榜一第五季', {
+    useCache: false,
+    fallbackEnabled: false,
+    request: async (signed) => {
+      const sub = new URL(signed.url).searchParams.get('sub_selected_items');
+      if (sub !== 'ranklist_subscribe') return { code: 0, data: { cell_view: { has_more: false, cell_data: [] } } };
+      return {
+        code: 0,
+        data: {
+          cell_view: {
+            has_more: false,
+            cell_data: [{
+              video_data: [
+                { series_id: '7718788359488818238', title: '公路求生榜一第五季', episode_cnt: 0, secondary_info_list: [{ content: '预计1月9日上线' }] },
+                { series_id: '7718788359488818239', title: '其他无关剧', episode_cnt: 0 },
+              ],
+            }],
+          },
+        },
+      };
+    },
+  });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].series_id, '7718788359488818238');
+  assert.equal(items[0].upcoming, true);
+  assert.equal(items[0].preview_badge, '预告');
 });

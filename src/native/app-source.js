@@ -579,7 +579,8 @@ function signedAccountRequest(apiPath, values = {}, identity, { payload = null, 
     const headers = {
         'User-Agent': SEARCH_UA.replace('72232', versionCode), Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
+        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
+        'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-helios': helios(khronos),
@@ -596,6 +597,67 @@ function signedAccountRequest(apiPath, values = {}, identity, { payload = null, 
         }
     }
     return { url, headers, body };
+}
+
+const V5_READ_API_ALLOWLIST = [
+    '/reading/bookapi/bookmall/cell/change/v',
+    '/reading/bookapi/plan/v',
+    '/reading/bookapi/search/tab/v',
+    '/reading/bookapi/multi-detail/v1/',
+];
+const V5_READ_HOSTS = [
+    'api5-normal-lq.fqnovel.com',
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-lf.fqnovel.com',
+];
+function signedV5ReadRequest(apiPath, values = {}, identity, { host = 'api5-normal-lq.fqnovel.com', extraHeaders = null } = {}) {
+    if (!V5_READ_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的 App V5 读取接口');
+    if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
+        || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
+        throw new Error('App 设备身份无效');
+    }
+    const targetHost = host && V5_READ_HOSTS.includes(host) ? host : V5_READ_HOSTS[0];
+    const fp = identityProfileParams(identity);
+    const device = {
+        ...DEVICE,
+        version_code: '74532',
+        version_name: '7.4.5.32',
+        manifest_version_code: '74532',
+        update_version_code: '74532',
+        pv_player: '74532',
+        device_type: fp.device_type,
+        device_brand: fp.device_brand,
+        os_version: fp.os_version,
+        os_api: fp.os_api,
+        resolution: fp.resolution,
+        dpi: fp.dpi,
+        iid: identity.iid,
+        device_id: identity.device_id,
+        cdid: identity.cdid,
+    };
+    const signed = signPlaybackV5({
+        base: `https://${targetHost}${apiPath}`,
+        values: { ...values, ...device },
+        body: null,
+        now: Date.now(),
+    });
+    const headers = {
+        ...signed.headers,
+        'User-Agent': buildProfileUserAgent(identity, '74532'),
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'x-xs-from-web': '0',
+        'sdk-version': '2',
+        'x-ss-dp': '8662',
+        'x-tt-store-region': 'cn',
+        'x-tt-store-region-src': 'did',
+    };
+    if (extraHeaders && typeof extraHeaders === 'object') {
+        for (const [k, v] of Object.entries(extraHeaders)) {
+            if (v !== undefined && v !== null && String(v)) headers[k] = String(v);
+        }
+    }
+    return { url: signed.url, headers, body: null };
 }
 
 const PASSPORT_API_ALLOWLIST = [
@@ -1853,4 +1915,4 @@ async function probeUpstreamRequest(spec = {}, options = {}) {
     });
 }
 
-module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, probeUpstreamRequest, verifyPlayableStreamUrl: upstreamProbe.verifyPlayableStreamUrl, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { canTrySingleEpisode, fetchSingleEpisodeModel, fetchAppPlayUrl, fetchAppEpisodeList, buildRaceRequest, probePolicyRoutes, probeUpstreamRequest, verifyPlayableStreamUrl: upstreamProbe.verifyPlayableStreamUrl, DEFAULT_PLAYBACK_ROUTES, resolveAppPlayModel, resetPlaybackState, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedV5ReadRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

@@ -7,7 +7,7 @@
  * - fetchNewDramaCalendar: 上新日历（近期已上线 + 待上线排期，按北京时间分桶）
  * - fetchNewDramaReservations: 新剧预约榜（全部/真人剧/漫剧/AI剧，分页）
  */
-const { signedMetadataRequest, signedAccountRequest, parseSearchInteger, requestJson } = require('./app-source');
+const { signedMetadataRequest, signedAccountRequest, signedV5ReadRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { cleanTitle, appCover } = require('./hongguo-app-search');
 const { normalizeCoverUrl } = require('./cover-url');
@@ -21,9 +21,9 @@ const MULTI_DETAIL_API = '/reading/bookapi/multi-detail/v1/';
 const MULTI_DETAIL_HOST = 'api5-normal-lq.fqnovel.com';
 const RANK_CELL_ID = '7470092475068071998';
 const CACHE_TTL_MS = 120 * 1000;
-const REQUEST_TIMEOUT_MS = 8000;
-const CALENDAR_LIST_TIMEOUT_MS = 20000;
-const CALENDAR_DETAIL_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 15000;
+const CALENDAR_LIST_TIMEOUT_MS = 25000;
+const CALENDAR_DETAIL_TIMEOUT_MS = 20000;
 const MAX_CALENDAR_ROUNDS = 6;
 const MULTI_DETAIL_BATCH_SIZE = 40;
 const MULTI_DETAIL_CONCURRENCY = 8;
@@ -34,11 +34,13 @@ const CALENDAR_SOURCES = [
   { key: 'land:short_play:online_time', kind: 'released', genre: 'short_play', sort: 'online_time', limit: 100, initialPages: 6, morePages: 4 },
   { key: 'land:short_play:hot_score', kind: 'released', genre: 'short_play', sort: 'hot_score', limit: 50, initialPages: 1, morePages: 1 },
   { key: 'land:comic_series:online_time', kind: 'released', genre: 'comic_series', sort: 'online_time', limit: 100, initialPages: 3, morePages: 3 },
+  { key: 'land:comic_series:hot_score', kind: 'released', genre: 'comic_series', sort: 'hot_score', limit: 100, initialPages: 3, morePages: 2 },
   { key: 'land:ai_series:online_time', kind: 'released', genre: 'ai_series', sort: 'online_time', limit: 100, initialPages: 3, morePages: 3 },
+  { key: 'land:ai_series:hot_score', kind: 'released', genre: 'ai_series', sort: 'hot_score', limit: 100, initialPages: 3, morePages: 2 },
   { key: 'sub:all', kind: 'upcoming', selected: 'all', subSelected: 'ranklist_subscribe', limit: 20, initialPages: 3, morePages: 3 },
-  { key: 'sub:human', kind: 'upcoming', selected: 'human', subSelected: 'human_subscribe', limit: 20, initialPages: 2, morePages: 2 },
-  { key: 'sub:comic', kind: 'upcoming', selected: 'comic_series_rank', subSelected: 'comic_series_subscribe', limit: 20, initialPages: 2, morePages: 2 },
-  { key: 'sub:ai', kind: 'upcoming', selected: 'ai_playlet', subSelected: 'ai_playlet_subscribe', limit: 20, initialPages: 2, morePages: 2 },
+  { key: 'sub:human', kind: 'upcoming', selected: 'human', subSelected: 'human_subscribe', limit: 20, initialPages: 3, morePages: 2 },
+  { key: 'sub:comic', kind: 'upcoming', selected: 'comic_series_rank', subSelected: 'comic_series_subscribe', limit: 20, initialPages: 3, morePages: 2 },
+  { key: 'sub:ai', kind: 'upcoming', selected: 'ai_playlet', subSelected: 'ai_playlet_subscribe', limit: 20, initialPages: 3, morePages: 2 },
 ];
 const CALENDAR_RELEASED_TOTAL = CALENDAR_SOURCES.filter(s => s.kind === 'released').length;
 const CALENDAR_UPCOMING_TOTAL = CALENDAR_SOURCES.filter(s => s.kind === 'upcoming').length;
@@ -60,6 +62,8 @@ const recSessions = new Map();
 const resSessions = new Map();
 let calendarCache = null;
 let calendarSession = null;
+let upcomingSearchCache = null;
+let upcomingSearchInflight = null;
 
 function appError(message, code = 'APP_NETWORK') {
   return Object.assign(new Error(message), { code });
@@ -508,15 +512,33 @@ async function fetchNewDramaRecommendations(options = {}) {
 function extractRankCellView(payload) {
   const data = payload?.data;
   if (!data || typeof data !== 'object') return null;
+  const tabCandidates = [];
+  for (const list of [data.tab_list, data.tabs, data.rank_list]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (entry && typeof entry === 'object') {
+        tabCandidates.push(entry.cell_view, entry);
+      }
+    }
+  }
   const candidates = [
     data.cell_view,
     Array.isArray(data.cell_views) ? data.cell_views[0] : null,
     Array.isArray(data.cell_list) ? data.cell_list[0] : null,
     Array.isArray(data.cell_data) ? data : null,
+    ...tabCandidates,
   ];
   for (const candidate of candidates) {
     if (candidate && typeof candidate === 'object' && Array.isArray(candidate.cell_data)) {
       return candidate;
+    }
+  }
+  for (const container of [data.cell_view, data, ...tabCandidates]) {
+    if (!container || typeof container !== 'object') continue;
+    for (const listKey of ['video_data', 'subscribe_items', 'book_data']) {
+      if (Array.isArray(container[listKey])) {
+        return { ...container, cell_data: [{ video_data: container[listKey] }] };
+      }
     }
   }
   return null;
@@ -535,7 +557,14 @@ function parseSubscribeRankPayload(payload, offset) {
     err.dataKeys = dataKeys;
     throw err;
   }
-  const rows = view.cell_data.flatMap(cell => Array.isArray(cell?.video_data) ? cell.video_data : cell?.video_data ? [cell.video_data] : []);
+  const rows = view.cell_data.flatMap(cell => {
+    if (Array.isArray(cell?.video_data)) return cell.video_data;
+    if (cell?.video_data) return [cell.video_data];
+    if (Array.isArray(cell?.subscribe_items)) return cell.subscribe_items;
+    if (cell?.subscribe_item) return [cell.subscribe_item];
+    if (cell?.series_id || cell?.title || cell?.series_title) return [cell];
+    return [];
+  });
   const hasMore = (view.has_more ?? payload.data?.has_more) === true;
   const nextOffset = parseSearchInteger(view.next_offset ?? payload.data?.next_offset);
   const nextSession = String(view.session_id || payload.data?.session_id || '');
@@ -575,15 +604,19 @@ async function fetchSubscribeRankSlice(selected, subSelected, {
     unlimited_selector_change_type: '0',
   };
   let lastError = null;
+  let emptyResult = null;
   try {
     const signed = signedMetadataRequest(RANK_API, values, null);
     const payload = await request(signed, deadline);
-    return parseSubscribeRankPayload(payload, offset);
+    const parsed = parseSubscribeRankPayload(payload, offset);
+    if (parsed.rows.length > 0 || offset > 0 || !fallbackEnabled) return parsed;
+    emptyResult = parsed;
   } catch (error) {
     lastError = error;
   }
 
   if (!fallbackEnabled || deadline - Date.now() <= 1200) {
+    if (emptyResult) return emptyResult;
     throw lastError;
   }
 
@@ -597,6 +630,12 @@ async function fetchSubscribeRankSlice(selected, subSelected, {
 
   const attempts = [];
   if (identity) {
+    attempts.push(() => signedV5ReadRequest(RANK_API, fallbackValues, identity, { host: 'api5-normal-lq.fqnovel.com' }));
+    if (values.tab_type !== fallbackValues.tab_type) {
+      attempts.push(() => signedV5ReadRequest(RANK_API, values, identity, { host: 'api5-normal-lq.fqnovel.com' }));
+    }
+    attempts.push(() => signedV5ReadRequest(RANK_API, fallbackValues, identity, { host: 'api5-normal-sinfonlineb.fqnovel.com' }));
+    attempts.push(() => signedV5ReadRequest(RANK_API, fallbackValues, identity, { host: 'api5-normal-lf.fqnovel.com' }));
     attempts.push(() => signedAccountRequest(RANK_API, fallbackValues, identity, { host: 'api5-normal-lq.fqnovel.com' }));
     attempts.push(() => signedAccountRequest(RANK_API, fallbackValues, identity, { host: 'api5-normal-sinfonlinea.fqnovel.com' }));
   }
@@ -607,11 +646,14 @@ async function fetchSubscribeRankSlice(selected, subSelected, {
     try {
       const signed = buildSigned();
       const payload = await request(signed, deadline);
-      return parseSubscribeRankPayload(payload, offset);
+      const parsed = parseSubscribeRankPayload(payload, offset);
+      if (parsed.rows.length > 0 || offset > 0) return parsed;
+      emptyResult ||= parsed;
     } catch (error) {
       lastError = error;
     }
   }
+  if (emptyResult) return emptyResult;
   throw lastError;
 }
 
@@ -1115,11 +1157,108 @@ async function fetchNewDramaCalendar(options = {}) {
   }
 }
 
+const normalizeUpcomingTitle = value => String(value ?? '')
+  .normalize('NFKC')
+  .toLowerCase()
+  .replace(/[\s\p{P}\p{S}]+/gu, '');
+
+function matchUpcomingReservations(items, keyword) {
+  const query = normalizeUpcomingTitle(keyword);
+  if (query.length < 2 || !Array.isArray(items) || !items.length) return [];
+  const baseQuery = query.replace(/(?:第?[一二三四五六七八九十百零两\d]+[季部]|season\d+)$/i, '');
+  const matched = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || !item.upcoming) continue;
+    const title = normalizeUpcomingTitle(item.series_title);
+    if (!title) continue;
+    let score = -1;
+    if (title === query) score = 0;
+    else if (title.includes(query)) score = 1;
+    else if (baseQuery.length >= 2 && baseQuery !== query && title.includes(baseQuery)) score = 2;
+    if (score >= 0) matched.push({ item, score });
+  }
+  return matched
+    .sort((a, b) => a.score - b.score || (a.item.rank || 9999) - (b.item.rank || 9999))
+    .map(entry => ({ ...entry.item, preview_badge: entry.item.preview_badge || '预告' }))
+    .slice(0, 12);
+}
+
+async function listUpcomingReservationsPool({
+  deadline = 0,
+  maxPages = 5,
+  request = defaultMetadataRequest,
+  fallbackEnabled = request === defaultMetadataRequest,
+  identityRequest = getPlaybackDevice,
+  accountRequest = requestJson,
+  useCache = request === defaultMetadataRequest,
+} = {}) {
+  if (useCache && upcomingSearchCache && upcomingSearchCache.expires > Date.now()) {
+    return upcomingSearchCache.items;
+  }
+  if (useCache && upcomingSearchInflight) return upcomingSearchInflight;
+  const budget = Number(deadline) > 0 ? deadline : Date.now() + 6000;
+  const task = (async () => {
+    const seen = new Set();
+    const items = [];
+    const slices = [
+      ['all', 'ranklist_subscribe', maxPages],
+      ['comic_series_rank', 'comic_series_subscribe', Math.min(3, maxPages)],
+      ['human', 'human_subscribe', Math.min(2, maxPages)],
+      ['ai_playlet', 'ai_playlet_subscribe', Math.min(2, maxPages)],
+    ];
+    await Promise.allSettled(slices.map(async ([selected, subSelected, pages]) => {
+      let offset = 0;
+      let sessionId = '';
+      for (let pg = 1; pg <= pages; pg += 1) {
+        if (Date.now() >= budget - 300) break;
+        const res = await fetchSubscribeRankSlice(selected, subSelected, {
+          limit: 20,
+          offset,
+          sessionId,
+          page: pg,
+          deadline: budget,
+          request,
+          fallbackEnabled,
+          identityRequest,
+          accountRequest,
+        });
+        for (const row of res.rows) {
+          const card = toReservationCard(row, items.length + 1);
+          if (!card || !card.upcoming || seen.has(card.series_id)) continue;
+          seen.add(card.series_id);
+          items.push(card);
+        }
+        if (!res.nextCursor) break;
+        offset = res.nextCursor.offset;
+        sessionId = res.nextCursor.sessionId;
+      }
+    }));
+    if (useCache && items.length > 0) {
+      upcomingSearchCache = { expires: Date.now() + CACHE_TTL_MS, items };
+    }
+    return items;
+  })();
+  if (useCache) {
+    upcomingSearchInflight = task;
+    task.finally(() => { if (upcomingSearchInflight === task) upcomingSearchInflight = null; }).catch(() => {});
+  }
+  return task;
+}
+
+async function searchUpcomingReservations(keyword, options = {}) {
+  const query = normalizeUpcomingTitle(keyword);
+  if (query.length < 2) return [];
+  const pool = await listUpcomingReservationsPool(options);
+  return matchUpcomingReservations(pool, keyword);
+}
+
 function clearNewDramasCache() {
   recSessions.clear();
   resSessions.clear();
   calendarCache = null;
   calendarSession = null;
+  upcomingSearchCache = null;
+  upcomingSearchInflight = null;
 }
 
 module.exports = {
@@ -1130,6 +1269,7 @@ module.exports = {
   fetchNewDramaRecommendations,
   fetchNewDramaCalendar,
   fetchNewDramaReservations,
+  searchUpcomingReservations,
   clearNewDramasCache,
   shanghaiParts,
 };

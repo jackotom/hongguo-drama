@@ -2623,11 +2623,17 @@ ipcMain.handle('search-series', async (event, keyword, options = {}) => {
     const expandSeasons = typeof appSearch?.fetchSeriesSeasons === 'function'
       ? (seriesId, opts) => appSearch.fetchSeriesSeasons(seriesId, opts)
       : null;
+    const newDramas = source === 'hongguo' && options?.appSearch !== false && !proxyStartupFallback
+      ? require('./src/native/hongguo-new-dramas')
+      : null;
+    const supplementUpcoming = typeof newDramas?.searchUpcomingReservations === 'function'
+      ? (kw, opts) => newDramas.searchUpcomingReservations(kw, opts)
+      : null;
     return await seriesSearch.searchSeries(
       keyword,
       (kw, call) => searchAtSource(kw, { ...options, deadline, ...(call || {}) }),
       [],
-      { deadline, expandSeasons }
+      { deadline, expandSeasons, supplementUpcoming }
     );
   } catch (error) {
     console.error('[Search] 失败:', error.message);
