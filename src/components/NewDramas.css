@@ -1,7 +1,13 @@
 .new-dramas-page {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 18px;
+  container-type: inline-size;
+  container-name: new-dramas-workspace;
 }
 
 .new-dramas-header {
@@ -343,48 +349,72 @@
   padding: 36px 20px;
 }
 
-/* 横排卡片列表（日历 + 预约榜共用） */
+/* 响应式 4 列卡片网格（上新日历 + 新剧预约共用，与红果账号子页卡片网格体系保持一致） */
 .new-dramas-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   list-style: none;
   margin: 0;
   padding: 0;
+  align-items: stretch;
 }
 
 .new-drama-row {
+  min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 16px;
-  border-radius: 14px;
+  flex-direction: column;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--bg-card);
-  transition: border-color .15s, background-color .15s;
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
   content-visibility: auto;
-  contain-intrinsic-size: 122px;
+  contain-intrinsic-size: auto 186px;
 }
 
 .new-drama-row:hover {
   border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.new-drama-row-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 11px 12px;
+  min-width: 0;
 }
 
 .new-drama-rank {
-  flex: 0 0 28px;
-  text-align: center;
-  font-size: 18px;
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.78);
+  color: #fff;
+  font-size: 11px;
   font-weight: 700;
-  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .new-drama-rank.is-top {
-  color: #d97706;
+  background: #d97706;
+  color: #fff;
 }
 
 [data-theme="dark"] .new-drama-rank.is-top {
-  color: #fbbf24;
+  background: #f59e0b;
+  color: #1c1917;
 }
 
 .new-drama-row-cover {
@@ -408,7 +438,7 @@
 }
 
 .new-drama-row-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -416,17 +446,18 @@
 }
 
 .new-drama-row-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   margin: 0;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.38;
   color: var(--text-primary);
 }
 
 .new-drama-row-title button {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   border: 0;
   padding: 0;
   background: transparent;
@@ -434,34 +465,49 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
 .new-drama-row-title button:hover {
   color: var(--accent);
 }
 
+.new-drama-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
 .new-drama-row-tags {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .new-drama-row-desc {
   margin: 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.46;
   color: var(--text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .new-drama-row-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
-  font-size: 12px;
+  gap: 4px 8px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -469,6 +515,10 @@
 .new-drama-schedule {
   color: #0f766e;
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 [data-theme="dark"] .new-drama-schedule {
@@ -476,16 +526,43 @@
 }
 
 .new-drama-row-actions {
-  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-muted, var(--border));
+  background: var(--bg-subtle);
+}
+
+.new-drama-row-actions .btn {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.25;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.new-drama-play-btn {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.new-drama-play-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
 }
 
 .new-drama-reserve-btn {
-  min-width: 96px;
   justify-content: center;
 }
 
@@ -524,13 +601,24 @@
   color: var(--text-secondary);
 }
 
-@media (max-width: 720px) {
-  .new-drama-row {
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-  .new-drama-row-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
+@media (max-width: 1320px) {
+  .new-dramas-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 960px) {
+  .new-dramas-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .new-dramas-list { grid-template-columns: minmax(0, 1fr); }
+}
+@container new-dramas-workspace (min-width: 1060px) {
+  .new-dramas-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container new-dramas-workspace (max-width: 1059px) and (min-width: 720px) {
+  .new-dramas-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container new-dramas-workspace (max-width: 719px) and (min-width: 460px) {
+  .new-dramas-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container new-dramas-workspace (max-width: 459px) {
+  .new-dramas-list { grid-template-columns: minmax(0, 1fr); }
 }

@@ -628,5 +628,12 @@
   "当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停下载任务，进行中的合并任务将在后台收尾（已下载视频不会被删除）。确定关闭吗？": "Hiện có {0} tác vụ tải hoặc ghép đang chạy. Tắt Bộ tải xuống sẽ tạm dừng tải xuống trong khi tác vụ ghép đang chạy sẽ hoàn tất ở nền (tệp đã tải không bị xóa). Tiếp tục?",
   "已切换至「{0}」预设": "Đã chuyển sang cấu hình “{0}”",
   "当前：{0} · 已开启 {1} / {2}": "Hiện tại: {0} · Đang bật {1} / {2}",
-  "关闭 {0} 项": "Tắt {0} mục"
+  "关闭 {0} 项": "Tắt {0} mục",
+  "合并记录（{0}）": "Lịch sử ghép ({0})",
+  "将一键移除 {0} 条已结束（已完成 / 已失败 / 已取消）的合并历史记录。": "Sẽ xóa {0} bản ghi lịch sử ghép đã kết thúc (hoàn tất / lỗi / đã hủy).",
+  "当前有 {0} 个进行中或排队中的合并任务，将被完整保留且不会中断。": "Hiện có {0} tác vụ ghép đang chạy hoặc đang chờ sẽ được giữ nguyên và không bị gián đoạn.",
+  "已清空 {0} 条合并记录（保留 {1} 个进行中任务，本地视频文件不受影响）": "Đã xóa {0} bản ghi ghép (giữ {1} tác vụ đang chạy; tệp video trên máy được giữ nguyên)",
+  "已清空 {0} 条合并记录（本地视频文件已保留）": "Đã xóa {0} bản ghi ghép (tệp video trên máy được giữ nguyên)",
+  "{0}（{1} 项进行中）": "{0} ({1} đang chạy)",
+  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "Đã tải xong toàn bộ. Ứng dụng sẽ thoát sau {0} giây"
 }

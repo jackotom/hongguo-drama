@@ -72,10 +72,10 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const [likes, setLikes] = useState({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
   const [likeQuery, setLikeQuery] = useState('');
   const [likeBusyId, setLikeBusyId] = useState('');
-  const [follows, setFollows] = useState({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
+  const [follows, setFollows] = useState({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false, loadMoreError: '' });
   const [followQuery, setFollowQuery] = useState('');
   const [followBusyId, setFollowBusyId] = useState('');
-  const [reservations, setReservations] = useState({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
+  const [reservations, setReservations] = useState({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0, loadMoreError: '' });
   const reservationsOnlineRef = useRef(false);
   reservationsOnlineRef.current = reservations.online;
   const [messages, setMessages] = useState({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
@@ -84,8 +84,12 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const request = useRef(0);
   const historyRequest = useRef(0);
   const followsRequest = useRef(0);
+  const followsSentinelRef = useRef(null);
+  const followsLoadingMoreRef = useRef(false);
   const likesRequest = useRef(0);
   const reservationsRequest = useRef(0);
+  const reservationsSentinelRef = useRef(null);
+  const reservationsLoadingMoreRef = useRef(false);
   const messagesRequest = useRef(0);
   const unreadRequest = useRef(0);
   const generation = useRef(0);
@@ -152,9 +156,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
 
   const loadFollows = async (append = false) => {
     if (!window.electronAPI?.getAccountFollows) return;
+    if (append && followsLoadingMoreRef.current) return;
     const version = ++followsRequest.current;
     const offset = append ? follows.nextOffset : 0;
-    setFollows(prev => ({ ...prev, loading: true }));
+    followsLoadingMoreRef.current = append;
+    setFollows(prev => ({ ...prev, loading: true, loadMoreError: '' }));
     try {
       const res = append
         ? await window.electronAPI.getAccountFollows({ offset, limit: FOLLOWS_PAGE_SIZE })
@@ -163,40 +169,49 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       if (!res?.success) throw new Error(res?.error || '追更列表加载失败');
       const incoming = Array.isArray(res.items) ? res.items : Array.isArray(res.results) ? res.results : [];
       if (res.signedIn === false) {
-        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: true });
+        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: true, loadMoreError: '' });
         return;
       }
       setFollows(prev => {
         let nextItems;
+        let freshCount = incoming.length;
         if (append) {
           const seen = new Set(prev.items.map(item => String(item.series_id)));
-          nextItems = [...prev.items, ...incoming.filter(item => !seen.has(String(item.series_id)))];
+          const fresh = incoming.filter(item => !seen.has(String(item.series_id)));
+          freshCount = fresh.length;
+          nextItems = fresh.length ? [...prev.items, ...fresh] : prev.items;
         } else {
           nextItems = incoming;
         }
         syncAccountFollowsCache(nextItems);
         return {
           items: nextItems,
-          hasMore: Boolean(res.hasMore),
+          hasMore: Boolean(res.hasMore) && (!append || freshCount > 0),
           nextOffset: Number(res.nextOffset) || nextItems.length,
           visibleCount: append ? Math.max(prev.visibleCount + FOLLOWS_PAGE_SIZE, nextItems.length) : FOLLOWS_PAGE_SIZE,
           loading: false,
           loaded: true,
+          loadMoreError: '',
         };
       });
     } catch (failure) {
       if (version !== followsRequest.current) return;
-      setFollows(prev => ({ ...prev, loading: false, loaded: true }));
-      setError(failure.message || '追更列表加载失败');
+      const msg = failure.message || '追更列表加载失败';
+      setFollows(prev => ({ ...prev, loading: false, loaded: true, loadMoreError: append ? msg : '' }));
+      setError(msg);
+    } finally {
+      if (version === followsRequest.current) {
+        followsLoadingMoreRef.current = false;
+      }
     }
   };
 
   const loadMoreFollows = () => {
     if (visibleFollows.length < filteredFollows.length) {
-      setFollows(prev => ({ ...prev, visibleCount: prev.visibleCount + FOLLOWS_PAGE_SIZE }));
+      setFollows(prev => ({ ...prev, visibleCount: prev.visibleCount + FOLLOWS_PAGE_SIZE, loadMoreError: '' }));
       return;
     }
-    if (follows.hasMore && !follows.loading) {
+    if (follows.hasMore && !follows.loading && !followsLoadingMoreRef.current) {
       void loadFollows(true);
     }
   };
@@ -268,35 +283,56 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
 
   const loadReservations = async (online = reservations.online, append = false) => {
     if (!window.electronAPI?.getAccountReservations) return;
+    if (append && reservationsLoadingMoreRef.current) return;
     const version = ++reservationsRequest.current;
     const offset = append ? reservations.offset : 0;
+    reservationsLoadingMoreRef.current = append;
     setReservations(prev => ({
       ...prev,
       online,
       ...(!append && prev.online !== online ? { items: [], offset: 0, hasMore: false } : {}),
       loading: true,
+      loadMoreError: '',
     }));
     try {
       const res = await window.electronAPI.getAccountReservations({ online, offset, count: 20 });
       if (version !== reservationsRequest.current) return;
       if (!res?.success) throw new Error(res?.error || '预约列表加载失败');
       const items = res.items || [];
-      setReservations(prev => ({
-        ...prev,
-        online,
-        items: append ? [...prev.items, ...items] : items,
-        hasMore: Boolean(res.hasMore),
-        offset: Number(res.nextOffset) || offset + items.length,
-        loading: false,
-        loaded: true,
-        onlineNoticeCount: online
-          ? (Number.isFinite(Number(res.onlineTotal)) ? Number(res.onlineTotal) : (append ? prev.onlineNoticeCount : items.length))
-          : prev.onlineNoticeCount,
-      }));
+      setReservations(prev => {
+        let nextItems;
+        let freshCount = items.length;
+        if (append) {
+          const seen = new Set(prev.items.map(item => String(item.series_id)));
+          const fresh = items.filter(item => !seen.has(String(item.series_id)));
+          freshCount = fresh.length;
+          nextItems = fresh.length ? [...prev.items, ...fresh] : prev.items;
+        } else {
+          nextItems = items;
+        }
+        return {
+          ...prev,
+          online,
+          items: nextItems,
+          hasMore: Boolean(res.hasMore) && (!append || freshCount > 0),
+          offset: Number(res.nextOffset) || offset + items.length,
+          loading: false,
+          loaded: true,
+          loadMoreError: '',
+          onlineNoticeCount: online
+            ? (Number.isFinite(Number(res.onlineTotal)) ? Number(res.onlineTotal) : (append ? prev.onlineNoticeCount : items.length))
+            : prev.onlineNoticeCount,
+        };
+      });
     } catch (failure) {
       if (version !== reservationsRequest.current) return;
-      setReservations(prev => ({ ...prev, online, loading: false, loaded: true }));
-      setError(failure.message || '预约列表加载失败');
+      const msg = failure.message || '预约列表加载失败';
+      setReservations(prev => ({ ...prev, online, loading: false, loaded: true, loadMoreError: append ? msg : '' }));
+      setError(msg);
+    } finally {
+      if (version === reservationsRequest.current) {
+        reservationsLoadingMoreRef.current = false;
+      }
     }
   };
 
@@ -393,9 +429,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         setManagingHistory(false);
         setSelectedHistoryIds([]);
         setFollowQuery('');
-        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
+        followsLoadingMoreRef.current = false;
+        reservationsLoadingMoreRef.current = false;
+        setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false, loadMoreError: '' });
         setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
-        setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
+        setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0, loadMoreError: '' });
         setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
       }
     } catch (failure) {
@@ -723,9 +761,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       messagesRequest.current++;
       unreadRequest.current++;
       setAccount(null); setProgress(null); setRows([]); setQuery(''); setFollowQuery(''); setManagingHistory(false); setSelectedHistoryIds([]);
-      setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
+      followsLoadingMoreRef.current = false;
+      reservationsLoadingMoreRef.current = false;
+      setFollows({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false, loadMoreError: '' });
       setLikes({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
-      setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
+      setReservations({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0, loadMoreError: '' });
       setMessages({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
       setStatus(result.warning || '已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
@@ -848,7 +888,41 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     clearTimeout(pollTimer.current);
     stopMfaPolling();
     clearInterval(cooldownTimer.current);
+    followsLoadingMoreRef.current = false;
+    reservationsLoadingMoreRef.current = false;
   }, []);
+
+  // 「我的追更」滚动触底自动加载更多（先展开本地切片，见底后再自动拉取下一页；加载中防重入、出错断开等待手动重试）
+  useEffect(() => {
+    if (!active || !account || section !== 'follows' || !hasMoreFollows || follows.loading || follows.loadMoreError || !visibleFollows.length) return undefined;
+    const sentinel = followsSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      if (followsLoadingMoreRef.current) return;
+      if (visibleFollows.length < filteredFollows.length) {
+        setFollows(prev => ({ ...prev, visibleCount: prev.visibleCount + FOLLOWS_PAGE_SIZE }));
+      } else if (follows.hasMore) {
+        void loadFollows(true);
+      }
+    }, { rootMargin: '400px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [active, account, section, hasMoreFollows, follows.loading, follows.loadMoreError, follows.hasMore, visibleFollows.length, filteredFollows.length, followQuery]);
+
+  // 「我的预约」（待上线 / 已上线）滚动触底自动加载更多
+  useEffect(() => {
+    if (!active || !account || section !== 'reservations' || !reservations.hasMore || reservations.loading || reservations.loadMoreError || !reservations.items.length) return undefined;
+    const sentinel = reservationsSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      if (reservationsLoadingMoreRef.current) return;
+      void loadReservations(reservations.online, true);
+    }, { rootMargin: '400px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [active, account, section, reservations.online, reservations.hasMore, reservations.loading, reservations.loadMoreError, reservations.items.length]);
 
   useEffect(() => { setAvatarFailed(false); }, [account?.avatar, account?.id]);
 
@@ -1125,7 +1199,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
           <div className="account-history-heading">
             <h3>{t("我的追更")}</h3>
             <div className="account-history-tools">
-              <label>{t("搜索")}<input className="input-field" type="search" value={followQuery} onChange={event => setFollowQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+              <label>{t("搜索")}<input className="input-field" type="search" value={followQuery} onChange={event => { setFollowQuery(event.target.value); if (follows.loadMoreError) setFollows(prev => ({ ...prev, loadMoreError: '' })); }} placeholder={t("输入剧名")} /></label>
               <button className="btn btn-outline btn-sm" type="button" disabled={!account || follows.loading} onClick={() => loadFollows(false)}>
                 <RefreshCw size={14} />{t("刷新")}
               </button>
@@ -1165,7 +1239,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                   </button>
                 </div>
               </li>)}</ul>
-              {hasMoreFollows && <div className="account-load-more">
+              {hasMoreFollows && <div ref={followsSentinelRef} className="account-load-more">
                 <button type="button" className="btn btn-outline btn-sm" disabled={follows.loading} onClick={loadMoreFollows}>{t(follows.loading ? '加载中…' : '加载更多')}</button>
               </div>}
             </>}
@@ -1286,7 +1360,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                   </div>
                 </li>;
               })}</ul>
-              {reservations.hasMore && <div className="account-load-more">
+              {reservations.hasMore && <div ref={reservationsSentinelRef} className="account-load-more">
                 <button type="button" className="btn btn-outline btn-sm" disabled={reservations.loading} onClick={() => loadReservations(reservations.online, true)}>{t(reservations.loading ? '加载中…' : '加载更多')}</button>
               </div>}
             </>}

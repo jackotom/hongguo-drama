@@ -752,35 +752,41 @@ export default function NewDramas({ active = true, onNavigate }) {
 
     return (
       <li key={id} data-series-id={id} className="new-drama-row">
-        {showRank && (
-          <span className={`new-drama-rank ${item.rank >= 1 && item.rank <= 3 ? 'is-top' : ''}`}>
-            {item.rank > 0 ? item.rank : '·'}
-          </span>
-        )}
-        <button type="button" className="new-drama-row-cover" onClick={() => setDetailSeries(item)} aria-label={t(`查看《${item.series_title}》详情`)}>
-          {item.cover ? (
-            <img src={item.cover} alt={tc(item.series_title)} loading="lazy" />
-          ) : (
-            <div className="cover-placeholder"><Film size={20} /></div>
-          )}
-        </button>
-        <div className="new-drama-row-body">
-          <h3 className="new-drama-row-title">
-            <button type="button" onClick={() => setDetailSeries(item)}>{tc(item.series_title)}</button>
-            {isUpcoming ? <span className="badge-preview">{t('待上线')}</span> : <span className="badge">{t('已上线')}</span>}
-          </h3>
-          {Array.isArray(item.tags) && item.tags.length > 0 && (
-            <div className="new-drama-row-tags">{item.tags.map(tag => translateMetric(tag)).join(' · ')}</div>
-          )}
-          {item.description && <p className="new-drama-row-desc">{tc(item.description)}</p>}
-          <div className="new-drama-row-meta">
-            <span className="new-drama-schedule">{scheduleLabel}</span>
-            {item.reservation_text && <span>{translateMetric(item.reservation_text)}</span>}
-            {epText && <span>{t(epText)}</span>}
-            {ratingText && <span className="browse-metric-rating">★ {translateMetric(ratingText)}</span>}
-            {heatText && <span className="series-metric-heat">{translateMetric(heatText)}</span>}
-            {favText && <span>{translateMetric(favText)}</span>}
-            {!isUpcoming && playText && <span>{translateMetric(playText)}</span>}
+        <div className="new-drama-row-main">
+          <button type="button" className="new-drama-row-cover" onClick={() => setDetailSeries(item)} aria-label={t(`查看《${item.series_title}》详情`)}>
+            {showRank && (
+              <span className={`new-drama-rank ${item.rank >= 1 && item.rank <= 3 ? 'is-top' : ''}`}>
+                {item.rank > 0 ? item.rank : '·'}
+              </span>
+            )}
+            {item.cover ? (
+              <img src={item.cover} alt={tc(item.series_title)} loading="lazy" />
+            ) : (
+              <div className="cover-placeholder"><Film size={20} /></div>
+            )}
+          </button>
+          <div className="new-drama-row-body">
+            <h3 className="new-drama-row-title">
+              <button type="button" title={tc(item.series_title)} onClick={() => setDetailSeries(item)}>{tc(item.series_title)}</button>
+            </h3>
+            <div className="new-drama-row-status">
+              {isUpcoming ? <span className="badge-preview">{t('待上线')}</span> : <span className="badge">{t('已上线')}</span>}
+              <span className="new-drama-schedule" title={scheduleLabel}>{scheduleLabel}</span>
+            </div>
+            {Array.isArray(item.tags) && item.tags.length > 0 && (
+              <div className="new-drama-row-tags" title={item.tags.map(tag => translateMetric(tag)).join(' · ')}>{item.tags.map(tag => translateMetric(tag)).join(' · ')}</div>
+            )}
+            {item.description && <p className="new-drama-row-desc" title={tc(item.description)}>{tc(item.description)}</p>}
+            {(item.reservation_text || epText || ratingText || heatText || favText || (!isUpcoming && playText)) && (
+              <div className="new-drama-row-meta">
+                {item.reservation_text && <span>{translateMetric(item.reservation_text)}</span>}
+                {epText && <span>{t(epText)}</span>}
+                {ratingText && <span className="browse-metric-rating">★ {translateMetric(ratingText)}</span>}
+                {heatText && <span className="series-metric-heat">{translateMetric(heatText)}</span>}
+                {favText && <span>{translateMetric(favText)}</span>}
+                {!isUpcoming && playText && <span>{translateMetric(playText)}</span>}
+              </div>
+            )}
           </div>
         </div>
         <div className="new-drama-row-actions">
@@ -801,7 +807,7 @@ export default function NewDramas({ active = true, onNavigate }) {
             <>
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-sm new-drama-play-btn"
                 disabled={openingId === id}
                 onClick={() => playNow(item)}
               >

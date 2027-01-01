@@ -627,5 +627,12 @@
   "当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停下载任务，进行中的合并任务将在后台收尾（已下载视频不会被删除）。确定关闭吗？": "There are {0} active download or merge task(s). Disabling Download & Local Library Suite will pause downloads while in-flight merge tasks finish in the background (downloaded files will not be deleted). Continue?",
   "已切换至「{0}」预设": "Switched to “{0}” preset",
   "当前：{0} · 已开启 {1} / {2}": "Current: {0} · {1} / {2} enabled",
-  "关闭 {0} 项": "{0} off"
+  "关闭 {0} 项": "{0} off",
+  "合并记录（{0}）": "Merge history ({0})",
+  "将一键移除 {0} 条已结束（已完成 / 已失败 / 已取消）的合并历史记录。": "Remove {0} finished (completed / failed / canceled) merge history records.",
+  "当前有 {0} 个进行中或排队中的合并任务，将被完整保留且不会中断。": "{0} active or queued merge task(s) will be kept and uninterrupted.",
+  "已清空 {0} 条合并记录（保留 {1} 个进行中任务，本地视频文件不受影响）": "Cleared {0} merge records ({1} active kept; local video files untouched)",
+  "已清空 {0} 条合并记录（本地视频文件已保留）": "Cleared {0} merge records (local video files kept)",
+  "{0}（{1} 项进行中）": "{0} ({1} active)",
+  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "All downloads finished. App will close in {0}s"
 }

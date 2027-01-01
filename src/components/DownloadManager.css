@@ -184,6 +184,70 @@
   margin-bottom: 16px;
 }
 
+.merge-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.merge-list-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.merge-clear-btn {
+  color: var(--danger);
+}
+
+.merge-clear-btn:hover:not(:disabled) {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.dm-after-complete-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.dm-after-complete-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.dm-after-complete-select {
+  width: auto;
+  min-width: 150px;
+  max-width: 240px;
+  height: 34px;
+  padding: 0 28px 0 10px;
+  font-size: 13px;
+}
+
+.dm-after-complete-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
 .merge-card {
   display: flex;
   align-items: center;

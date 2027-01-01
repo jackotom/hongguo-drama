@@ -371,6 +371,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelMerge: (id) => ipcRenderer.invoke('cancel-merge', id),
   getMergeTasks: () => ipcRenderer.invoke('get-merge-tasks'),
   deleteMergeTask: (id) => ipcRenderer.invoke('delete-merge-task', id),
+  clearMergeTasks: () => ipcRenderer.invoke('clear-merge-tasks'),
   onMergeProgress: (cb) => {
     const listener = (_e, data) => cb(data);
     ipcRenderer.on('merge-progress', listener);
@@ -458,6 +459,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pauseAll: () => ipcRenderer.invoke('pause-all'),
   resumeAll: () => ipcRenderer.invoke('resume-all'),
   getQueueStatus: () => ipcRenderer.invoke('get-queue-status'),
+  quitAppAfterDownloads: () => ipcRenderer.invoke('quit-app-after-downloads'),
 
   // 事件监听
   onDownloadProgress: (cb) => {

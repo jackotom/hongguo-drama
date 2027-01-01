@@ -39,6 +39,7 @@
   <a href="#nas">NAS / Docker</a> ·
   <a href="#faq">Câu hỏi thường gặp</a> ·
   <a href="#build">Chạy từ mã nguồn</a> ·
+  <a href="PRIVACY.md">Quyền riêng tư</a> ·
   <a href="https://github.com/jackotom/hongguo-drama/issues">Báo lỗi</a>
 </p>
 
@@ -306,4 +307,4 @@ Một số đóng góp gần đây (danh sách đầy đủ ở **[CONTRIBUTORS.
 - **[@whieeeeee](https://github.com/whieeeeee)** (PR #272–#274, #276–#279 — giữ Space để xem nhanh 2x, cải thiện trình phát và sửa nhấp nháy HDR)
 - **[@tenyi](https://github.com/tenyi)** (PR #225, #258 — tiếng Trung phồn thể và dịch menu khay) · **[@whuib](https://github.com/whuib)** (PR #250 — biểu tượng cảm xúc PNG chính thức trong bình luận chạy) · **[@ekkooo233](https://github.com/ekkooo233)** (PR #244 — đồng bộ tiến độ xem) · **[@yueguang2](https://github.com/yueguang2)** (PR #234) · **[@GreenLv](https://github.com/GreenLv)** (PR #226) · **[@xiaowangbb](https://github.com/xiaowangbb)** (PR #194) · **[@hoangnecon](https://github.com/hoangnecon)** (PR #189, #190)
 
-Xem [NOTICE](NOTICE) và [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) để biết các dự án gốc và giấy phép của bên thứ ba.
+Xem [PRIVACY.md](PRIVACY.md) để biết Chính sách quyền riêng tư, và [NOTICE](NOTICE) cùng [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) để biết các dự án gốc và giấy phép của bên thứ ba.

@@ -1,5 +1,5 @@
-.release-calendar { width: 100%; max-width: 1020px; margin: 0 auto; color: var(--text-primary); }
-.release-calendar.is-embedded { max-width: none; }
+.release-calendar { width: 100%; max-width: 1480px; margin: 0 auto; color: var(--text-primary); container-type: inline-size; container-name: account-workspace; }
+.release-calendar.is-embedded { max-width: none; container-type: normal; }
 .release-coverage { color: var(--text-secondary); font-size: 12px; line-height: 1.8; margin-top: 16px; font-variant-numeric: tabular-nums; }
 .release-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin: 24px 0; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .release-filter { display: flex; gap: 6px; }
@@ -30,7 +30,7 @@
 .release-empty p { margin-top: 12px; line-height: 1.8; color: var(--text-secondary); }
 .release-error { color: var(--danger); margin-top: 16px; line-height: 1.7; overflow-wrap: anywhere; }
 .release-error .btn { margin-top: 8px; }
-@media (max-width: 650px) { .release-day { grid-template-columns: 42px minmax(0, 1fr); gap: 12px; } .release-row { flex-wrap: wrap; gap: 10px; } .release-row-actions { margin-left: auto; } }
+@media (max-width: 650px) { .release-row { flex-wrap: wrap; gap: 10px; } .release-row-actions { margin-left: auto; } }
 
 /* 「收藏与上新」页顶部：官方收藏 / 上新日历 切换 */
 .release-tabs { display: inline-flex; gap: 6px; margin: 4px 0 18px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-inset); }

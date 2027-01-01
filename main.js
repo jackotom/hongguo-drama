@@ -142,6 +142,8 @@ const { episodeDisplayTitle } = require('./src/native/xifan');
 const store = require('./src/store');
 const watchHistory = lazyModule('./src/native/watch-history');
 const { normalizeCoverUrl } = require('./src/native/cover-url');
+const { attachContextMenu } = require('./src/native/context-menu');
+const { partitionClearableMergeTasks, isActiveMergeTask } = require('./src/native/merge-records');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = lazyModule('./src/native/series-search');
 const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./src/native/hongguo-search');
@@ -718,7 +720,7 @@ function saveDownloadTasks(options = {}) {
   });
   store.saveTasks(serializable);
   try { sqliteStore?.syncDownloadsSnapshot(serializable); } catch (_) {}
-  if (notify) sendToRenderer('download-queue-changed', queueOnly ? { queueOnly: true } : {});
+  if (notify) emitDownloadQueueChanged(queueOnly ? { queueOnly: true } : {});
 }
 
 /** 重试/继续类操作在持久化失败时恢复任务字段与队列，避免未保存的任务随后被启动。 */
@@ -738,7 +740,7 @@ function restoreQueueTasks(snapshot) {
   for (const { task } of snapshot.snapshots) {
     if (task.status === 'failed' && task.retryAt) armSourceRetry(task);
   }
-  sendToRenderer('download-queue-changed', {});
+  emitDownloadQueueChanged({});
 }
 
 // ===== 短剧档案（播放页据此列出完整分集）=====
@@ -817,6 +819,17 @@ function visibleSeries() {
 }
 
 // ===== 下载队列调度 =====
+function countActiveDownloadTasks() {
+  let count = 0;
+  for (const task of downloadTasks) {
+    if (task && (task.status === 'downloading' || task.status === 'pending')) count += 1;
+  }
+  return count;
+}
+
+function emitDownloadQueueChanged(extra = {}) {
+  sendToRenderer('download-queue-changed', { ...extra, activeTasksCount: countActiveDownloadTasks() });
+}
 // 说明：这里必须「立即返回」。早期实现写成 `await executeDownload(task)`，
 // 会让一次调用只启动一个任务、并一直阻塞到该任务结束，
 // 导致并发数恒为 1（无论 max_concurrent 设为多少）。
@@ -872,10 +885,10 @@ function pumpQueue() {
     downloadQueueTimer = setTimeout(() => {
       downloadQueueTimer = null;
       pumpQueue();
-      sendToRenderer('download-queue-changed', { queueOnly: true });
+      emitDownloadQueueChanged({ queueOnly: true });
     }, cooldown);
     downloadQueueTimer.unref?.();
-    sendToRenderer('download-queue-changed', { queueOnly: true });
+    emitDownloadQueueChanged({ queueOnly: true });
   }
 }
 
@@ -895,7 +908,7 @@ async function runTask(task) {
       hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + gap);
     }
     activeDownloads = Math.max(0, activeDownloads - 1);
-    sendToRenderer('download-queue-changed', { queueOnly: true });
+    emitDownloadQueueChanged({ queueOnly: true });
     pumpQueue();
   };
   try {
@@ -1018,10 +1031,10 @@ function armSourceRetry(task) {
       task.status = 'failed'; task.error = storageError?.error || error.message;
       delete task.retryAt;
       downloadQueue = downloadQueue.filter(t => t.id !== task.id);
-      sendToRenderer('download-queue-changed', {});
+      emitDownloadQueueChanged({});
       return;
     }
-    sendToRenderer('download-queue-changed', {});
+    emitDownloadQueueChanged({});
     pumpQueue();
   }, Math.max(1000, at - Date.now())));
 }
@@ -1067,7 +1080,7 @@ function pauseAllTasks() {
     try { task.writer?.destroy(); } catch (_) {}
     delete task.cancelSource; delete task.writer;
   }
-  sendToRenderer('download-queue-changed', {});
+  emitDownloadQueueChanged({ manualPause: true });
   return tasks.length;
 }
 
@@ -1105,7 +1118,7 @@ function resumeAllTasks() {
     clearHongguoSourceBackoff();
     pumpQueue();
   }
-  sendToRenderer('download-queue-changed', {});
+  emitDownloadQueueChanged({});
   return count;
 }
 
@@ -4242,11 +4255,24 @@ ipcMain.handle('cancel-merge', async (event, id) => {
 
 ipcMain.handle('delete-merge-task', async (event, id) => {
   const task = mergeTasks.find(m => m.id === id);
-  if (task?.status === 'running') return { success: false, error: '请先取消合并，再移除记录' };
+  if (isActiveMergeTask(task)) return { success: false, error: '请先取消合并，再移除记录' };
   const previous = mergeTasks;
   mergeTasks = mergeTasks.filter(m => m.id !== id);
   if (!saveMergeTasks()) { mergeTasks = previous; return { success: false, error: '无法保存任务记录' }; }
   return { success: true };
+});
+
+ipcMain.handle('clear-merge-tasks', async () => {
+  const previous = mergeTasks;
+  const { kept, cleared, remaining } = partitionClearableMergeTasks(previous);
+  if (cleared === 0) return { success: true, cleared: 0, remaining };
+  // 仅清理已结束的合并历史记录，绝不删除磁盘视频文件，也不中断进行中/排队中的合并任务。
+  mergeTasks = kept;
+  if (!saveMergeTasks()) {
+    mergeTasks = previous;
+    return { success: false, error: '无法保存任务记录', cleared: 0, remaining: previous.length };
+  }
+  return { success: true, cleared, remaining };
 });
 
 function saveMergeTasks() {
@@ -7200,7 +7226,7 @@ async function saveSettings(settings) {
       }
     }
     if (typeof pumpQueue === 'function') pumpQueue();
-    if (typeof sendToRenderer === 'function') sendToRenderer('download-queue-changed', {});
+    if (typeof emitDownloadQueueChanged === 'function') emitDownloadQueueChanged({});
     const wasFallback = proxyStartupFallback;
     proxyStartupFallback = false;
     if (wasFallback) ensureBackgroundSchedules();
@@ -7818,11 +7844,22 @@ ipcMain.handle('resume-all', async () => {
 ipcMain.handle('get-queue-status', async () => ({
   active: activeDownloads,
   queued: downloadQueue.length,
+  activeTasksCount: countActiveDownloadTasks(),
   maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
   postProcessing: activePostProcessing,
   maxConcurrentTranscode: MAX_CONCURRENT_TRANSCODES,
   cooldownUntil: hongguoDownloadReadyAt > Date.now() ? hongguoDownloadReadyAt : 0,
 }));
+
+// 下载完成后轻自动操作：仅安全退出当前应用（严禁休眠/关机等系统电源命令）
+ipcMain.handle('quit-app-after-downloads', async () => {
+  if (countActiveDownloadTasks() > 0 || mergeTasks.some(isActiveMergeTask)) {
+    return { success: false, error: '当前仍有下载或合并任务在进行，已取消自动关闭' };
+  }
+  // 走标准 app.quit()，经过 before-quit 完成所有持久化刷盘与 SQLite 安全关闭。
+  setTimeout(() => { app.quit(); }, 50);
+  return { success: true };
+});
 
 ipcMain.handle('open-folder', async (event, taskId) => {
   const task = downloadTasks.find((t) => t.id === taskId);
@@ -8593,6 +8630,11 @@ function createWindow() {
   mainWindow.on('leave-full-screen', syncMainWindowScale);
   mainWindow.webContents.on('did-finish-load', syncMainWindowScale);
   mainWindow.webContents.on('zoom-changed', (_event, direction) => changeMainWindowZoom(direction));
+  attachContextMenu(contents, {
+    Menu,
+    getLanguage: () => nativeLanguage || app.getLocale?.() || 'zh-CN',
+    getWindow: () => mainWindow,
+  });
   syncMainWindowScale();
   rendererSecurity.protectWindow(mainWindow);
   attachFloatingPlayerWindow(mainWindow, {

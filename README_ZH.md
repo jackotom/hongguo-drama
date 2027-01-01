@@ -39,6 +39,7 @@
   <a href="#nas--docker-网页版">NAS / Docker</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="#构建与开发">构建与源码</a> ·
+  <a href="PRIVACY.md">隐私政策</a> ·
   <a href="https://github.com/jackotom/hongguo-drama/issues">反馈问题</a>
 </p>
 
@@ -376,7 +377,7 @@ FFmpeg 二进制不提交到 Git；重新分发编译包时，请按 GPL 要求�
 
 ### 上游项目与开源许可
 
-本项目延续上游的 **[GPL-3.0](LICENSE)** 许可，并保留修改与来源声明；详细变更见 [NOTICE](NOTICE)，第三方组件许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。感谢以下项目提供的宝贵基础与参考：
+本项目延续上游的 **[GPL-3.0](LICENSE)** 许可，并保留修改与来源声明；隐私政策见 [PRIVACY.md](PRIVACY.md)，详细变更见 [NOTICE](NOTICE)，第三方组件许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。感谢以下项目提供的宝贵基础与参考：
 
 - **[327044572/hongguo-downloader](https://github.com/327044572/hongguo-downloader)**：原始上游项目。
 - **[zhenyong97/hongguo-downloader](https://github.com/zhenyong97/hongguo-downloader)**：Mac 移植的直接基础。

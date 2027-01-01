@@ -39,6 +39,7 @@
   <a href="#nas--docker-web-mode">NAS / Docker</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="#building-from-source">Build</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
   <a href="https://github.com/jackotom/hongguo-drama/issues">Issues</a>
 </p>
 
@@ -285,4 +286,4 @@ Recent community highlights (see **[CONTRIBUTORS.md](CONTRIBUTORS.md)** for the 
 - **[@whieeeeee](https://github.com/whieeeeee)** (PR #272–#274, #276–#279 — Hold-Space clean 2x speed, player UX & HDR flicker fixes)
 - **[@tenyi](https://github.com/tenyi)** (PR #225, #258 — Traditional Chinese localization & tray i18n) · **[@whuib](https://github.com/whuib)** (PR #250 — official PNG danmaku emojis) · **[@ekkooo233](https://github.com/ekkooo233)** (PR #244 — cloud watch-progress sync) · **[@yueguang2](https://github.com/yueguang2)** (PR #234) · **[@GreenLv](https://github.com/GreenLv)** (PR #226) · **[@xiaowangbb](https://github.com/xiaowangbb)** (PR #194) · **[@hoangnecon](https://github.com/hoangnecon)** (PR #189, #190)
 
-See [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream projects and third-party license attributions.
+See [PRIVACY.md](PRIVACY.md) for our Privacy Policy, and [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream projects and third-party license attributions.
