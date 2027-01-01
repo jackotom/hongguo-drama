@@ -3516,7 +3516,6 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           {!mobile && <button aria-pressed={cacheNext} className={`btn btn-outline ${cacheNext ? 'btn-autonext-on' : ''}`}
             disabled={qualityLoading || playbackSettingSaving}
             onClick={() => savePlaybackSetting('cache_next_episode', !cacheNext, setCacheNext)}
-            style={{ whiteSpace: 'nowrap' }}
             title={group ? t("优先预取本组剩余内容，再预取后两个大集。最多同时预取两集，会使用网络和磁盘空间") : t("开始播放后最多预缓存后续两集，减少连续切集等待；会使用网络流量")}>
             <Download size={15} />{group ? t('缓存后续 2 大集 ') : t("缓存后续 2 集 ")}{t(cacheNext ? '开' : '关')}
           </button>}
