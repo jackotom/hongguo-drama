@@ -23,7 +23,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
-  const [checkingRow, setCheckingRow] = useState('');
+  const [checkingRows, setCheckingRows] = useState(() => new Set());
   const [opening, setOpening] = useState('');
   const [removing, setRemoving] = useState('');
   const [detailSeries, setDetailSeries] = useState(null);
@@ -146,8 +146,8 @@ export default function WatchHistory({ active = true, onNavigate }) {
   };
 
   const checkRow = async (row) => {
-    if (checking || checkingRow) return;
-    setCheckingRow(row.series_id); setStatus(''); setError('');
+    if (checking || checkingRows.has(row.series_id)) return;
+    setCheckingRows(current => new Set(current).add(row.series_id)); setStatus(''); setError('');
     try {
       const result = await window.electronAPI.checkWatchHistoryItem(row.series_id);
       if (!result?.success) throw new Error(result?.error || '检查失败，请重试');
@@ -159,7 +159,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       await load();
       setError(failure.message || '检查失败，请重试');
     }
-    finally { setCheckingRow(''); }
+    finally { setCheckingRows(current => { const next = new Set(current); next.delete(row.series_id); return next; }); }
   };
 
   const remove = async (row) => {
@@ -263,13 +263,13 @@ export default function WatchHistory({ active = true, onNavigate }) {
     <div className="history-header">
       <div><h1 id="history-title">{t("观看记录")}</h1><p>{t("继续上次的故事。记录仅保存在这台电脑。")}</p></div>
       <div className="history-tools">
-        <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || !!checkingRow || loading} aria-label={t("批量检测范围")}>
+        <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || loading} aria-label={t("批量检测范围")}>
           <option value="all">{t("全部记录")}</option>
           <option value="latest">{t("仅最高季")}</option>
           <option value="unfinished">{t("仅未看完")}</option>
           <option value="skip-completed-low">{t("排除已看完低季")}</option>
         </select>
-        <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || !!checkingRow || loading || !rows.length}>
+        <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || loading || !rows.length}>
           <RefreshCw size={15} className={checking ? 'spin' : ''} />{t(checking ? '正在检查更新…' : '检查更新')}
         </button>
       </div>
@@ -360,10 +360,10 @@ export default function WatchHistory({ active = true, onNavigate }) {
         {Object.hasOwn(decisions, row.series_id) && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, undefined)}>{t("恢复自动分组")}</button>}
         </div>
         <div className="history-maintenance-actions">
-        <button type="button" className="btn btn-outline btn-sm history-check" disabled={checking || !!checkingRow || !!removing || !!opening} aria-label={t(`检测《${row.series_title}》的更新`)} title={t("只检测这一条观看记录")} onClick={() => checkRow(row)}>
-          <RefreshCw size={14} className={checkingRow === row.series_id ? 'spin' : ''} />{t(checkingRow === row.series_id ? '检测中…' : '检测')}
+        <button type="button" className="btn btn-outline btn-sm history-check" disabled={checking || checkingRows.has(row.series_id) || !!removing || !!opening} aria-label={t(`检测《${row.series_title}》的更新`)} title={t("只检测这一条观看记录")} onClick={() => checkRow(row)}>
+          <RefreshCw size={14} className={checkingRows.has(row.series_id) ? 'spin' : ''} />{t(checkingRows.has(row.series_id) ? '检测中…' : '检测')}
         </button>
-        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>
+        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || checkingRows.has(row.series_id)} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>
         <button type="button" className="btn btn-outline btn-sm" disabled={!!opening || !!removing} aria-label={t(`查看《${row.series_title}》详情`)} onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '' })}>{t("详情")}</button>
         </div>
       </div>
