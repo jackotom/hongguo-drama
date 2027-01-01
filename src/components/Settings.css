@@ -412,7 +412,7 @@
 [data-theme="dark"] .builtin-source-risk-emphasis { color: #f87171; }
 .builtin-source-risk-inline { color: #dc2626 !important; font-weight: 600; }
 [data-theme="dark"] .builtin-source-risk-inline { color: #f87171 !important; }
-#playback-settings-card { scroll-margin-top: 20px; }
+#playback-settings-card, #module-center-card { scroll-margin-top: 20px; }
 .settings-card-focused { border-color: var(--primary) !important; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14); transition: border-color 0.25s ease, box-shadow 0.25s ease; }
 
 .shortcut-settings-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }

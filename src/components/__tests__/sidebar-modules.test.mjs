@@ -140,3 +140,13 @@ test('legacy localStorage hidden items and pure_watch_mode migrate cleanly to di
   writeDisabledModulesMirror(['dlna_cast'], 'custom', storage);
   assert.deepEqual(readDisabledModulesMirror(storage), ['dlna_cast']);
 });
+
+test('sidebar quick tool item keeps playback-settings id for compatibility with Module Center label', () => {
+  const quickItem = SIDEBAR_MODULE_ITEMS.find((item) => item.id === 'playback-settings');
+  assert.ok(quickItem);
+  assert.equal(quickItem.label, '模块中心');
+  assert.equal(quickItem.group, 'tools');
+
+  const hidden = disabledModulesToHiddenSidebarItems(['sidebar_quick_tools']);
+  assert.equal(hidden.has('playback-settings'), true);
+});

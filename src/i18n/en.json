@@ -4113,7 +4113,7 @@
   "我的剧库入口": "My Library Sidebar Entry",
   "仅控制侧边栏「我的剧库」入口显隐；关闭后点任意剧集播放仍正常打开播放器。": "Controls only the sidebar My Library link; playing any drama still opens the player normally.",
   "侧边栏快捷工具组": "Sidebar Quick Tools",
-  "侧边栏底部「收起菜单」「播放设置」「视觉风格」快捷按钮；关闭保持极简侧边栏。": "Sidebar Collapse, Playback Settings and Theme quick buttons; disable for a cleaner sidebar.",
+  "侧边栏底部「收起菜单」「模块中心」「视觉风格」快捷按钮；关闭保持极简侧边栏。": "Sidebar Collapse, Module Center and Theme quick buttons; disable for a cleaner sidebar.",
   "下载与本地整理套件": "Download & Local Library Suite",
   "批量/单集下载、下载管理、一键合并、NAS 导出与显卡编码；关闭不删已下文件。": "Batch/single downloads, download manager, merge, NAS export and GPU encoding; disabling keeps downloaded files.",
   "红果账号与云同步": "Hongguo Account & Cloud Sync",
@@ -4134,5 +4134,8 @@
   "局域网投屏模块已关闭，请在设置 → 功能模块中心重新开启": "LAN casting module is disabled. Re-enable it in Settings → Module Center.",
   "摸鱼小窗与桌面效率模块已关闭，请在设置 → 功能模块中心开启": "Stealth Window & Desk Utilities module is disabled. Re-enable it in Settings → Module Center.",
   "功能模块开关列表格式无效": "Invalid module switches format",
-  "不支持的功能模块预设": "Unsupported module preset"
+  "不支持的功能模块预设": "Unsupported module preset",
+  "模块中心": "Module Center",
+  "跳转功能模块中心": "Jump to Module Center",
+  "功能模块中心": "Module Center"
 }

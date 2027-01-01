@@ -431,6 +431,10 @@ test('DIY module center, presets, account cards and #334 OpenCC S2T/T2S conversi
 
   for (const label of [
     '功能模块中心（按需 DIY）',
+    '模块中心',
+    '跳转功能模块中心',
+    '功能模块中心',
+    '侧边栏底部「收起菜单」「模块中心」「视觉风格」快捷按钮；关闭保持极简侧边栏。',
     '全功能默认',
     '极简看剧',
     '下载整理专用',

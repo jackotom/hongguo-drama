@@ -2822,5 +2822,74 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     } finally { ui4.unmount(); }
   });
 
+  await test('sidebar Module Center button navigates to Settings and smoothly focuses #module-center-card from any page or repeatedly on Settings', async () => {
+    const app = await mount('../App', {
+      getAppInfo: async () => ({ version: '10.7.5' }),
+      getSettings: async () => ({ disabled_modules: [], module_preset: 'full' }),
+      getWindowLayout: async () => 'landscape',
+      getAlwaysOnTop: async () => false,
+    });
+    try {
+      await app.flush();
+      const btn = app.button('模块中心');
+      assert.ok(btn, 'sidebar footer must render Module Center button');
+      assert.equal(btn.props.title, '模块中心');
+      assert.equal(btn.props['aria-label'], '跳转功能模块中心');
+
+      // 1) Click from another page (default browse) -> navigates to settings and sets moduleCenterFocus = 1
+      btn.props.onClick();
+      await app.flush();
+      const settingsMain = app.find(n => n.type === 'main' && n.props?.['data-page'] === 'settings');
+      assert.ok(settingsMain && settingsMain.props.hidden === false, 'clicking Module Center must open Settings page');
+      const settingsEl = app.find(n => n.props && typeof n.props.moduleCenterFocus === 'number');
+      assert.equal(settingsEl?.props?.moduleCenterFocus, 1);
+
+      // 2) Click again while already on Settings -> increments moduleCenterFocus = 2
+      app.button('模块中心').props.onClick();
+      await app.flush();
+      const settingsEl2 = app.find(n => n.props && typeof n.props.moduleCenterFocus === 'number');
+      assert.equal(settingsEl2?.props?.moduleCenterFocus, 2);
+    } finally { app.unmount(); }
+
+    // Verify SettingsPage scrolls #module-center-card into view on each moduleCenterFocus increment while preserving #playback-settings-card
+    const moduleScrolls = [];
+    const playbackScrolls = [];
+    const ui = await mount('Settings', {
+      getSettings: async () => ({ disabled_modules: [], module_preset: 'full', cache_next_episode: true }),
+      getCacheStatus: async () => ({ success: true, totalBytes: 0, totalFiles: 0, categories: [] }),
+    }, { active: true, moduleCenterFocus: 0, playbackSettingsFocus: 0 });
+    try {
+      await ui.flush();
+      const modCard = ui.find(n => n.type === 'section' && n.props?.id === 'module-center-card');
+      const playCard = ui.find(n => n.type === 'fieldset' && n.props?.id === 'playback-settings-card');
+      assert.ok(modCard, '#module-center-card anchor must exist');
+      assert.ok(playCard, '#playback-settings-card anchor must remain intact');
+      modCard.props.ref.current = { scrollIntoView: (opts) => moduleScrolls.push(opts) };
+      playCard.props.ref.current = { scrollIntoView: (opts) => playbackScrolls.push(opts) };
+
+      ui.setProps({ active: true, moduleCenterFocus: 1, playbackSettingsFocus: 0 });
+      ui.advanceTimers(16);
+      await ui.flush();
+      assert.equal(moduleScrolls.length, 1);
+      assert.equal(moduleScrolls[0].behavior, 'smooth');
+      assert.equal(moduleScrolls[0].block, 'start');
+      assert.ok(ui.find(n => n.props?.id === 'module-center-card').props.className.includes('settings-card-focused'));
+
+      // Repeated trigger while already on Settings must scroll again
+      ui.setProps({ active: true, moduleCenterFocus: 2, playbackSettingsFocus: 0 });
+      ui.advanceTimers(16);
+      await ui.flush();
+      assert.equal(moduleScrolls.length, 2);
+
+      // Existing playbackSettingsFocus jump must still work independently
+      ui.setProps({ active: true, moduleCenterFocus: 2, playbackSettingsFocus: 1 });
+      ui.advanceTimers(16);
+      await ui.flush();
+      assert.equal(playbackScrolls.length, 1);
+      assert.equal(playbackScrolls[0].behavior, 'smooth');
+      assert.equal(playbackScrolls[0].block, 'start');
+    } finally { ui.unmount(); }
+  });
+
   process.exitCode = failures ? 1 : 0;
 })();

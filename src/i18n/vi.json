@@ -4113,7 +4113,7 @@
   "我的剧库入口": "Lối vào thư viện ở thanh bên",
   "仅控制侧边栏「我的剧库」入口显隐；关闭后点任意剧集播放仍正常打开播放器。": "Chỉ ẩn nút Thư viện ở thanh bên; nhấn phát bất kỳ phim nào vẫn mở trình phát bình thường.",
   "侧边栏快捷工具组": "Nhóm công cụ nhanh thanh bên",
-  "侧边栏底部「收起菜单」「播放设置」「视觉风格」快捷按钮；关闭保持极简侧边栏。": "Nút thu gọn menu, cài đặt phát và giao diện ở thanh bên; tắt để thanh bên gọn hơn.",
+  "侧边栏底部「收起菜单」「模块中心」「视觉风格」快捷按钮；关闭保持极简侧边栏。": "Nút thu gọn menu, Trung tâm mô-đun và giao diện ở thanh bên; tắt để thanh bên gọn hơn.",
   "下载与本地整理套件": "Bộ tải xuống & quản lý tệp",
   "批量/单集下载、下载管理、一键合并、NAS 导出与显卡编码；关闭不删已下文件。": "Tải lẻ/hàng loạt, quản lý tải, ghép tập, xuất NAS và mã hóa GPU; tắt không xóa tệp đã tải.",
   "红果账号与云同步": "Tài khoản Hồng Quả & đồng bộ đám mây",
@@ -4134,5 +4134,8 @@
   "局域网投屏模块已关闭，请在设置 → 功能模块中心重新开启": "Mô-đun chiếu DLNA đang tắt. Hãy bật lại trong Cài đặt → Trung tâm mô-đun.",
   "摸鱼小窗与桌面效率模块已关闭，请在设置 → 功能模块中心开启": "Mô-đun Cửa sổ ẩn & Tiện ích đang tắt. Hãy bật lại trong Cài đặt → Trung tâm mô-đun.",
   "功能模块开关列表格式无效": "Định dạng danh sách mô-đun không hợp lệ",
-  "不支持的功能模块预设": "Cấu hình mô-đun không được hỗ trợ"
+  "不支持的功能模块预设": "Cấu hình mô-đun không được hỗ trợ",
+  "模块中心": "Trung tâm mô-đun",
+  "跳转功能模块中心": "Đi tới Trung tâm mô-đun",
+  "功能模块中心": "Trung tâm mô-đun"
 }

@@ -104,7 +104,7 @@ function describeProxy(settings) {
   return { on: true, text: '接口/下载跟随启动环境，浏览器跟随系统' };
 }
 
-function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegionFocus = 0, playbackSettingsFocus = 0 }) {
+function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegionFocus = 0, playbackSettingsFocus = 0, moduleCenterFocus = 0 }) {
   useLanguage();
   const danmakuSource = useDanmakuSource();
   const [settings, setSettings] = useState(null);
@@ -132,6 +132,10 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
   const handledPlaybackFocus = useRef(0);
   const playbackHighlightTimer = useRef(null);
   const [playbackHighlighted, setPlaybackHighlighted] = useState(false);
+  const moduleCenterCardRef = useRef(null);
+  const handledModuleCenterFocus = useRef(0);
+  const moduleCenterHighlightTimer = useRef(null);
+  const [moduleCenterHighlighted, setModuleCenterHighlighted] = useState(false);
 
   const withSettingsDefaults = value => ({
     download_quality: 'auto',
@@ -318,7 +322,12 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     }
   };
 
-  useEffect(() => () => { testVersion.current++; clearTimeout(savedTimer.current); clearTimeout(playbackHighlightTimer.current); }, []);
+  useEffect(() => () => {
+    testVersion.current++;
+    clearTimeout(savedTimer.current);
+    clearTimeout(playbackHighlightTimer.current);
+    clearTimeout(moduleCenterHighlightTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!active || !settings || !playbackSettingsFocus || playbackSettingsFocus === handledPlaybackFocus.current) return undefined;
@@ -331,6 +340,23 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     });
     return () => cancelAnimationFrame(raf);
   }, [active, settings, playbackSettingsFocus]);
+
+  useEffect(() => {
+    if (!active || !settings || !moduleCenterFocus || moduleCenterFocus === handledModuleCenterFocus.current) return undefined;
+    handledModuleCenterFocus.current = moduleCenterFocus;
+    const triggerScroll = () => {
+      moduleCenterCardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      setModuleCenterHighlighted(true);
+      clearTimeout(moduleCenterHighlightTimer.current);
+      moduleCenterHighlightTimer.current = setTimeout(() => setModuleCenterHighlighted(false), 1600);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const raf = requestAnimationFrame(triggerScroll);
+      return () => cancelAnimationFrame(raf);
+    }
+    triggerScroll();
+    return undefined;
+  }, [active, settings, moduleCenterFocus]);
 
   useEffect(() => {
     if (!active) {
@@ -667,7 +693,12 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       </div>
 
       <section className="settings-card" aria-label={t("外观设置")}><AppearanceSettings active={active} /></section>
-      <section className="settings-card" aria-label={t("侧边栏模块设置")}>
+      <section
+        ref={moduleCenterCardRef}
+        id="module-center-card"
+        className={`settings-card${moduleCenterHighlighted ? ' settings-card-focused' : ''}`}
+        aria-label={t("功能模块中心")}
+      >
         <SidebarModulesSettings
           settings={settings}
           onModulesSaved={(patch) => setSettings(prev => (prev ? { ...prev, ...patch } : prev))}

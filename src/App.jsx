@@ -67,6 +67,7 @@ export default function App({ platformPages = {} }) {
   const { stealthMode, toggleStealth, stealthError } = useStealthWindow();
   const [wakeRegionFocus, setWakeRegionFocus] = useState(0);
   const [playbackSettingsFocus, setPlaybackSettingsFocus] = useState(0);
+  const [moduleCenterFocus, setModuleCenterFocus] = useState(0);
   const [wakeSettingsOpening, setWakeSettingsOpening] = useState(false);
   useLayoutEffect(() => initializeTheme(), []);
   const [layout, setLayout] = useState('landscape');
@@ -434,7 +435,7 @@ export default function App({ platformPages = {} }) {
         return <DiagnosticsSettings standalone />;
       case 'settings':
         if (platformPages.settings) return React.createElement(platformPages.settings, { active: page === id, appInfo });
-        return <SettingsPage active={page === id} preview={appInfo?.preview} appInfo={appInfo} wakeRegionFocus={wakeRegionFocus} playbackSettingsFocus={playbackSettingsFocus} />;
+        return <SettingsPage active={page === id} preview={appInfo?.preview} appInfo={appInfo} wakeRegionFocus={wakeRegionFocus} playbackSettingsFocus={playbackSettingsFocus} moduleCenterFocus={moduleCenterFocus} />;
       case 'download':
       default:
         return <HongguoDownload active={page === id} onNavigate={navigate} />;
@@ -516,20 +517,20 @@ export default function App({ platformPages = {} }) {
             <button
               type="button"
               className="sidebar-item"
-              title={t('播放设置')}
-              aria-label={t('跳转播放与缓存设置')}
+              title={t('模块中心')}
+              aria-label={t('跳转功能模块中心')}
               onClick={() => {
                 navigate('settings');
-                setPlaybackSettingsFocus(n => n + 1);
+                setModuleCenterFocus(n => n + 1);
               }}
             >
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="4" y1="8" x2="20" y2="8" />
-                <circle cx="9" cy="8" r="2.5" fill="var(--bg-sidebar, var(--bg-card))" />
-                <line x1="4" y1="16" x2="20" y2="16" />
-                <circle cx="15" cy="16" r="2.5" fill="var(--bg-sidebar, var(--bg-card))" />
+                <rect x="3" y="3" width="7.5" height="7.5" rx="1.75" />
+                <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.75" />
+                <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.75" />
+                <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.75" />
               </svg>
-              <span>{t('播放设置')}</span>
+              <span>{t('模块中心')}</span>
             </button>
           )}
           {!effectiveHiddenSidebarItems.has('theme') && (

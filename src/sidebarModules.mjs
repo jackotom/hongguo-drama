@@ -112,7 +112,7 @@ export const APP_MODULES = Object.freeze([
     label: '侧边栏快捷工具组',
     group: 'desktop',
     pageId: '',
-    desc: '侧边栏底部「收起菜单」「播放设置」「视觉风格」快捷按钮；关闭保持极简侧边栏。',
+    desc: '侧边栏底部「收起菜单」「模块中心」「视觉风格」快捷按钮；关闭保持极简侧边栏。',
   },
   // D. 下载、账号、多源与运维
   {
@@ -247,7 +247,7 @@ export const SIDEBAR_MODULE_ITEMS = [
   { id: 'account', label: '红果账号', group: 'main' },
   { id: 'diagnostics', label: '播放诊断', group: 'main' },
   { id: 'collapse', label: '收起菜单', group: 'tools' },
-  { id: 'playback-settings', label: '播放设置', group: 'tools' },
+  { id: 'playback-settings', label: '模块中心', group: 'tools' },
   { id: 'theme', label: '视觉风格', group: 'tools' },
   { id: 'update', label: '检查更新', group: 'tools' },
 ];
