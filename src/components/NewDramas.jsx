@@ -1075,6 +1075,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                       const dayCount = Number(day.count) || 0;
                       const isDayPending = calSyncing && (day.loaded === false || dayCount === 0);
                       const isDaySyncingCount = calSyncing && !isDayPending;
+                      const showPlusCount = isDaySyncingCount || Boolean(day.hasMore);
                       return (
                         <button
                           key={day.dateKey}
@@ -1098,7 +1099,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                             className={`day-count${isDayPending ? ' is-pending' : isDaySyncingCount ? ' is-syncing' : ''}`}
                             aria-label={isDayPending ? t('同步中') : undefined}
                           >
-                            {isDayPending ? '…' : isDaySyncingCount ? t('{0}+ 部', [dayCount]) : t('{0} 部', [dayCount])}
+                            {isDayPending ? '…' : showPlusCount ? t('{0}+ 部', [dayCount]) : t('{0} 部', [dayCount])}
                           </span>
                         </button>
                       );

@@ -66,16 +66,16 @@ const RANK_CELL_ID = '7470092475068071998';
 const CACHE_TTL_MS = 120 * 1000;
 const CALENDAR_SESSION_TTL_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15000;
-const CALENDAR_LIST_TIMEOUT_MS = 35000;
+const CALENDAR_LIST_TIMEOUT_MS = 45000;
 const CALENDAR_DETAIL_TIMEOUT_MS = 20000;
 const MAX_CALENDAR_ROUNDS = 6;
 const SUBSCRIBE_FUTURE_PAGE_SIZE = 24;
-const SUBSCRIBE_FUTURE_INITIAL_PAGES = 20;
-const SUBSCRIBE_TODAY_INITIAL_PAGES = 22;
-const SUBSCRIBE_PAST_INITIAL_PAGES = 18;
+const SUBSCRIBE_FUTURE_INITIAL_PAGES = 60;
+const SUBSCRIBE_TODAY_INITIAL_PAGES = 60;
+const SUBSCRIBE_PAST_INITIAL_PAGES = 60;
 const SUBSCRIBE_BURST_PAGES = 10;
 const SUBSCRIBE_PARALLEL_BATCH = 6;
-const MAX_SUBSCRIBE_DATE_PAGES = 45;
+const MAX_SUBSCRIBE_DATE_PAGES = 60;
 const MULTI_DETAIL_BATCH_SIZE = 80;
 const MULTI_DETAIL_CONCURRENCY = 8;
 const MAX_SESSIONS = 24;
@@ -2110,6 +2110,7 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
     let totalAdded = 0;
     const todayKey = session.todayKey || '';
     const isFutureDate = Boolean(todayKey && dk > todayKey);
+    const isTodayDate = Boolean(todayKey && dk === todayKey);
 
     // 若尚未加载第 1 页，先拉第 1 页以获取初始 sessionId / nextOffset / hasMore
     if (!bucket.loaded) {
@@ -2137,6 +2138,48 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
       bucket.cursor.hasMore = false;
       return { ok: true, fetchedPages, added: totalAdded };
     }
+
+    // 今日日期（=== todayKey）前 1-2 页为已上线剧集（subscribeOffset === null），上游按会话状态分页，
+    // 须先串行推进直到进入待上线区（subscribeOffset !== null），之后待上线区同样支持无重复并行 24 步长拉取。
+    if (parallelFuture && isTodayDate && bucket.cursor.subscribeOffset === null) {
+      while (
+        fetchedPages < targetPages
+        && bucket.cursor.hasMore
+        && bucket.cursor.subscribeOffset === null
+        && (bucket.pagesLoaded || 0) < MAX_SUBSCRIBE_DATE_PAGES
+        && Date.now() < deadline - 400
+      ) {
+        let pageData;
+        try {
+          pageData = await fetchSubscribeCalendarPage({
+            offset: bucket.cursor.nextOffset,
+            subscribeOffset: bucket.cursor.subscribeOffset,
+            sessionId: bucket.cursor.sessionId,
+            targetDate: dk,
+            deadline,
+            identityRequest,
+            accountRequest,
+            accountReadJson,
+            calendarRequest,
+          });
+        } catch (error) {
+          if (fetchedPages === 0) throw error;
+          return { ok: true, fetchedPages, added: totalAdded };
+        }
+        const added = applySubscribePageToBucket(session, dk, pageData);
+        totalAdded += added;
+        fetchedPages += 1;
+        if (added === 0) {
+          bucket.cursor.hasMore = false;
+          return { ok: true, fetchedPages, added: totalAdded };
+        }
+      }
+      if (!bucket.cursor.hasMore || fetchedPages >= targetPages || (bucket.pagesLoaded || 0) >= MAX_SUBSCRIBE_DATE_PAGES) {
+        if ((bucket.pagesLoaded || 0) >= MAX_SUBSCRIBE_DATE_PAGES) bucket.cursor.hasMore = false;
+        return { ok: true, fetchedPages, added: totalAdded };
+      }
+    }
+
     const remainingPages = Math.min(
       targetPages - fetchedPages,
       Math.max(0, MAX_SUBSCRIBE_DATE_PAGES - (bucket.pagesLoaded || 0)),
@@ -2145,14 +2188,14 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
       return { ok: true, fetchedPages, added: totalAdded };
     }
 
-    // 未来日期（> todayKey）在 V5 74532 下支持无重复并行 offset（步长 24）；
-    // 若并行页出现异常或重复率 >= 50%，自动平滑回退到串行 session_id 翻页。
+    // 未来日期（> todayKey）及今日进入 subscribe_offset 后的待上线段在 V5 74532 下均支持无重复并行 offset（步长 24）；
+    // 历史日期（< todayKey）上游为会话状态分页，保持串行。
+    // 若并行页出现异常、步长偏移或重复率 >= 50%，自动平滑回退到串行 session_id 翻页。
     const canParallel = Boolean(
       parallelFuture
-      && isFutureDate
       && remainingPages > 1
-      && bucket.cursor.subscribeOffset === null
-      && bucket.cursor.nextOffset > 0,
+      && bucket.cursor.nextOffset > 0
+      && (isFutureDate || (isTodayDate && bucket.cursor.subscribeOffset !== null)),
     );
 
     if (canParallel) {
@@ -2162,11 +2205,12 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
       while (pagesLeft > 0 && bucket.cursor.hasMore && Date.now() < deadline - 400) {
         const waveSize = Math.min(SUBSCRIBE_PARALLEL_BATCH, pagesLeft);
         const baseOffset = bucket.cursor.nextOffset;
+        const baseSubOffset = bucket.cursor.subscribeOffset;
         const baseSessionId = bucket.cursor.sessionId || '';
         const settled = await Promise.allSettled(
           Array.from({ length: waveSize }, (_, idx) => fetchSubscribeCalendarPage({
             offset: baseOffset + idx * step,
-            subscribeOffset: null,
+            subscribeOffset: baseSubOffset !== null ? baseSubOffset + idx * step : null,
             sessionId: baseSessionId,
             targetDate: dk,
             deadline,
@@ -2190,6 +2234,8 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
             needsSerialFallback = true;
             break;
           }
+          const reqOffset = baseOffset + i * step;
+          const reqSubOffset = baseSubOffset !== null ? baseSubOffset + i * step : null;
           const added = applySubscribePageToBucket(session, dk, pageData);
           totalAdded += added;
           fetchedPages += 1;
@@ -2197,6 +2243,16 @@ async function loadSubscribeCalendarDateBurst(session, dk, {
           if (!bucket.cursor.hasMore || added === 0) {
             bucket.cursor.hasMore = false;
             return { ok: true, fetchedPages, added: totalAdded };
+          }
+          if (
+            i < settled.length - 1
+            && (
+              pageData.nextOffset !== reqOffset + step
+              || (reqSubOffset !== null && pageData.subscribeOffset !== reqSubOffset + step)
+            )
+          ) {
+            needsSerialFallback = true;
+            break;
           }
         }
         if (needsSerialFallback) break;

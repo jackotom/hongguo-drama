@@ -2182,3 +2182,143 @@ test('fetchNewDramaCalendar loadMore keeps session alive beyond 2 minutes and no
   assert.equal(landpageCalls, landBefore, 'exhausted targetDateKey must not fall through to global landpage loadMore');
   assert.equal(noop.days.find(d => d.dateKey === '2027-01-03')?.count, 2);
 });
+
+test('fetchNewDramaCalendar initial sync exhausts >22-page today (online + parallel subscribe_offset waves) and >20-page future dates so scroll-to-bottom never jumps counts (#317)', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2027-01-02T04:00:00Z');
+  const todayUpcomingTotal = 600; // 25 pages of 24 after 2 online/transition pages (27 pages total > old 22-page cap)
+  const tomorrowTotal = 600; // 25 pages of 24 (> old 20-page cap)
+  const todaySubOffsetsSeen = [];
+  let maxTodayConcurrency = 0;
+  let activeTodayCalls = 0;
+
+  const makeSubItems = (prefix, start, count, isOnline, tsMs) => Array.from({ length: count }, (_, idx) => {
+    const id = `${prefix}${String(start + idx).padStart(10, '0')}`;
+    return {
+      is_online: isOnline,
+      item_id: isOnline ? '0' : id,
+      subscribe_data: {
+        series_id: id,
+        title: `剧集${prefix}-${start + idx}`,
+        episode_cnt: isOnline ? 40 : 0,
+        content_type: isOnline ? '1' : '1007',
+      },
+      schedule_publish_time: Math.floor(tsMs / 1000),
+    };
+  });
+
+  const calendarRequest = async (_signed, _deadline, params) => {
+    const dk = params.target_date || '20270102';
+    const offset = Number(params.offset) || 0;
+    const subOff = params.subscribe_offset !== undefined ? Number(params.subscribe_offset) : null;
+
+    if (dk === '20270102') {
+      activeTodayCalls += 1;
+      maxTodayConcurrency = Math.max(maxTodayConcurrency, activeTodayCalls);
+      await new Promise(r => setTimeout(r, 2));
+      activeTodayCalls -= 1;
+
+      if (offset === 0 && subOff === null) {
+        return {
+          code: 0,
+          data: {
+            calendar_schema: { date_list: ['20270102', '20270103'], default_date: '20270102', current_date: '20270102' },
+            session_id: 'sess-today',
+            has_more: true,
+            next_offset: 15,
+            subscribe_items: makeSubItems('8010000', 0, 15, true, Date.parse('2027-01-02T01:00:00Z')),
+          },
+        };
+      }
+      if (offset === 15 && subOff === null) {
+        // Transition page: finishes online items (5) + first 24 upcoming items, switches to subscribe_offset=23
+        return {
+          code: 0,
+          data: {
+            session_id: 'sess-today',
+            has_more: true,
+            next_offset: 24,
+            calendar_loc_info: { subscribe_offset: 23, down_has_more: true },
+            subscribe_items: [
+              ...makeSubItems('8010000', 15, 5, true, Date.parse('2027-01-02T01:30:00Z')),
+              ...makeSubItems('8020000', 0, 24, false, Date.parse('2027-01-02T06:00:00Z')),
+            ],
+          },
+        };
+      }
+      todaySubOffsetsSeen.push({ offset, subOff });
+      const remaining = Math.max(0, todayUpcomingTotal - offset);
+      const chunk = Math.min(24, remaining);
+      const nextOffset = offset + chunk;
+      const nextSub = subOff + chunk;
+      const hasMore = nextOffset < todayUpcomingTotal;
+      return {
+        code: 0,
+        data: {
+          session_id: 'sess-today',
+          has_more: false,
+          next_offset: nextOffset,
+          calendar_loc_info: { subscribe_offset: nextSub, down_has_more: hasMore },
+          subscribe_items: makeSubItems('8020000', offset, chunk, false, Date.parse('2027-01-02T06:00:00Z')),
+        },
+      };
+    }
+
+    if (dk === '20270103') {
+      const remaining = Math.max(0, tomorrowTotal - offset);
+      const chunk = Math.min(24, remaining);
+      const nextOffset = offset + chunk;
+      const hasMore = nextOffset < tomorrowTotal;
+      return {
+        code: 0,
+        data: {
+          session_id: 'sess-tom',
+          has_more: hasMore,
+          next_offset: nextOffset,
+          calendar_loc_info: { down_has_more: hasMore },
+          subscribe_items: makeSubItems('8030000', offset, chunk, false, Date.parse('2027-01-03T06:00:00Z')),
+        },
+      };
+    }
+
+    return { code: 0, data: { has_more: false, next_offset: 0, subscribe_items: [] } };
+  };
+
+  // Pass explicit 60-page initial budget (matching live default) to verify full EOF & parallel today waves
+  const cal = await fetchNewDramaCalendar({
+    now,
+    subscribeInitialPages: 60,
+    identityRequest: mockIdentity,
+    request: async () => ({ code: 0, data: { has_more: false, video_data: [] } }),
+    calendarRequest,
+    multiDetailLoader: async () => new Map(),
+    ssrRequest: async () => ({ status: 404, data: '' }),
+  });
+
+  const today = cal.days.find(d => d.dateKey === '2027-01-02');
+  const tomorrow = cal.days.find(d => d.dateKey === '2027-01-03');
+  assert.equal(today?.count, 20 + todayUpcomingTotal, 'today must load all online + upcoming pages without cutting off at 22 pages');
+  assert.equal(today?.hasMore, false, 'today must be fully exhausted on initial sync');
+  assert.equal(tomorrow?.count, tomorrowTotal, 'tomorrow must load all 25 pages without cutting off at 20 pages');
+  assert.equal(tomorrow?.hasMore, false, 'tomorrow must be fully exhausted on initial sync');
+  assert.ok(maxTodayConcurrency >= 2, `today subscribe_offset tail must parallelize waves (maxConcurrency=${maxTodayConcurrency})`);
+  assert.ok(todaySubOffsetsSeen.some(p => p.offset === 48 && p.subOff === 47), 'parallel wave must advance both offset and subscribe_offset by 24');
+
+  // Subsequent scroll-to-bottom loadMore must be a pure no-op with stable count
+  const afterScrollToday = await fetchNewDramaCalendar({
+    now,
+    loadMore: true,
+    targetDateKey: '2027-01-02',
+    identityRequest: mockIdentity,
+    request: async () => ({ code: 0, data: { has_more: false, video_data: [] } }),
+    calendarRequest: async () => { throw new Error('must not request network after EOF'); },
+    multiDetailLoader: async () => new Map(),
+  });
+  assert.equal(afterScrollToday.days.find(d => d.dateKey === '2027-01-02')?.count, 20 + todayUpcomingTotal);
+  assert.equal(afterScrollToday.days.find(d => d.dateKey === '2027-01-02')?.hasMore, false);
+});
