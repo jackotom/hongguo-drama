@@ -2889,6 +2889,36 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       assert.equal(playbackScrolls[0].behavior, 'smooth');
       assert.equal(playbackScrolls[0].block, 'start');
     } finally { ui.unmount(); }
+
+    // Regression for cross-page rAF race: Settings previously visited (settings !== null), left (active: false),
+    // then re-entered with active: true + moduleCenterFocus: 1 where refreshSettings() replaces settings object before rAF fires
+    const raceScrolls = [];
+    let settingsFetchCount = 0;
+    const raceUi = await mount('Settings', {
+      getSettings: async () => {
+        settingsFetchCount += 1;
+        return { disabled_modules: [], module_preset: 'full', cache_next_episode: true, _rev: settingsFetchCount };
+      },
+      getCacheStatus: async () => ({ success: true, totalBytes: 0, totalFiles: 0, categories: [] }),
+    }, { active: true, moduleCenterFocus: 0, playbackSettingsFocus: 0 });
+    try {
+      await raceUi.flush();
+      assert.equal(settingsFetchCount, 1);
+      // Leave Settings page (active -> false) while keeping mounted settings state
+      raceUi.setProps({ active: false, moduleCenterFocus: 0, playbackSettingsFocus: 0 });
+      await raceUi.flush();
+      const raceCard = raceUi.find(n => n.type === 'section' && n.props?.id === 'module-center-card');
+      assert.ok(raceCard);
+      raceCard.props.ref.current = { scrollIntoView: (opts) => raceScrolls.push(opts) };
+
+      // Re-enter Settings via sidebar Module Center button: flush microtasks FIRST so refreshSettings() replaces settings object before rAF fires
+      raceUi.setProps({ active: true, moduleCenterFocus: 1, playbackSettingsFocus: 0 });
+      await raceUi.flush();
+      assert.equal(settingsFetchCount, 2, 're-entering Settings must have replaced settings object via refreshSettings');
+      raceUi.advanceTimers(16);
+      await raceUi.flush();
+      assert.equal(raceScrolls.length, 1, 'refreshSettings replacing settings object before rAF must NOT swallow scrollIntoView');
+    } finally { raceUi.unmount(); }
   });
 
   process.exitCode = failures ? 1 : 0;

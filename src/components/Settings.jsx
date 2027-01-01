@@ -329,22 +329,29 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     clearTimeout(moduleCenterHighlightTimer.current);
   }, []);
 
+  const hasSettings = Boolean(settings);
+
   useEffect(() => {
-    if (!active || !settings || !playbackSettingsFocus || playbackSettingsFocus === handledPlaybackFocus.current) return undefined;
-    handledPlaybackFocus.current = playbackSettingsFocus;
-    const raf = requestAnimationFrame(() => {
+    if (!active || !hasSettings || !playbackSettingsFocus || playbackSettingsFocus === handledPlaybackFocus.current) return undefined;
+    const triggerScroll = () => {
+      handledPlaybackFocus.current = playbackSettingsFocus;
       playbackCardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       setPlaybackHighlighted(true);
       clearTimeout(playbackHighlightTimer.current);
       playbackHighlightTimer.current = setTimeout(() => setPlaybackHighlighted(false), 1600);
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [active, settings, playbackSettingsFocus]);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const raf = requestAnimationFrame(triggerScroll);
+      return () => cancelAnimationFrame(raf);
+    }
+    triggerScroll();
+    return undefined;
+  }, [active, hasSettings, playbackSettingsFocus]);
 
   useEffect(() => {
-    if (!active || !settings || !moduleCenterFocus || moduleCenterFocus === handledModuleCenterFocus.current) return undefined;
-    handledModuleCenterFocus.current = moduleCenterFocus;
+    if (!active || !hasSettings || !moduleCenterFocus || moduleCenterFocus === handledModuleCenterFocus.current) return undefined;
     const triggerScroll = () => {
+      handledModuleCenterFocus.current = moduleCenterFocus;
       moduleCenterCardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       setModuleCenterHighlighted(true);
       clearTimeout(moduleCenterHighlightTimer.current);
@@ -356,7 +363,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     }
     triggerScroll();
     return undefined;
-  }, [active, settings, moduleCenterFocus]);
+  }, [active, hasSettings, moduleCenterFocus]);
 
   useEffect(() => {
     if (!active) {
