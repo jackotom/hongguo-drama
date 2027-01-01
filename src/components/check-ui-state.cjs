@@ -2345,13 +2345,15 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
         const out = [];
         const walk = n => {
           if (!n || typeof n !== 'object') return;
-          if (n.type === 'li' && n.props?.className === 'official-favorite-item') out.push(n);
+          if (n.type === 'li' && n.props?.className === 'account-drama-card') out.push(n);
           n.children?.forEach(walk);
         };
         walk(panel());
         return out.length;
       };
-      assert.equal(countRows(), 20, 'My Follows initially renders 20 rows');
+      const gridNode = ui.nodes().find(n => n.type === 'ul' && n.props?.className === 'account-drama-grid');
+      assert.ok(gridNode, 'My Follows must render inside responsive .account-drama-grid');
+      assert.equal(countRows(), 20, 'My Follows initially renders 20 cards');
       assert.ok(ui.text().includes('追更短剧1'));
       assert.ok(!ui.text().includes('追更短剧25'));
 
@@ -2364,7 +2366,7 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       assert.ok(ui.text().includes('追更短剧25'));
 
       // 播放第一条
-      const openBtn = ui.nodes().find(n => n.type === 'button' && n.props?.className === 'official-favorite-open');
+      const openBtn = ui.nodes().find(n => n.type === 'button' && n.props?.className === 'account-drama-card-open');
       await openBtn.props.onClick();
       await ui.flush();
       assert.equal(played[0], currentFollows[0].series_id);
@@ -2383,6 +2385,87 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       await ui.flush();
       assert.equal(countRows(), 24);
       assert.ok(ui.text().includes('已取消追更《追更短剧1》'));
+    } finally { ui.unmount(); }
+  });
+
+  await test('AccountManagement My Reservations tab uses responsive 4-column card grid for both upcoming and online views', async () => {
+    const css = fs.readFileSync(path.join(__dirname, 'AccountManagement.css'), 'utf8');
+    assert.match(css, /\.account-drama-grid[\s\S]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /@container\s+account-workspace\s+\(min-width:\s*960px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    const upcoming = Array.from({ length: 4 }, (_, i) => ({
+      series_id: `870000000000000000${i + 1}`,
+      reservationId: `res-u-${i + 1}`,
+      series_title: `待上线预约剧${i + 1}`,
+      cover: '',
+      intro: `待上线简介${i + 1}`,
+      note: '预计明日上线',
+      publishAt: 1799000000000,
+    }));
+    const online = Array.from({ length: 8 }, (_, i) => ({
+      series_id: `880000000000000000${i + 1}`,
+      reservationId: `res-o-${i + 1}`,
+      series_title: `已上线预约剧${i + 1}`,
+      cover: '',
+      intro: `已上线简介${i + 1}`,
+      total: 60 + i,
+      publishAt: 1798700000000,
+    }));
+    const played = [];
+    const deleted = [];
+    const ui = await mount('AccountManagement', {
+      getAccountStatus: async () => ({ success: true, signedIn: true, account: { id: '42', nickname: '测试账号' } }),
+      getAccountHistory: async () => ({ success: true, signedIn: true, results: [] }),
+      getAccountReservations: async ({ online: isOnline }) => ({
+        success: true, signedIn: true, items: isOnline ? [...online] : [...upcoming], hasMore: false, nextOffset: isOnline ? online.length : upcoming.length, onlineTotal: online.length,
+      }),
+      deleteAccountReservations: async ids => {
+        deleted.push(ids);
+        return { success: true };
+      },
+      setSeriesReservation: async payload => {
+        deleted.push(payload);
+        return { success: true };
+      },
+      playAccountFavorite: async id => {
+        played.push(id);
+        return { success: true };
+      },
+    });
+    try {
+      await ui.flush();
+      ui.button('我的预约').props.onClick();
+      await ui.flush();
+      const panel = () => ui.find(n => n.props?.id === 'account-reservations-panel');
+      const cardsInPanel = () => {
+        const out = [];
+        const walk = n => {
+          if (!n || typeof n !== 'object') return;
+          if (n.type === 'li' && n.props?.className === 'account-drama-card') out.push(n);
+          n.children?.forEach(walk);
+        };
+        walk(panel());
+        return out;
+      };
+      assert.equal(cardsInPanel().length, 4, 'upcoming view renders 4 cards');
+
+      // 切换到已上线视图
+      ui.button('已上线').props.onClick();
+      await ui.flush();
+      assert.equal(cardsInPanel().length, 8, 'online view renders 8 cards');
+
+      // 已上线卡片可一键播放与删除记录
+      const playBtn = ui.nodes().find(n => n.type === 'button' && n.props?.className?.includes('account-drama-btn-play'));
+      assert.ok(playBtn, 'online reservation card must render compact Play button');
+      await playBtn.props.onClick();
+      await ui.flush();
+      assert.equal(played[0], online[0].series_id);
+
+      const delBtn = ui.nodes().find(n => n.type === 'button' && n.children?.join('').includes('删除记录'));
+      assert.ok(delBtn);
+      await delBtn.props.onClick();
+      await ui.flush();
+      assert.deepEqual([...deleted[0]], [online[0].reservationId]);
+      assert.equal(cardsInPanel().length, 7);
     } finally { ui.unmount(); }
   });
 

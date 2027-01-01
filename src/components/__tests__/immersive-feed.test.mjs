@@ -352,3 +352,158 @@ test('locking current series in ImmersiveFeed blocks onImmersiveEpisodeEnded fro
   assert.equal(playCalls.length, 2, 'unlocked series advances to the next drama on episode end');
   cleanups.forEach(fn => fn?.());
 });
+
+test('ImmersiveFeed switches seasons in place, blocks upcoming seasons, preserves series lock, and aborts stale season switches on tab change', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const { fileURLToPath } = await import('node:url');
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { transformSync } = require('esbuild');
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const componentPath = path.join(dir, '../ImmersiveFeed.jsx');
+  const code = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
+
+  const slots = [];
+  const effects = [];
+  const cleanups = [];
+  let cursor = 0;
+  let tree = null;
+  const changed = (old, deps) => !old || deps.some((value, i) => !Object.is(value, old[i]));
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    useState: initial => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+      return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+    },
+    useRef: initial => { const i = cursor++; return slots[i] ||= { current: initial }; },
+    useMemo: (fn, deps) => { const i = cursor++; if (!slots[i] || changed(slots[i].deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
+    useCallback: (fn, deps) => react.useMemo(() => fn, deps),
+    useEffect: (fn, deps) => { const i = cursor++; if (changed(slots[i], deps)) { slots[i] = deps; effects.push(() => { cleanups[i]?.(); cleanups[i] = fn(); }); } },
+  };
+
+  let playerProps = null;
+  const PlayerStub = () => null;
+  const playCalls = [];
+  const storage = new Map();
+  const windowStub = {
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    addEventListener() {},
+    removeEventListener() {},
+    electronAPI: {
+      browseList: async () => ({
+        success: true,
+        hasMore: false,
+        results: [
+          { series_id: '300003', series_title: '测试系列第三季', episode_count: 60 },
+          { series_id: '300099', series_title: '下一部剧', episode_count: 40 },
+        ],
+      }),
+      getPublicDetails: async () => ({ success: true, reviews: { items: [], total: 0 } }),
+    },
+  };
+  const iconStub = new Proxy({}, { get: () => () => null });
+  const libraryItems = [{ id: '900001', title: '关注剧', favorite: true }];
+  let deferredSeasonResolve = null;
+  const mod = { exports: {} };
+  vm.runInNewContext(code, {
+    module: mod,
+    exports: mod.exports,
+    require: id => {
+      if (id === 'react') return react;
+      if (id === '../i18n') return { getLanguage: () => 'zh-CN', t: (value, args) => Array.isArray(args) ? value.replace(/\{(\d+)\}/g, (_, idx) => args[idx] ?? '') : value, useLanguage() {} };
+      if (id === './Player') return { __esModule: true, default: PlayerStub };
+      if (id === './useMediaSources') return { __esModule: true, default: () => ({ revision: 1 }) };
+      if (id === '../localLibrary') return { readLocalLibrary: () => ({ items: libraryItems }), saveLocalSeries: () => ({ items: libraryItems }), subscribeLocalLibrary: () => () => {} };
+      if (id === './feedCache.mjs') return { feedCacheKey: (...parts) => parts.join(':'), readFeedCache: () => null, writeFeedCache() {} };
+      if (id === './randomDramaModel.mjs') return {
+        waitForRequest: promise => promise,
+        playRecommendedDrama: (_api, item, { signal }) => {
+          playCalls.push({ id: item.series_id, signal });
+          if (item.series_id === '300002') {
+            return new Promise((resolve, reject) => {
+              deferredSeasonResolve = () => resolve({ seriesId: '300002', vidIndex: 1, resume: false });
+              signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+            });
+          }
+          return Promise.resolve({ seriesId: item.series_id, vidIndex: 1, resume: false });
+        },
+      };
+      if (id === './immersiveFeedModel.mjs') return {
+        filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex: () => 0, selectFeedBatch: list => list, stepFeedIndex, wheelFeedAction,
+      };
+      if (id === './tasteFilter.mjs') return { applyTasteFilter };
+      if (id === '../shortcuts') return shortcuts;
+      if (id === './icons') return iconStub;
+      if (id === './ImmersiveFeed.css') return {};
+      return {};
+    },
+    window: windowStub,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    console,
+  });
+
+  const ImmersiveFeed = mod.exports.default;
+  const targets = [];
+  const findAll = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (predicate(node)) out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach(child => findAll(child, predicate, out));
+    return out;
+  };
+  const textOf = node => (typeof node === 'string' || typeof node === 'number' ? String(node) : (node?.children || []).map(textOf).join(''));
+  const render = () => {
+    cursor = 0;
+    tree = ImmersiveFeed({ active: true, target: targets.at(-1) || null, onTargetChange: value => targets.push(value) });
+    playerProps = findAll(tree, n => n.type === PlayerStub)[0]?.props || null;
+    effects.splice(0).forEach(fn => fn());
+  };
+  const flush = async () => { for (let i = 0; i < 6; i += 1) { await Promise.resolve(); render(); } };
+
+  render();
+  await flush();
+  assert.equal(targets.at(-1)?.seriesId, '300003');
+  assert.ok(typeof playerProps?.onSelectSeason === 'function', 'Player must receive onSelectSeason');
+
+  // 开启锁定本剧，验证切季后锁定态保持
+  playerProps.onToggleSeriesLock();
+  await flush();
+  assert.equal(playerProps.seriesLocked, true);
+
+  // 点击未上线预告季：不发播放请求，给出提示
+  const beforeUpcoming = playCalls.length;
+  await playerProps.onSelectSeason({ series_id: '300004', series_title: '测试系列第四季', upcoming: true });
+  await flush();
+  assert.equal(playCalls.length, beforeUpcoming, 'upcoming season must not trigger playback');
+  assert.match(textOf(tree), /尚未上线/);
+
+  // 从第三季一键切回第一季：原地替换槽位、不退出播放、更新标题与 target、保留锁定态
+  await playerProps.onSelectSeason({ series_id: '300001', series_title: '测试系列第一季', episode_count: 50 });
+  await flush();
+  assert.equal(targets.at(-1)?.seriesId, '300001');
+  assert.ok(playerProps, 'player must stay mounted after switching season');
+  assert.equal(playerProps.seriesLocked, true, 'series lock state must be preserved across season switch');
+  assert.match(textOf(tree), /测试系列第一季/);
+  assert.match(textOf(tree), /第 1 \/ 2 部/, 'season switch should replace current slot in place');
+
+  // 切季请求未完成时切换 Tab，必须 abort 旧切季请求且不串写
+  const switchPromise = playerProps.onSelectSeason({ series_id: '300002', series_title: '测试系列第二季' });
+  await flush();
+  const inFlightSeason = playCalls.at(-1);
+  assert.equal(inFlightSeason.id, '300002');
+  assert.equal(inFlightSeason.signal.aborted, false);
+
+  const followTabBtn = findAll(tree, n => n.type === 'button' && textOf(n).includes('关注'))[0];
+  followTabBtn.props.onClick();
+  await flush();
+  assert.equal(inFlightSeason.signal.aborted, true, 'switching tabs must abort pending season switch');
+  deferredSeasonResolve?.();
+  await switchPromise;
+  await flush();
+  assert.equal(targets.at(-1)?.seriesId, '900001', 'stale season switch must never overwrite the newly selected tab drama');
+  cleanups.forEach(fn => fn?.());
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t, translateSeasonLabel, useLanguage } from '../i18n';
 import './SeasonSwitcher.css';
 
@@ -14,6 +14,7 @@ export default function SeasonSwitcher({
   switchingId = '',
   hintText = '共 {0} 季，点击直接切换',
   variant = 'card',
+  disableUpcoming = false,
   onSelectSeason,
   onBatchDownloadSeasons,
   onCancelBatchDownload,
@@ -28,8 +29,10 @@ export default function SeasonSwitcher({
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [rangeStart, setRangeStart] = useState(0);
   const [rangeEnd, setRangeEnd] = useState(0);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
+    const reqSeq = ++requestSeqRef.current;
     if (!active || !sid || !supported || !window.electronAPI?.findSeriesSequels) {
       setState({ seriesId: sid, items: [], loading: false });
       return;
@@ -48,12 +51,12 @@ export default function SeasonSwitcher({
     (async () => {
       try {
         const local = await window.electronAPI.findSeriesSequels(sid, { localOnly: true, direction: 'all' });
-        if (cancelled) return;
+        if (cancelled || requestSeqRef.current !== reqSeq) return;
         if (local?.success && Array.isArray(local.results) && local.results.length > 1) {
           setState({ seriesId: sid, items: local.results, loading: true });
         }
         const remote = await window.electronAPI.findSeriesSequels(sid, { direction: 'all' });
-        if (cancelled) return;
+        if (cancelled || requestSeqRef.current !== reqSeq) return;
         const merged = new Map();
         for (const item of [...(local?.results || []), ...(remote?.results || [])]) {
           if (item?.series_id) merged.set(String(item.series_id), { ...item, current: String(item.series_id) === sid });
@@ -61,12 +64,14 @@ export default function SeasonSwitcher({
         const list = [...merged.values()].sort(
           (a, b) => (Number(a.season) - Number(b.season)) || (a.current === b.current ? 0 : a.current ? -1 : 1)
         );
-        if (list.length > 1) {
+        if (list.length > 1 && list.some(item => String(item.series_id) === sid)) {
           for (const item of list) seasonCache.set(String(item.series_id), list);
         }
         setState({ seriesId: sid, items: list, loading: false });
       } catch {
-        if (!cancelled) setState(prev => (prev.seriesId === sid ? { ...prev, loading: false } : prev));
+        if (!cancelled && requestSeqRef.current === reqSeq) {
+          setState(prev => (prev.seriesId === sid ? { ...prev, loading: false } : prev));
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -128,8 +133,12 @@ export default function SeasonSwitcher({
   const selectedSeasons = downloadableItems.filter(item => selectedIds.has(String(item.series_id)));
 
   const isSection = variant === 'section';
+  const isPopover = variant === 'popover';
   return (
-    <section className={`season-switcher ${isSection ? 'season-switcher-section' : ''}`} aria-label={t("同系列多季切换")}>
+    <section
+      className={`season-switcher ${isSection ? 'season-switcher-section' : ''} ${isPopover ? 'season-switcher-popover' : ''}`}
+      aria-label={t("同系列多季切换")}
+    >
       {isSection ? (
         <div className="season-switcher-section-head">
           <div className="season-switcher-section-meta">
@@ -156,7 +165,7 @@ export default function SeasonSwitcher({
           <span className="season-switcher-title">{t("多季切换")}</span>
           <span className="season-switcher-count">{t(hintText, [state.items.length])}</span>
           {state.loading && <span className="season-switcher-loading">{t("补充查找中…")}</span>}
-          {canBatchDownload && (
+          {!isPopover && canBatchDownload && (
             <button
               type="button"
               className={`btn-chip season-batch-toggle ${batchOpen ? 'btn-chip-primary' : ''}`}
@@ -174,16 +183,26 @@ export default function SeasonSwitcher({
           const itemId = String(item.series_id);
           const isCurrent = itemId === sid;
           const isSwitching = String(switchingId) === itemId;
+          const isUpcomingDisabled = disableUpcoming && item.upcoming === true;
           const label = seasonLabelOf(item);
+          const tooltip = isUpcomingDisabled
+            ? (item.schedule_text
+              ? t('{0}（尚未上线 · {1}）', [item.series_title, item.schedule_text])
+              : t('{0}（尚未上线，暂不可播放）', [item.series_title]))
+            : item.series_title;
           return (
             <button
               key={itemId}
               type="button"
-              className={`season-pill ${isSection ? 'season-pill-btn' : ''} ${isCurrent ? 'active' : ''}`}
+              className={`season-pill ${isSection ? 'season-pill-btn' : ''} ${isPopover ? 'season-pill-popover' : ''} ${isCurrent ? 'active' : ''} ${isUpcomingDisabled ? 'is-upcoming-disabled' : ''}`}
               aria-current={isCurrent ? 'true' : undefined}
-              disabled={isCurrent || !!switchingId || batchDownloading}
-              title={item.series_title}
-              onClick={() => onSelectSeason?.(item)}
+              aria-disabled={isUpcomingDisabled ? 'true' : undefined}
+              disabled={isCurrent || isUpcomingDisabled || !!switchingId || batchDownloading}
+              title={tooltip}
+              onClick={() => {
+                if (isUpcomingDisabled) return;
+                onSelectSeason?.(item);
+              }}
             >
               <span>{label}</span>
               {item.upcoming && <span className="season-pill-upcoming">{t(item.preview_badge || '预告')}</span>}

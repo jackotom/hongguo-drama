@@ -618,5 +618,9 @@
   "{0}+ 部": "{0}+ dramas",
   "已加载 {0} 个日期 · 已就绪 {1}+ 部": "{0} dates loaded · {1}+ ready",
   "已加载 {0} 个日期": "{0} dates loaded",
-  "已同步最新排期，顶部新增 {0} 部剧集": "Schedule updated: {0} new titles added at top"
+  "已同步最新排期，顶部新增 {0} 部剧集": "Schedule updated: {0} new titles added at top",
+  "共 {0} 季": "{0} seasons",
+  "{0}（尚未上线，暂不可播放）": "{0} (Not released yet)",
+  "{0}（尚未上线 · {1}）": "{0} (Upcoming · {1})",
+  "已切换至《{0}》": "Switched to “{0}”"
 }

@@ -193,3 +193,77 @@
   border-radius: 8px;
   font-size: 13px;
 }
+.season-pill.is-upcoming-disabled:disabled {
+  opacity: .55;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+/* 播放器/沉浸刷剧选集弹窗内的紧凑多季切换区 */
+.season-switcher.season-switcher-popover {
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 0 0 10px;
+  border: 1px solid var(--popover-border-subtle, rgba(255, 255, 255, .12));
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .04);
+}
+.season-switcher-popover .season-switcher-header {
+  gap: 6px;
+  font-size: 11.5px;
+}
+.season-switcher-popover .season-switcher-title {
+  color: var(--popover-text, rgba(255, 255, 255, .94));
+}
+.season-switcher-popover .season-switcher-count,
+.season-switcher-popover .season-switcher-loading {
+  color: var(--popover-text-secondary, rgba(255, 255, 255, .64));
+  font-size: 11px;
+}
+.season-switcher-popover .season-switcher-list {
+  gap: 6px;
+  max-height: 76px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.player-controls .season-switcher-popover .season-pill.season-pill-popover {
+  min-width: auto;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--popover-border-control, rgba(255, 255, 255, .16));
+  border-radius: 999px;
+  background: var(--popover-surface, rgba(255, 255, 255, .08));
+  color: var(--popover-text, rgba(255, 255, 255, .92));
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.player-controls .season-switcher-popover .season-pill.season-pill-popover:hover:not(:disabled) {
+  background: var(--popover-surface-hover, rgba(255, 255, 255, .16));
+  border-color: rgba(255, 255, 255, .32);
+  color: #fff;
+}
+.player-controls .season-switcher-popover .season-pill.season-pill-popover.active {
+  background: #96343c;
+  border-color: #f0adb1;
+  color: #fff;
+  font-weight: 600;
+  cursor: default;
+}
+.player-controls .season-switcher-popover .season-pill.season-pill-popover.is-upcoming-disabled:disabled {
+  background: rgba(255, 255, 255, .03);
+  border-color: rgba(255, 255, 255, .14);
+  border-style: dashed;
+  color: var(--popover-text-muted, rgba(255, 255, 255, .48));
+  opacity: .72;
+  cursor: not-allowed;
+}
+.player-controls .season-switcher-popover .season-pill-upcoming {
+  background: rgba(245, 158, 11, .22);
+  color: #fbbf24;
+}
+.player-controls .season-switcher-popover .season-pill-state {
+  color: rgba(255, 255, 255, .75);
+}

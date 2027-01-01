@@ -4062,5 +4062,6 @@
   "正在同步该日排期…": "Đang đồng bộ lịch phát sóng ngày này…",
   "置顶查看": "Xem đầu trang",
   "回到顶部": "Về đầu trang",
-  "刷新排期失败，仍显示已缓存排期，请重试。": "Làm mới lịch phát sóng thất bại, vẫn hiển thị lịch đã lưu, hãy thử lại."
+  "刷新排期失败，仍显示已缓存排期，请重试。": "Làm mới lịch phát sóng thất bại, vẫn hiển thị lịch đã lưu, hãy thử lại.",
+  "该季尚未上线，暂不可播放": "Mùa này chưa phát hành nên tạm thời chưa thể phát"
 }

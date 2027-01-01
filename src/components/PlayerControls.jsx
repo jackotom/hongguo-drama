@@ -8,6 +8,7 @@ import { DanmakuSettings } from './CommentDanmaku';
 import { formatClock, formatQualityMeta, PICTURE_MODES, PICTURE_MODE_META, normalizePictureMode, nextPictureMode } from '../playerDisplay.mjs';
 import { ONLINE_QUALITY_OPTIONS, onlineQualityLabel } from './qualityModel.mjs';
 import { normalizeSeriesSkipSettings, SERIES_SKIP_SECONDS_MAX } from './playerHelpers.mjs';
+import SeasonSwitcher from './SeasonSwitcher';
 
 const formatTime = seconds => {
   const value = Math.max(0, Math.floor(seconds || 0));
@@ -49,7 +50,7 @@ function GroupSeek({ group, currentIndex, media, available, onGroupSeek }) {
   </div>;
 }
 
-export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, grouping, onGroupSeek, movieClip, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = false, mousePassthroughKey = 'CommandOrControl+Shift+T', onToggleMousePassthrough, portraitFitted = false, onFitPortraitWindow, onSaveScreenshot, onSendDanmaku }) {
+export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesId = '', seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onSelectSeason, switchingSeasonId = '', grouping, onGroupSeek, movieClip, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false, immersive = false, seriesLocked = false, onToggleSeriesLock, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = false, mousePassthroughKey = 'CommandOrControl+Shift+T', onToggleMousePassthrough, portraitFitted = false, onFitPortraitWindow, onSaveScreenshot, onSendDanmaku }) {
   useLanguage();
   const mobile = window.electronAPI?.platform === 'android';
   const [danmakuDraft, setDanmakuDraft] = useState('');
@@ -75,6 +76,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const episodeButtonRef = useRef(null);
   const qualityButtonRef = useRef(null);
   const [selectionHeight, setSelectionHeight] = useState(360);
+  const prevSeriesIdRef = useRef(String(seriesId || ''));
   const danmakuPanelRef = useRef(null);
   const danmakuButtonRef = useRef(null);
   const [danmakuHeight, setDanmakuHeight] = useState(300);
@@ -402,10 +404,19 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   }, [danmakuOpen, floating, stageRef]);
 
   useEffect(() => {
+    const nextSid = String(seriesId || '');
+    const prevSid = prevSeriesIdRef.current;
+    if (nextSid) prevSeriesIdRef.current = nextSid;
+    if (prevSid && nextSid && prevSid !== nextSid) {
+      setSelectionPanel(panel => (panel === 'episodes' ? null : panel));
+    }
+  }, [seriesId]);
+
+  useEffect(() => {
     if (!selectionPanel) return;
     const stageDocument = stageRef.current?.ownerDocument || document;
     const stageWindow = stageDocument.defaultView || window;
-    const selected = selectionRef.current?.querySelector('[aria-current="true"], [aria-pressed="true"]');
+    const selected = selectionRef.current?.querySelector('.player-episode-grid [aria-current="true"], [aria-current="true"], [aria-pressed="true"]');
     if (keyboardOpenRef.current) selected?.focus({ preventScroll: true });
     selected?.scrollIntoView({ block: 'nearest' });
     const measure = () => {
@@ -614,6 +625,20 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           </span>}
           {selectionPanel === 'episodes' && <div className="player-controls-popover player-episode-popover" role="dialog" aria-label={t("选集面板")} style={{ maxHeight: selectionHeight }}>
             <div className="player-popover-heading"><strong>{t("选集")}</strong><span>{t("第 {0} 集 / 共 {1} 集", [currentIndex, episodes.length])}</span></div>
+            {seriesId && typeof onSelectSeason === 'function' && (
+              <SeasonSwitcher
+                seriesId={seriesId}
+                active={selectionPanel === 'episodes'}
+                switchingId={switchingSeasonId}
+                variant="popover"
+                disableUpcoming
+                hintText="共 {0} 季"
+                onSelectSeason={season => {
+                  if (!season || season.upcoming) return;
+                  onSelectSeason(season);
+                }}
+              />
+            )}
             <div className="player-episode-grid">
               {grouping && grouping.groups.map(item => <button type="button" key={'group-' + item.number}
                 className="player-group-choice" aria-current={item === grouping.active ? 'true' : undefined}

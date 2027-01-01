@@ -4062,5 +4062,6 @@
   "正在同步该日排期…": "Syncing schedule for this date…",
   "置顶查看": "View at top",
   "回到顶部": "Back to top",
-  "刷新排期失败，仍显示已缓存排期，请重试。": "Failed to refresh schedule. Showing cached schedule; please retry."
+  "刷新排期失败，仍显示已缓存排期，请重试。": "Failed to refresh schedule. Showing cached schedule; please retry.",
+  "该季尚未上线，暂不可播放": "This season is not released yet and cannot be played"
 }

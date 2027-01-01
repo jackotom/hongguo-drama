@@ -86,7 +86,7 @@ function mountControls() {
       : name === '../playerDisplay.mjs' ? displayModule.exports
       : name === './qualityModel.mjs' ? qualityModel
       : name === './playerHelpers.mjs' ? { SERIES_SKIP_SECONDS_MAX: 600, normalizeSeriesSkipSettings: v => v }
-      : name === './VideoEnhancement' ? videoEnhancementStub : {},
+      : name === './VideoEnhancement' ? videoEnhancementStub : name === './SeasonSwitcher' ? { __esModule: true, default: () => null } : {},
   };
   context.exports = context.module.exports;
   vm.runInNewContext(source, context);

@@ -91,7 +91,7 @@ function sameMediaUrl(a, b) {
   try { return new URL(a).href === new URL(b).href; } catch { return false; }
 }
 
-function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
+function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded, onSelectSeason: externalSelectSeason, switchingSeasonId: externalSwitchingSeasonId = '' }) {
   useLanguage();
   const mobile = window.electronAPI.platform === 'android';
   const playbackGpu = usePlaybackGpuState();
@@ -2729,6 +2729,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
   const switchToSeason = async (target) => {
     const targetId = String(target?.series_id || '');
     if (!targetId || targetId === String(activeSeriesId || '') || switchingSeasonId) return;
+    if (target?.upcoming) {
+      showToast('该季尚未上线，暂不可播放');
+      return;
+    }
     setSwitchingSeasonId(targetId);
     try {
       let result = await window.electronAPI.playSeries({ seriesId: targetId, vidIndex: 1 });
@@ -3775,7 +3779,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           floatingPlayer.toggle();
         }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls && !pureWatchMode ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={!!nextForPlayback(currentIndex)} holdSpeedActive={holdSpeedVisible} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
           seriesSkip={seriesSkipSettings} onSeriesSkipChange={changeSeriesSkipSettings}
-          seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode} grouping={grouping} onGroupSeek={seekInGroup} movieClip={movieClip}
+          seriesId={activeSeriesId}
+          seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode}
+          onSelectSeason={externalSelectSeason || (!mobile ? switchToSeason : undefined)}
+          switchingSeasonId={externalSelectSeason ? externalSwitchingSeasonId : switchingSeasonId}
+          grouping={grouping} onGroupSeek={seekInGroup} movieClip={movieClip}
           episodesOpen={episodesOpen} onOpenEpisodes={mobile ? () => setEpisodesOpen(true) : undefined}
           onOpenDownloads={mobile ? () => onNavigate?.('manager') : undefined}
           cacheNext={cacheNext} autoNext={autoNext} autoDelete={autoDelete} playbackSettingsBusy={qualityLoading || playbackSettingSaving}
@@ -4038,6 +4046,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           switchingId={switchingSeasonId}
           hintText="共 {0} 季，点击直接切换播放"
           variant="section"
+          disableUpcoming
           onSelectSeason={switchToSeason}
           onBatchDownloadSeasons={!mobile && typeof window.electronAPI?.hongguoDownloadBatch === 'function' ? handleBatchDownloadSeasons : undefined}
           onCancelBatchDownload={handleCancelBatchDownloadSeasons}

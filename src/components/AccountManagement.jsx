@@ -1095,30 +1095,32 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : !follows.items.length ? <div className="account-history-empty">{t("还没有追更的短剧。")}</div>
             : !visibleFollows.length ? <div className="account-history-empty">{t("没有匹配的追更短剧。")}</div>
             : <>
-              <ul className="account-history-list">{visibleFollows.map(row => <li key={row.series_id} className="official-favorite-item">
-                <button type="button" className="official-favorite-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
-                  <span className="account-history-cover">
+              <ul className="account-drama-grid">{visibleFollows.map(row => <li key={row.series_id} className="account-drama-card">
+                <button type="button" className="account-drama-card-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                  <span className="account-drama-card-cover">
                     {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
                     <Play size={18} />
                   </span>
-                  <span className="account-history-copy">
-                    <strong>{row.series_title}</strong>
-                    <small>{[
-                      row.total ? t('共 {0} 集', [row.total]) : t('集数未知'),
-                      row.collectedAt ? t('追更时间：{0}', [new Date(row.collectedAt).toLocaleDateString(getLanguage())]) : '',
-                    ].filter(Boolean).join(' · ')}</small>
-                    {row.intro && <span className="official-favorite-intro">{row.intro}</span>}
+                  <span className="account-drama-card-body">
+                    <strong className="account-drama-card-title" title={row.series_title}>{row.series_title}</strong>
+                    <span className="account-drama-card-meta">
+                      <span className="account-drama-badge">{row.total ? t('共 {0} 集', [row.total]) : t('集数未知')}</span>
+                      {row.collectedAt ? <span className="account-drama-date" title={t('追更时间：{0}', [new Date(row.collectedAt).toLocaleDateString(getLanguage())])}>{new Date(row.collectedAt).toLocaleDateString(getLanguage())}</span> : null}
+                    </span>
+                    {row.intro && <span className="account-drama-card-intro" title={row.intro}>{row.intro}</span>}
                   </span>
-                  <span className="account-history-action"><Play size={14} />{t("播放")}</span>
                 </button>
-                <div className="official-favorite-actions">
-                  <button type="button" className="btn btn-outline btn-sm official-favorite-remove" disabled={busy || followBusyId === row.series_id} onClick={() => cancelFollow(row)}>
-                    {t(followBusyId === row.series_id ? '处理中…' : '取消追更')}
+                <div className="account-drama-card-actions">
+                  <button type="button" className="btn btn-sm account-drama-btn-play" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                    <Play size={13} />{t("播放")}
                   </button>
-                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                  <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={busy}
                     aria-label={t(`查看《${row.series_title}》详情`)}
                     onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '' })}>
                     {t("详情")}
+                  </button>
+                  <button type="button" className="btn btn-outline btn-sm account-drama-btn-danger" disabled={busy || followBusyId === row.series_id} onClick={() => cancelFollow(row)}>
+                    {t(followBusyId === row.series_id ? '处理中…' : '取消追更')}
                   </button>
                 </div>
               </li>)}</ul>
@@ -1179,30 +1181,54 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : reservations.loading && !reservations.items.length ? <div className="account-history-empty" role="status">{t("正在读取预约列表…")}</div>
             : !reservations.items.length ? <div className="account-history-empty">{t(reservations.online ? '暂无已上线的预约短剧。' : '暂无待上线的预约短剧。')}</div>
             : <>
-              <ul className="account-history-list">{reservations.items.map(row => <li key={row.series_id} className="official-favorite-item">
-                <button type="button" className="official-favorite-open" disabled={busy || !reservations.online} onClick={() => reservations.online && openCloudSeries(row.series_id)}>
-                  <span className="account-history-cover">
-                    {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
-                    <Play size={18} />
-                  </span>
-                  <span className="account-history-copy">
-                    <strong>{row.series_title}</strong>
-                    <small>{row.note || (row.publishAt ? t('预计上线：{0}', [new Date(row.publishAt).toLocaleDateString(getLanguage())]) : row.total ? t('共 {0} 集', [row.total]) : t('已预约'))}</small>
-                    {row.intro && <span className="official-favorite-intro">{row.intro}</span>}
-                  </span>
-                  {reservations.online && <span className="account-history-action"><Play size={14} />{t("播放")}</span>}
-                </button>
-                <div className="official-favorite-actions">
-                  <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => cancelReservation(row)}>
-                    {t(reservations.online ? '删除记录' : '取消预约')}
+              <ul className="account-drama-grid">{reservations.items.map(row => {
+                const statusNote = row.note || (row.publishAt
+                  ? t('预计上线：{0}', [new Date(row.publishAt).toLocaleDateString(getLanguage())])
+                  : row.total ? t('共 {0} 集', [row.total]) : t('已预约'));
+                const openDetail = () => setDetailSeries({
+                  series_id: row.series_id,
+                  series_title: row.series_title,
+                  cover: row.cover || '',
+                  description: row.intro || '',
+                  online: reservations.online,
+                  upcoming: !reservations.online,
+                  note: row.note || '',
+                  publishAt: row.publishAt || 0,
+                });
+                return <li key={row.series_id} className="account-drama-card">
+                  <button type="button" className={`account-drama-card-open ${reservations.online ? '' : 'is-upcoming'}`} disabled={busy} onClick={() => (reservations.online ? openCloudSeries(row.series_id) : openDetail())}>
+                    <span className="account-drama-card-cover">
+                      {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
+                      <Play size={18} />
+                    </span>
+                    <span className="account-drama-card-body">
+                      <strong className="account-drama-card-title" title={row.series_title}>{row.series_title}</strong>
+                      <span className="account-drama-card-meta">
+                        <span className={`account-drama-badge ${reservations.online ? 'is-online' : 'is-upcoming'}`}>
+                          {t(reservations.online ? '已上线' : '待上线')}
+                        </span>
+                        <span className="account-drama-date" title={statusNote}>{statusNote}</span>
+                      </span>
+                      {row.intro && <span className="account-drama-card-intro" title={row.intro}>{row.intro}</span>}
+                    </span>
                   </button>
-                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
-                    aria-label={t(`查看《${row.series_title}》详情`)}
-                    onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '', online: reservations.online, upcoming: !reservations.online, note: row.note || '', publishAt: row.publishAt || 0 })}>
-                    {t("详情")}
-                  </button>
-                </div>
-              </li>)}</ul>
+                  <div className="account-drama-card-actions">
+                    {reservations.online && (
+                      <button type="button" className="btn btn-sm account-drama-btn-play" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                        <Play size={13} />{t("播放")}
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={busy}
+                      aria-label={t(`查看《${row.series_title}》详情`)}
+                      onClick={openDetail}>
+                      {t("详情")}
+                    </button>
+                    <button type="button" className="btn btn-outline btn-sm account-drama-btn-danger" disabled={busy} onClick={() => cancelReservation(row)}>
+                      {t(reservations.online ? '删除记录' : '取消预约')}
+                    </button>
+                  </div>
+                </li>;
+              })}</ul>
               {reservations.hasMore && <div className="account-load-more">
                 <button type="button" className="btn btn-outline btn-sm" disabled={reservations.loading} onClick={() => loadReservations(reservations.online, true)}>{t(reservations.loading ? '加载中…' : '加载更多')}</button>
               </div>}

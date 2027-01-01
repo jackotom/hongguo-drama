@@ -80,7 +80,7 @@ const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/compon
       };
       return { intro: normalize(value?.intro), outro: normalize(value?.outro) };
     },
-  } : name === './VideoEnhancement' ? videoEnhancementStub : {} };
+  } : name === './VideoEnhancement' ? videoEnhancementStub : name === './SeasonSwitcher' ? { __esModule: true, default: () => null } : {} };
   context.exports = context.module.exports; vm.runInNewContext(source, context);
   const nodes = () => { const out = []; const visit = node => { if (!node || typeof node !== 'object') return; out.push(node); node.children?.forEach(visit); }; visit(tree); return out; };
   const find = label => nodes().find(node => node.props['aria-label'] === label);

@@ -111,6 +111,7 @@ function mountControls(initialProps = {}) {
       : name === './qualityModel.mjs' ? qualityModel
       : name === './playerHelpers.mjs' ? { SERIES_SKIP_SECONDS_MAX: 600, normalizeSeriesSkipSettings: v => v }
       : name === './VideoEnhancement' ? videoEnhancementStub
+      : name === './SeasonSwitcher' ? { __esModule: true, default: () => null }
       : name === './CommentDanmaku' ? { DanmakuSettings: () => null } : {},
   };
   context.exports = context.module.exports;

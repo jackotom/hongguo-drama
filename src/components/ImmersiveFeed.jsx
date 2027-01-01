@@ -118,6 +118,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [searchResults, setSearchResults] = useState([]);
   const [searchSearched, setSearchSearched] = useState(false);
   const [pinnedItem, setPinnedItem] = useState(null);
+  const [seasonOverride, setSeasonOverride] = useState(null);
+  const [switchingSeasonId, setSwitchingSeasonId] = useState('');
   const listController = useRef(null);
   const playController = useRef(null);
   const searchController = useRef(null);
@@ -146,7 +148,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const offset = ((guessSeed % items.length) + items.length) % items.length;
     return [...items.slice(offset), ...items.slice(0, offset)];
   }, [guessSeed, items, tab]);
-  const visibleItems = useMemo(() => {
+  const baseVisibleItems = useMemo(() => {
     const base = filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds);
     const filtered = tab === 'follow' ? base : applyTasteFilter(base, tastePrefs);
     if (pinnedItem && !filtered.some(item => item.series_id === pinnedItem.series_id)) {
@@ -154,6 +156,19 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     }
     return filtered;
   }, [followedItems, hiddenIds, orderedItems, pinnedItem, tab, tastePrefs]);
+  const visibleItems = useMemo(() => {
+    if (!seasonOverride?.item?.series_id) return baseVisibleItems;
+    if (baseVisibleItems.some(item => item.series_id === seasonOverride.item.series_id)) {
+      return baseVisibleItems;
+    }
+    const anchorIdx = baseVisibleItems.findIndex(item => item.series_id === seasonOverride.anchorId);
+    if (anchorIdx >= 0) {
+      const next = baseVisibleItems.slice();
+      next[anchorIdx] = seasonOverride.item;
+      return next;
+    }
+    return [seasonOverride.item, ...baseVisibleItems];
+  }, [baseVisibleItems, seasonOverride]);
   const currentIndex = playing ? visibleItems.findIndex(item => item.series_id === target?.seriesId) : -1;
   const selected = visibleItems[currentIndex >= 0 ? currentIndex : index] || null;
   const favorite = !!selected && library.items.some(item => item.id === selected.series_id && item.favorite);
@@ -256,6 +271,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     playController.current?.abort();
     switchLock.current = false;
     autoStartKey.current = '';
+    setSwitchingSeasonId('');
     setResolving(false);
     setPlaying(false);
     setPlaybackState(null);
@@ -297,6 +313,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       autoStartKey.current = '';
       playController.current?.abort();
       switchLock.current = false;
+      setSwitchingSeasonId('');
+      setSeasonOverride(null);
       setResolving(false);
       setPlaying(false);
       setPlaybackState(null);
@@ -373,6 +391,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     playController.current?.abort();
     const controller = new AbortController();
     playController.current = controller;
+    setSwitchingSeasonId('');
     setResolving(true);
     setError('');
     setCommentsOpen(false);
@@ -405,6 +424,69 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     autoStartKey.current = key;
     startItem(selected, index);
   }, [active, category, index, loading, playing, resolving, selected, startItem, tab]);
+
+  const switchToSeason = useCallback(async (seasonItem) => {
+    const targetId = String(seasonItem?.series_id || '').trim();
+    if (!targetId) return false;
+    if (seasonItem?.upcoming) {
+      setNotice(t('该季尚未上线，暂不可播放'));
+      return false;
+    }
+    if (selected && targetId === String(selected.series_id)) return false;
+    switchLock.current = true;
+    playController.current?.abort();
+    const controller = new AbortController();
+    playController.current = controller;
+    setSwitchingSeasonId(targetId);
+    setResolving(true);
+    setError('');
+    const nextItem = {
+      series_id: targetId,
+      series_title: String(seasonItem?.series_title || '').trim() || selected?.series_title || targetId,
+      cover: seasonItem?.cover || selected?.cover || '',
+      episode_count: Number(seasonItem?.episode_count || seasonItem?.total || 0) || 0,
+      ...(Array.isArray(seasonItem?.tags) ? { tags: seasonItem.tags } : {}),
+    };
+    try {
+      const playback = await playRecommendedDrama(window.electronAPI, nextItem, { signal: controller.signal, navigate: false });
+      controller.signal.throwIfAborted();
+      if (playController.current !== controller) return false;
+      const existingBaseIndex = baseVisibleItems.findIndex(item => item.series_id === targetId);
+      let nextIndex = index;
+      if (existingBaseIndex >= 0) {
+        setSeasonOverride(null);
+        nextIndex = existingBaseIndex;
+      } else if (pinnedItem && selected?.series_id === pinnedItem.series_id) {
+        setSeasonOverride(null);
+        setPinnedItem(nextItem);
+        nextIndex = 0;
+      } else {
+        const anchorId = seasonOverride?.item?.series_id === selected?.series_id
+          ? seasonOverride.anchorId
+          : String(selected?.series_id || '');
+        const anchorIndex = baseVisibleItems.findIndex(item => item.series_id === anchorId);
+        setSeasonOverride({ anchorId, item: nextItem });
+        nextIndex = anchorIndex >= 0 ? anchorIndex : 0;
+      }
+      onTargetChange?.(playback);
+      setIndex(nextIndex);
+      setPlaybackState({ currentIndex: playback.vidIndex, total: nextItem.episode_count || 0, episodeId: '' });
+      setPlaying(true);
+      setNotice(t('已切换至《{0}》', [nextItem.series_title]));
+      return true;
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(summarizeImmersiveError(cause?.message));
+      }
+      return false;
+    } finally {
+      if (playController.current === controller) {
+        setSwitchingSeasonId('');
+        setResolving(false);
+        switchLock.current = false;
+      }
+    }
+  }, [baseVisibleItems, index, onTargetChange, pinnedItem, seasonOverride, selected]);
 
   const moveBy = useCallback(async delta => {
     if (resolving || visibleItems.length < 2) return;
@@ -481,6 +563,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [index, resolving, revealChrome, startItem, visibleItems]);
   const refreshFeed = useCallback(() => {
     setPinnedItem(null);
+    setSeasonOverride(null);
+    setSwitchingSeasonId('');
     if (tab !== 'follow') {
       loadList(true);
       return;
@@ -582,6 +666,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const switchTab = next => {
     setSearchOpen(false);
     setPinnedItem(null);
+    setSeasonOverride(null);
+    setSwitchingSeasonId('');
     if (next === 'follow') {
       if (tab === 'follow') return;
       autoStartKey.current = '';
@@ -656,9 +742,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const playSearchResult = async item => {
     if (!item) return;
     setSearchOpen(false);
-    const existingIndex = visibleItems.findIndex(row => row.series_id === item.series_id);
+    setSeasonOverride(null);
+    const existingIndex = baseVisibleItems.findIndex(row => row.series_id === item.series_id);
     if (existingIndex >= 0) {
-      await startItem(visibleItems[existingIndex], existingIndex, { force: true });
+      await startItem(baseVisibleItems[existingIndex], existingIndex, { force: true });
       return;
     }
     setPinnedItem(item);
@@ -770,6 +857,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const nextIndex = Math.min(index, Math.max(0, nextItems.length - 1));
     const nextItem = nextItems[nextIndex];
     if (nextItem && playing && !await startItem(nextItem, nextIndex)) return;
+    if (seasonOverride?.item?.series_id === id || seasonOverride?.anchorId === id) {
+      setSeasonOverride(null);
+    }
     setHiddenIds(nextHidden);
     writeHiddenIds(nextHidden);
     window.electronAPI?.dislikeSeries?.(id, true).catch(() => {});
@@ -853,6 +943,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         episodesOpen={false} setEpisodesOpen={noop}
         episodeNavigatorRef={episodeNavigatorRef}
         seriesLocked={lockSeries} onToggleSeriesLock={toggleSeriesLock}
+        onSelectSeason={switchToSeason} switchingSeasonId={switchingSeasonId}
         onImmersiveEpisodeEnded={handleImmersiveEpisodeEnded}
         onNavigate={onNavigate} onPlaybackStateChange={setPlaybackState} onPlaybackPausedChange={handlePlaybackPausedChange}
         onPlaybackTransitionChange={handlePlaybackTransitionChange} onHoldSpeedChange={setHoldSpeedActive} />
