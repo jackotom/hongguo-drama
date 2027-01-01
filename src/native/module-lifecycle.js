@@ -192,6 +192,17 @@ function createModuleLifecycle({
       if (bossKey?.hidden) bossKey.restore?.();
     } catch (_) {}
     try { bossKey?.dispose?.(); } catch (_) {}
+    try {
+      if (desktopUx?.getPortraitFit?.()?.fitted) desktopUx.restorePortraitWindow?.();
+    } catch (_) {}
+    try {
+      const currentOpacity = desktopUx?.getOpacity?.()?.opacity;
+      if (currentOpacity !== undefined && currentOpacity !== 1) desktopUx.setOpacity?.(1);
+      else if (typeof desktopUx?.setOpacity === 'function' && currentOpacity === undefined) desktopUx.setOpacity(1);
+    } catch (_) {}
+    try {
+      if (desktopUx?.getMousePassthrough?.()?.enabled) desktopUx.setMousePassthrough?.(false);
+    } catch (_) {}
     try { desktopUx?.dispose?.(); } catch (_) {}
     const wasStarted = stealthDeskStarted;
     stealthDeskStarted = false;

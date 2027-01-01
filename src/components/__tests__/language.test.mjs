@@ -448,7 +448,20 @@ test('DIY module center, presets, account cards and #334 OpenCC S2T/T2S conversi
   assert.equal(translateTw('当前：{0} · 已开启 {1} / {2}', ['全功能預設', 17, 17]), '目前：全功能預設 · 已開啟 17 / 17');
   assert.doesNotMatch(translateVi('当前：{0} · 已开启 {1} / {2}', ['Mặc định', 17, 17]), /[\u4e00-\u9fff]/);
 
-  const { convertToTraditional, convertToSimplified } = await import('../../i18n/chineseConvert.mjs');
+  const {
+    convertToTraditional,
+    convertToSimplified,
+    ensureTraditionalConverter,
+    ensureSimplifiedConverter,
+    isTraditionalConverterReady,
+    isSimplifiedConverterReady,
+  } = await import('../../i18n/chineseConvert.mjs');
+  // Lazy loading: converters are NOT eagerly loaded before first zh-TW / explicit ensure
+  assert.equal(isTraditionalConverterReady(), false);
+  assert.equal(isSimplifiedConverterReady(), false);
+  await Promise.all([ensureTraditionalConverter(), ensureSimplifiedConverter()]);
+  assert.equal(isTraditionalConverterReady(), true);
+  assert.equal(isSimplifiedConverterReady(), true);
   assert.equal(convertToTraditional('七零携空间下乡，我的物资满仓传'), '七零攜空間下鄉，我的物資滿倉傳');
   assert.equal(convertToSimplified('七零攜空間下鄉，我的物資滿倉傳'), '七零携空间下乡，我的物资满仓传');
 });

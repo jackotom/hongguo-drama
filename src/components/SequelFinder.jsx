@@ -1,4 +1,5 @@
-import { t, useLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useEffect, useRef, useState } from 'react';
 
 export default function SequelFinder({ seriesId, active = true, timeoutMs = 25000 }) {
@@ -141,7 +142,7 @@ export default function SequelFinder({ seriesId, active = true, timeoutMs = 2500
         : (isPrev ? (atFirstSeason ? '当前已是第一季，没有上一季。' : '暂未找到上一季，可稍后再查。') : '暂未找到下一季，可稍后再查。'))}</p>}
       {!!results.length && <ul className="sequel-finder-list">{results.map(sequel => <li key={sequel.series_id}>
         <button type="button" className="btn btn-outline btn-sm" onClick={() => play(sequel)} disabled={!!opening}
-          aria-label={t(isPrev ? `播放可能的前作《${sequel.series_title}》` : `播放可能的续作《${sequel.series_title}》`)}>{sequel.series_title}{t(opening === sequel.series_id ? ' · 打开中…' : '')}</button>
+          aria-label={t(isPrev ? `播放可能的前作《${sequel.series_title}》` : `播放可能的续作《${sequel.series_title}》`)}>{tc(sequel.series_title)}{t(opening === sequel.series_id ? ' · 打开中…' : '')}</button>
       </li>)}</ul>}
     </div>}
   </section>;

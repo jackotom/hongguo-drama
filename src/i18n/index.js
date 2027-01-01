@@ -1,5 +1,11 @@
 import { createTranslator, formatMessage } from './translator.mjs';
-import { convertToTraditional, convertToSimplified } from './chineseConvert.mjs';
+import {
+  convertToTraditional,
+  convertToSimplified,
+  ensureTraditionalConverter,
+  ensureSimplifiedConverter,
+  onChineseConvertReady,
+} from './chineseConvert.mjs';
 import { useSyncExternalStore } from 'react';
 import english from './en.json';
 import templates from './templates.json';
@@ -14,7 +20,16 @@ const storage = () => window.localStorage;
 let preference;
 try { preference = readPreference(storage()); } catch { preference = 'system'; }
 let language = resolveLanguage(preference, locale);
+let convertVersion = 0;
 const listeners = new Set();
+onChineseConvertReady(() => {
+  convertVersion += 1;
+  for (const listener of listeners) listener();
+});
+if (language === 'zh-TW') {
+  void ensureTraditionalConverter();
+  void ensureSimplifiedConverter();
+}
 const translateEnglish = createTranslator(english, templates, { nested: true });
 const translateTraditionalChinese = createTranslator(traditionalChinese, templatesTraditionalChinese);
 const translateVietnamese = createTranslator(vietnamese, templatesVietnamese, { nested: true });
@@ -46,7 +61,7 @@ export function toSimplifiedSearch(value) {
 }
 
 /**
- * 本地剧名筛选匹配：同时支持简体原文与繁体输入匹配。
+ * 本地剧名筛选匹配：同时支持简体原文与繁体输入（以及原文含繁/异体字）双向匹配。
  */
 export function matchesDramaQuery(text, query) {
   const q = String(query || '').trim();
@@ -54,8 +69,12 @@ export function matchesDramaQuery(text, query) {
   const hay = String(text || '').toLowerCase();
   const qLower = q.toLowerCase();
   if (hay.includes(qLower)) return true;
-  const simplified = convertToSimplified(q).toLowerCase();
-  if (simplified && simplified !== qLower && hay.includes(simplified)) return true;
+  const simplifiedQuery = convertToSimplified(q).toLowerCase();
+  if (simplifiedQuery && simplifiedQuery !== qLower && hay.includes(simplifiedQuery)) return true;
+  const simplifiedHay = convertToSimplified(hay).toLowerCase();
+  if (simplifiedHay && simplifiedHay !== hay && (simplifiedHay.includes(qLower) || (simplifiedQuery && simplifiedHay.includes(simplifiedQuery)))) {
+    return true;
+  }
   return false;
 }
 // Compact counts: 58.4M in English, 58,4 triệu in Vietnamese; null where Chinese units apply.
@@ -101,6 +120,10 @@ export function getLanguagePreference() { return preference; }
 export function getLanguage() { return language; }
 function refresh() {
   language = resolveLanguage(preference, locale);
+  if (language === 'zh-TW') {
+    void ensureTraditionalConverter();
+    void ensureSimplifiedConverter();
+  }
   document.documentElement.lang = language;
   document.title = language === 'en' ? 'Hongguo Drama' : language === 'zh-TW' ? '紅果短劇' : language === 'vi' ? 'Hồng Quả' : '红果短剧';
   for (const listener of listeners) listener();
@@ -134,7 +157,10 @@ export function setLanguagePreference(value) {
   refresh();
 }
 export function useLanguage() {
-  return useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); }, () => language + ':' + preference);
+  return useSyncExternalStore(
+    listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    () => (convertVersion ? `${language}:${preference}:${convertVersion}` : `${language}:${preference}`),
+  );
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('languagechange', () => { void initializeLanguage(); });

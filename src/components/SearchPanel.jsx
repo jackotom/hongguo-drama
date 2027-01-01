@@ -525,8 +525,8 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
                 }
               }}>
               {item.cover && <img src={item.cover} alt="" loading="lazy" />}
-              <span className="search-live-suggest-title">{item.text}</span>
-              <span className="search-live-suggest-tag">{item.subtitle || t(item.seriesId ? '直达剧集' : '搜索词')}</span>
+              <span className="search-live-suggest-title">{tc(item.text)}</span>
+              <span className="search-live-suggest-tag">{item.subtitle ? tc(t(item.subtitle)) : t(item.seriesId ? '直达剧集' : '搜索词')}</span>
             </button>
           ))}
         </div>

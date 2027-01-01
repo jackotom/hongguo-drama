@@ -1,6 +1,10 @@
-import { t, tc as rawTc, toSimplifiedSearch as rawToSimp, translateMetric, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, matchesDramaQuery as rawMatchesDramaQuery, translateMetric, useLanguage, getLanguage } from '../i18n';
 const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
-const toSimplifiedSearch = v => (typeof rawToSimp === 'function' ? rawToSimp(v) : v);
+const matchesDramaQuery = (text, q) => (
+  typeof rawMatchesDramaQuery === 'function'
+    ? rawMatchesDramaQuery(text, q)
+    : String(text || '').toLowerCase().includes(String(q || '').trim().toLowerCase())
+);
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Play, RefreshCw, X } from './icons';
 import {
@@ -63,7 +67,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
   }, [favorites, folders]);
   const hasUnfiledFavorites = favorites.some(row => favoriteFolderNames(row).length === 0);
   const visibleFavorites = sortOfficialFavorites(
-    filterOfficialFavorites(favorites, { folder: favoriteFolder, query: toSimplifiedSearch(favoriteQuery) }),
+    filterOfficialFavorites(favorites, { folder: favoriteFolder, query: favoriteQuery, matcher: matchesDramaQuery }),
     sortMode,
   );
   const favoriteGroups = groupFavoriteSeasons(visibleFavorites);
@@ -438,7 +442,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
         </div>}
         {groupSeasons
           ? <div className="official-favorite-groups">{favoriteGroups.map(group => <section key={group.key} className="official-favorite-group">
-            <h4>{group.title}<span>{t(`${group.items.length} 部`)}</span></h4>
+            <h4>{tc(group.title)}<span>{t(`${group.items.length} 部`)}</span></h4>
             <ul className="account-drama-grid">{group.items.map(renderRow)}</ul>
           </section>)}</div>
           : <ul className="account-drama-grid">{visibleFavorites.map(renderRow)}</ul>}

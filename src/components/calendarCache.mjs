@@ -51,7 +51,7 @@ export function computeCalendarTotalLoaded(payload) {
   }, 0) + unscheduled.length + undatedReleased.length;
 }
 
-function compactItem(item, { slim = false } = {}) {
+function compactItem(item, { slim = false, ultraSlim = false } = {}) {
   if (!item || typeof item !== 'object') return null;
   const id = String(item.series_id ?? '').trim();
   const title = typeof item.series_title === 'string' ? item.series_title : '';
@@ -64,40 +64,70 @@ function compactItem(item, { slim = false } = {}) {
     upcoming: item.upcoming === true,
   };
   if (item.reservation_id && String(item.reservation_id) !== id) out.reservation_id = String(item.reservation_id);
-  if (!slim) {
+  if (!slim && !ultraSlim) {
     if (Array.isArray(item.tags) && item.tags.length > 0) out.tags = item.tags.slice(0, 4);
     if (typeof item.description === 'string' && item.description) {
       out.description = item.description.length > 240 ? `${item.description.slice(0, 239)}…` : item.description;
     }
+    if (typeof item.url === 'string' && item.url) out.url = item.url;
+    if (typeof item.source === 'string' && item.source) out.source = item.source;
+    if (typeof item.date_key === 'string' && item.date_key) out.date_key = item.date_key;
+    if (item.content_type != null && item.content_type !== '') out.content_type = String(item.content_type);
   }
   if (item.rating != null && Number.isFinite(Number(item.rating)) && Number(item.rating) > 0) out.rating = Number(item.rating);
   if (typeof item.heat === 'string' && item.heat) out.heat = item.heat;
-  if (typeof item.expect_text === 'string' && item.expect_text) out.expect_text = item.expect_text;
   if (Number(item.play_count) > 0) out.play_count = Number(item.play_count);
-  if (Number(item.favorite_count) > 0) out.favorite_count = Number(item.favorite_count);
-  if (Number(item.like_count) > 0) out.like_count = Number(item.like_count);
   if (typeof item.reservation_text === 'string' && item.reservation_text) out.reservation_text = item.reservation_text;
-  if (typeof item.schedule_text === 'string' && item.schedule_text) out.schedule_text = item.schedule_text;
-  if (typeof item.season_badge === 'string' && item.season_badge) out.season_badge = item.season_badge;
-  if (typeof item.preview_badge === 'string' && item.preview_badge) out.preview_badge = item.preview_badge;
-  if (Number(item.publish_at) > 0) out.publish_at = Number(item.publish_at);
   if (typeof item.publish_time_text === 'string' && item.publish_time_text) out.publish_time_text = item.publish_time_text;
-  if (typeof item.date_key === 'string' && item.date_key) out.date_key = item.date_key;
   if (item.reserved === true) out.reserved = true;
   if (item.released_today === true) out.released_today = true;
-  if (item.content_type != null && item.content_type !== '') out.content_type = String(item.content_type);
-  if (typeof item.source === 'string' && item.source) out.source = item.source;
-  if (typeof item.url === 'string' && item.url) out.url = item.url;
+  if (!ultraSlim) {
+    if (typeof item.expect_text === 'string' && item.expect_text) out.expect_text = item.expect_text;
+    if (Number(item.favorite_count) > 0) out.favorite_count = Number(item.favorite_count);
+    if (Number(item.like_count) > 0) out.like_count = Number(item.like_count);
+    if (typeof item.schedule_text === 'string' && item.schedule_text) out.schedule_text = item.schedule_text;
+    if (typeof item.season_badge === 'string' && item.season_badge) out.season_badge = item.season_badge;
+    if (typeof item.preview_badge === 'string' && item.preview_badge) out.preview_badge = item.preview_badge;
+    if (Number(item.publish_at) > 0) out.publish_at = Number(item.publish_at);
+  }
   return out;
 }
 
-function buildCompactSnapshot(payload, now, { slimNonToday = false, slimAll = false } = {}) {
+function isValidCalendarItem(item) {
+  return Boolean(
+    item
+    && typeof item === 'object'
+    && String(item.series_id ?? '').trim()
+    && typeof item.series_title === 'string'
+    && item.series_title,
+  );
+}
+
+function buildCompactSnapshot(payload, now, {
+  slimNonToday = false,
+  slimAll = false,
+  ultraSlim = false,
+  nonTodayItemLimit = Infinity,
+  todayItemLimit = Infinity,
+  extraListLimit = Infinity,
+} = {}) {
   const days = (Array.isArray(payload.days) ? payload.days : [])
     .filter(day => day && typeof day === 'object' && typeof day.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day.dateKey))
     .map(day => {
+      const validRaw = (Array.isArray(day.items) ? day.items : []).filter(isValidCalendarItem);
+      const declaredCount = Number(day.count);
+      const actualCount = Math.max(
+        validRaw.length,
+        Number.isFinite(declaredCount) && declaredCount >= 0 ? Math.round(declaredCount) : 0,
+      );
+      const limit = day.isToday ? todayItemLimit : nonTodayItemLimit;
+      const keptRaw = Number.isFinite(limit) ? validRaw.slice(0, Math.max(0, limit)) : validRaw;
       const slim = slimAll || (slimNonToday && !day.isToday);
-      const items = (Array.isArray(day.items) ? day.items : [])
-        .map(item => compactItem(item, { slim }))
+      const items = keptRaw
+        .map((item, idx) => compactItem(item, {
+          slim: slim || (slimNonToday && idx >= 48),
+          ultraSlim: ultraSlim || (!day.isToday && slimAll && idx >= 48),
+        }))
         .filter(Boolean);
       return {
         dateKey: day.dateKey,
@@ -109,18 +139,29 @@ function buildCompactSnapshot(payload, now, { slimNonToday = false, slimAll = fa
         hasMore: Boolean(day.hasMore),
         loaded: true,
         synced: true,
-        count: items.length,
+        count: actualCount,
         items,
       };
     });
 
-  const unscheduled = (Array.isArray(payload.unscheduled) ? payload.unscheduled : [])
-    .map(item => compactItem(item, { slim: slimNonToday || slimAll }))
+  const validUnscheduled = (Array.isArray(payload.unscheduled) ? payload.unscheduled : []).filter(isValidCalendarItem);
+  const validUndated = (Array.isArray(payload.undatedReleased) ? payload.undatedReleased : []).filter(isValidCalendarItem);
+  const keptUnscheduled = Number.isFinite(extraListLimit) ? validUnscheduled.slice(0, Math.max(0, extraListLimit)) : validUnscheduled;
+  const keptUndated = Number.isFinite(extraListLimit) ? validUndated.slice(0, Math.max(0, extraListLimit)) : validUndated;
+
+  const unscheduled = keptUnscheduled
+    .map(item => compactItem(item, { slim: slimNonToday || slimAll, ultraSlim }))
     .filter(Boolean);
-  const undatedReleased = (Array.isArray(payload.undatedReleased) ? payload.undatedReleased : [])
-    .map(item => compactItem(item, { slim: slimNonToday || slimAll }))
+  const undatedReleased = keptUndated
+    .map(item => compactItem(item, { slim: slimNonToday || slimAll, ultraSlim }))
     .filter(Boolean);
-  const totalLoaded = days.reduce((sum, day) => sum + day.count, 0) + unscheduled.length + undatedReleased.length;
+
+  const fullCountSum = days.reduce((sum, day) => sum + day.count, 0) + validUnscheduled.length + validUndated.length;
+  const explicitTotal = Number(payload.totalLoaded);
+  const totalLoaded = Math.max(
+    fullCountSum,
+    Number.isFinite(explicitTotal) && explicitTotal > 0 ? Math.round(explicitTotal) : 0,
+  );
 
   return {
     v: CALENDAR_SWR_VERSION,
@@ -191,6 +232,7 @@ export function readCalendarSnapshot(storage = globalThis?.localStorage, now = D
 
   const validDays = [];
   let itemTotal = 0;
+  let countTotal = 0;
   for (const day of parsed.days) {
     if (!day || typeof day !== 'object' || typeof day.dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.dateKey) || !Array.isArray(day.items)) {
       safeRemove(storage);
@@ -198,6 +240,9 @@ export function readCalendarSnapshot(storage = globalThis?.localStorage, now = D
     }
     const items = day.items.filter(item => item && typeof item === 'object' && item.series_id && item.series_title);
     itemTotal += items.length;
+    const rawCount = Number(day.count);
+    const count = Number.isFinite(rawCount) && rawCount >= items.length ? Math.round(rawCount) : items.length;
+    countTotal += count;
     validDays.push({
       dateKey: day.dateKey,
       md: typeof day.md === 'string' ? day.md : day.dateKey.slice(5).replace('-', '/'),
@@ -208,7 +253,7 @@ export function readCalendarSnapshot(storage = globalThis?.localStorage, now = D
       hasMore: Boolean(day.hasMore),
       loaded: true,
       synced: true,
-      count: items.length,
+      count,
       items,
     });
   }
@@ -219,8 +264,13 @@ export function readCalendarSnapshot(storage = globalThis?.localStorage, now = D
   const undatedReleased = Array.isArray(parsed.undatedReleased)
     ? parsed.undatedReleased.filter(item => item && typeof item === 'object' && item.series_id && item.series_title)
     : [];
-  const totalLoaded = itemTotal + unscheduled.length + undatedReleased.length;
-  if (totalLoaded <= 0) {
+  const visibleTotal = itemTotal + unscheduled.length + undatedReleased.length;
+  const computedTotal = countTotal + unscheduled.length + undatedReleased.length;
+  const parsedTotal = Number(parsed.totalLoaded);
+  const totalLoaded = Number.isFinite(parsedTotal) && parsedTotal >= computedTotal
+    ? Math.round(parsedTotal)
+    : computedTotal;
+  if (visibleTotal <= 0 || totalLoaded <= 0) {
     safeRemove(storage);
     return null;
   }
@@ -248,12 +298,18 @@ export function writeCalendarSnapshot(payload, storage = globalThis?.localStorag
   if (!Array.isArray(payload.days) || payload.days.length === 0) return false;
 
   const modes = [
-    { slimNonToday: false, slimAll: false },
-    { slimNonToday: true, slimAll: false },
-    { slimNonToday: true, slimAll: true },
+    { slimNonToday: false, slimAll: false, ultraSlim: false, nonTodayItemLimit: Infinity, todayItemLimit: Infinity, extraListLimit: Infinity },
+    { slimNonToday: true, slimAll: false, ultraSlim: false, nonTodayItemLimit: Infinity, todayItemLimit: Infinity, extraListLimit: Infinity },
+    { slimNonToday: true, slimAll: true, ultraSlim: false, nonTodayItemLimit: Infinity, todayItemLimit: Infinity, extraListLimit: Infinity },
+    { slimNonToday: true, slimAll: true, ultraSlim: true, nonTodayItemLimit: 80, todayItemLimit: Infinity, extraListLimit: 48 },
+    { slimNonToday: true, slimAll: true, ultraSlim: true, nonTodayItemLimit: 48, todayItemLimit: Infinity, extraListLimit: 32 },
+    { slimNonToday: true, slimAll: true, ultraSlim: true, nonTodayItemLimit: 24, todayItemLimit: Infinity, extraListLimit: 16 },
+    { slimNonToday: true, slimAll: true, ultraSlim: true, nonTodayItemLimit: 12, todayItemLimit: 400, extraListLimit: 8 },
+    { slimNonToday: true, slimAll: true, ultraSlim: true, nonTodayItemLimit: 6, todayItemLimit: 180, extraListLimit: 0 },
   ];
 
-  for (const mode of modes) {
+  for (let i = 0; i < modes.length; i += 1) {
+    const mode = modes[i];
     const snapshot = buildCompactSnapshot(payload, now, mode);
     if (!snapshot.days.length || snapshot.totalLoaded <= 0) return false;
     let serialized;
@@ -268,7 +324,7 @@ export function writeCalendarSnapshot(payload, storage = globalThis?.localStorag
         return true;
       } catch {
         // QuotaExceededError or disabled storage -> try slimmer or give up silently
-        if (mode.slimAll) return false;
+        if (i === modes.length - 1) return false;
       }
     }
   }

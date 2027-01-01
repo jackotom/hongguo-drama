@@ -7138,7 +7138,8 @@ async function saveSettings(settings) {
     const hasPassthroughChange = Object.prototype.hasOwnProperty.call(settings || {}, 'mouse_passthrough_key')
       && merged.mouse_passthrough_key !== current.mouse_passthrough_key;
     const prevPassthroughKey = current.mouse_passthrough_key;
-    if (hasPassthroughChange && typeof desktopUx !== 'undefined') {
+    const stealthDeskOnForSave = typeof moduleLifecycle === 'undefined' || moduleLifecycle.isEnabled('stealth_desk', merged);
+    if (hasPassthroughChange && stealthDeskOnForSave && typeof desktopUx !== 'undefined') {
       const ptRes = desktopUx.syncPassthroughKey(merged.mouse_passthrough_key);
       if (!ptRes?.success) throw new Error(ptRes?.error || '快捷键设置失败');
     }
@@ -8320,13 +8321,26 @@ const desktopUx = createDesktopUxController({
   },
   iconPath: path.join(__dirname, 'build', 'icon.png'),
   appTitle: APP_TITLE,
+  isEnabled: () => typeof moduleLifecycle === 'undefined' || moduleLifecycle.isEnabled('stealth_desk'),
 });
+const STEALTH_DESK_DISABLED_ERROR = '摸鱼小窗与桌面效率模块已关闭，请在设置 → 功能模块中心开启';
+const isStealthDeskDisabled = () => typeof moduleLifecycle !== 'undefined' && moduleLifecycle.isDisabled('stealth_desk');
 ipcMain.handle('get-window-opacity', () => desktopUx.getOpacity());
-ipcMain.handle('set-window-opacity', (_event, value) => desktopUx.setOpacity(value));
+ipcMain.handle('set-window-opacity', (_event, value) => {
+  if (isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
+  return desktopUx.setOpacity(value);
+});
 ipcMain.handle('get-mouse-passthrough', () => desktopUx.getMousePassthrough());
-ipcMain.handle('set-mouse-passthrough', (_event, enabled) => desktopUx.setMousePassthrough(enabled));
-ipcMain.handle('toggle-mouse-passthrough', () => desktopUx.toggleMousePassthrough());
+ipcMain.handle('set-mouse-passthrough', (_event, enabled) => {
+  if (enabled && isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
+  return desktopUx.setMousePassthrough(enabled);
+});
+ipcMain.handle('toggle-mouse-passthrough', () => {
+  if (isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
+  return desktopUx.toggleMousePassthrough();
+});
 ipcMain.handle('set-mouse-passthrough-key', (_event, key) => {
+  if (isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
   const result = settingsSaveQueue.then(() => desktopUx.setMousePassthroughKey(key))
     .catch(error => ({ success: false, error: safeErrorText(error?.message || '快捷键设置失败') }));
   settingsSaveQueue = result.then(() => {});
@@ -8335,6 +8349,7 @@ ipcMain.handle('set-mouse-passthrough-key', (_event, key) => {
 ipcMain.handle('set-keep-awake', (_event, enabled) => desktopUx.setKeepAwake(enabled));
 ipcMain.handle('get-portrait-fit', () => desktopUx.getPortraitFit());
 ipcMain.handle('fit-portrait-window', (_event, payload) => {
+  if (!payload?.restore && isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
   try { return desktopUx.fitPortraitWindow(payload); }
   catch (error) { return { success: false, error: safeErrorText(error?.message || '窗口贴合失败') }; }
 });
@@ -8342,7 +8357,10 @@ ipcMain.handle('save-video-screenshot', async (_event, payload) => {
   try { return await desktopUx.saveVideoScreenshot(payload); }
   catch (error) { return { success: false, error: safeErrorText(error?.message || '截图保存失败') }; }
 });
-ipcMain.handle('hide-to-tray', () => desktopUx.hideToTray());
+ipcMain.handle('hide-to-tray', () => {
+  if (isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
+  return desktopUx.hideToTray();
+});
 ipcMain.handle('search-suggest', async (_event, keyword) => {
   try {
     const accountReadJson = typeof accountController !== 'undefined' && typeof accountController?.readSignedJson === 'function'
@@ -8396,6 +8414,7 @@ const bossKey = createBossKeyController({ globalShortcut, getWindows: () => Base
   dock: process.platform === 'darwin' ? app.dock : undefined });
 ipcMain.handle('get-boss-key-state', () => bossKey.getState());
 ipcMain.handle('set-boss-key', (_event, value) => {
+  if (isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
   const result = settingsSaveQueue.then(() => {
     const normalizedBoss = require('./src/native/boss-key').normalizeBossKey(value);
     const passthroughState = desktopUx.getMousePassthrough();
@@ -8447,6 +8466,7 @@ ipcMain.handle('set-window-buttons-visible', (event, visible) => {
 });
 ipcMain.handle('set-stealth-mode', async (event, enabled) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || typeof enabled !== 'boolean') return { success: false, error: '无法切换小窗' };
+  if (enabled && isStealthDeskDisabled()) return { success: false, error: STEALTH_DESK_DISABLED_ERROR };
   if (enabled && (mainWindow.isFullScreen() || layoutChanging)) return { success: false, error: '请先退出全屏，再开启隐身小窗' };
   try {
     episodePanel.close();
@@ -8564,7 +8584,9 @@ function createWindow() {
   const contents = mainWindow.webContents;
 
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.on('close', event => { desktopUx.handleWindowClose(event); });
+  mainWindow.on('close', event => {
+    if (!isStealthDeskDisabled()) desktopUx.handleWindowClose(event);
+  });
   mainWindow.on('closed', () => { desktopUx.onWindowClosed(); });
   mainWindow.on('resize', syncMainWindowScale);
   mainWindow.on('enter-full-screen', syncMainWindowScale);

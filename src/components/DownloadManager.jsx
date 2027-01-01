@@ -1,4 +1,5 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
@@ -1006,7 +1007,7 @@ function DownloadManager({ onNavigate, active = true }) {
             >
               {seriesList.map((s) => (
                 <option key={s.series_id} value={String(s.series_id)}>
-                  {s.series_title}
+                  {tc(s.series_title)}
                 </option>
               ))}
             </select>
@@ -1180,7 +1181,7 @@ function DownloadManager({ onNavigate, active = true }) {
                 <option value="">{t("全部剧集（{0} 项）", [tasks.length])}</option>
                 {seriesOptions.map(option => (
                   <option key={option.key} value={option.key}>
-                    {option.label} · {option.count}{option.waiting ? ` · ${t('等待重试')} ${option.waiting}` : ''}{option.failed ? ` · ${t('待重试')} ${option.failed}` : ''}
+                    {tc(option.label)} · {option.count}{option.waiting ? ` · ${t('等待重试')} ${option.waiting}` : ''}{option.failed ? ` · ${t('待重试')} ${option.failed}` : ''}
                   </option>
                 ))}
               </select>
@@ -1258,7 +1259,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   )}
                 </div>
                 <div className="dm-task-body">
-                  <div className="dm-task-title">{(task.title || task.filename)}</div>
+                  <div className="dm-task-title">{tc(task.title || task.filename)}</div>
                   <div className="dm-task-meta">
                     <span className={`status-tag status-${waitingRetry ? 'pending' : task.status}`}>{t(waitingRetry ? '等待重试' : STATUS_TEXT[task.status] || task.status)}</span>
                     {resolutionLabel && (
@@ -1341,7 +1342,7 @@ function DownloadManager({ onNavigate, active = true }) {
             <div className="player-confirm-title" style={{ color: 'var(--accent)' }}>
               <Layers size={17} />{t("合并整部剧")}</div>
             <div className="player-confirm-msg">
-              <p>{t("将《")}{(seriesList.find((series) => String(series.series_id) === mergeSeriesId)?.series_title || t('所选短剧'))}{t("》的全部已下载分集合并为一个 mp4。未下载的分集不会自动补齐。")}</p>
+              <p>{t("将《")}{(tc(seriesList.find((series) => String(series.series_id) === mergeSeriesId)?.series_title) || t('所选短剧'))}{t("》的全部已下载分集合并为一个 mp4。未下载的分集不会自动补齐。")}</p>
               {mergePreview && (mergePreview.missingEpisodes?.length > 0 || mergePreview.pendingCount > 0) && (
                 <p className="alert-error" role="alert" style={{ background: 'rgba(245, 158, 11, 0.14)', borderColor: 'rgba(245, 158, 11, 0.45)', color: 'var(--warning, #d97706)' }}>
                   {t("提醒：当前仅已下载 ")}{mergePreview.downloadedCount}{mergePreview.expectedTotal > 0 ? ` / ${mergePreview.expectedTotal}` : ''}{t(" 集")}
@@ -1410,7 +1411,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   return (
                     <label key={sid} className="dm-confirm-check batch-merge-series-item">
                       <input type="checkbox" checked={batchMergeIds.has(sid)} onChange={() => toggleBatchMergeSeries(sid)} />
-                      <span>{s.series_title}</span>
+                      <span>{tc(s.series_title)}</span>
                     </label>
                   );
                 })}

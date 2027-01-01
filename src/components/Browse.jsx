@@ -1021,7 +1021,7 @@ function Browse({ onNavigate, active = true }) {
                     </div>
                   </div>
 
-                  {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><p>{detail.description}</p></details>}
+                  {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><p>{tc(detail.description)}</p></details>}
                   {mobile && <p className="browse-drawer-sub">{t(selectingDownloads ? '点选需要下载的集数' : '点选集数直接播放，已下载视频优先从本机播放')}</p>}
 
                   <div className="browse-eps">

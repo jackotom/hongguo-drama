@@ -1,4 +1,5 @@
-import { t, useLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Pause, Settings as SettingsIcon, PictureInPicture, Moon, Sun, Lock, Unlock } from './icons';
 import './PlayerControls.css';
@@ -538,7 +539,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   return (
     <div className={`player-controls ${immersive ? 'player-controls-immersive' : ''} ${effectiveControlsHidden ? 'controls-hidden' : ''}`} role="group" aria-label={t("视频播放控制")}>
       {expanded && <div className="player-now-playing" aria-label={t("当前播放信息")}>
-        <div className="player-now-title"><strong title={seriesTitle}>{(seriesTitle || t('正在播放'))}</strong><span>{grouping && t('大集 {0}/{1} · 原', [grouping.active.number, grouping.groups.length])}{t("第 {0} 集", [currentIndex])}</span></div>
+        <div className="player-now-title"><strong title={tc(seriesTitle)}>{(tc(seriesTitle) || t('正在播放'))}</strong><span>{grouping && t('大集 {0}/{1} · 原', [grouping.active.number, grouping.groups.length])}{t("第 {0} 集", [currentIndex])}</span></div>
         <div className="player-now-meta">{t(formatQualityMeta(media.width, media.height))}</div>
         <time className="player-clock" dateTime={clock} aria-label={t(`当前时间 ${clock}`)}>{t(clock)}</time>
       </div>}

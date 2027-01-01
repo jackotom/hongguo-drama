@@ -2391,7 +2391,8 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
   await test('AccountManagement My Reservations tab uses responsive 4-column card grid for both upcoming and online views', async () => {
     const css = fs.readFileSync(path.join(__dirname, 'AccountManagement.css'), 'utf8');
     assert.match(css, /\.account-drama-grid[\s\S]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-    assert.match(css, /@container\s+account-workspace\s+\(min-width:\s*960px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /\.account-drama-card-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(css, /@container\s+account-workspace\s+\(min-width:\s*1060px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
     const upcoming = Array.from({ length: 4 }, (_, i) => ({
       series_id: `870000000000000000${i + 1}`,
       reservationId: `res-u-${i + 1}`,

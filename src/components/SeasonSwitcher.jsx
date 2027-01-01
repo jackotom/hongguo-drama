@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t, translateSeasonLabel, useLanguage } from '../i18n';
+import { t, tc as rawTc, translateSeasonLabel, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import './SeasonSwitcher.css';
 
 const SUPPORTS_SEASON_RE = /^(?:\d{6,30}|xifan:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+|hema:\d+)$/;
 // 模块级缓存：在搜索页和「我的剧库」之间切换同一系列时直接秒显，不重复联网。
 const seasonCache = new Map();
 
-const seasonLabelOf = (item) => (item?.season_label ? translateSeasonLabel(item.season_label) : '') || t("第 {0} 季", [item?.season]);
+const seasonLabelOf = (item) => (item?.season_label ? tc(translateSeasonLabel(item.season_label)) : '') || t("第 {0} 季", [item?.season]);
 
 export default function SeasonSwitcher({
   seriesId,
@@ -185,11 +186,12 @@ export default function SeasonSwitcher({
           const isSwitching = String(switchingId) === itemId;
           const isUpcomingDisabled = disableUpcoming && item.upcoming === true;
           const label = seasonLabelOf(item);
+          const displayTitle = tc(item.series_title);
           const tooltip = isUpcomingDisabled
             ? (item.schedule_text
-              ? t('{0}（尚未上线 · {1}）', [item.series_title, item.schedule_text])
-              : t('{0}（尚未上线，暂不可播放）', [item.series_title]))
-            : item.series_title;
+              ? t('{0}（尚未上线 · {1}）', [displayTitle, item.schedule_text])
+              : t('{0}（尚未上线，暂不可播放）', [displayTitle]))
+            : displayTitle;
           return (
             <button
               key={itemId}
@@ -262,7 +264,7 @@ export default function SeasonSwitcher({
               const disabled = batchDownloading || item.upcoming === true;
               const checked = !item.upcoming && selectedIds.has(itemId);
               return (
-                <label key={`pick:${itemId}`} className={`season-batch-check ${checked ? 'is-checked' : ''} ${item.upcoming ? 'is-upcoming' : ''}`} title={item.series_title}>
+                <label key={`pick:${itemId}`} className={`season-batch-check ${checked ? 'is-checked' : ''} ${item.upcoming ? 'is-upcoming' : ''}`} title={tc(item.series_title)}>
                   <input
                     type="checkbox"
                     checked={checked}

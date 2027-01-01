@@ -732,7 +732,7 @@ function HongguoDownload({ onNavigate, active = true }) {
                 <div className="series-description">
                   <h4>{t("剧情简介")}</h4>
                   {description ? <>
-                    <p id="series-description-text">{introExpanded || description.length <= 120 ? description : `${description.slice(0, 120).trimEnd()}…`}</p>
+                    <p id="series-description-text">{tc(introExpanded || description.length <= 120 ? description : `${description.slice(0, 120).trimEnd()}…`)}</p>
                     {description.length > 120 && <button type="button" className="btn-chip" aria-expanded={introExpanded}
                       aria-controls="series-description-text" onClick={() => setIntroExpanded(value => !value)}>
                       {t(introExpanded ? '收起简介' : '展开简介')}
@@ -970,7 +970,7 @@ function HongguoDownload({ onNavigate, active = true }) {
                   </div>
                   <div className="episode-info">
                     <span className="episode-num">{t("第 {0} 集", [String(ep.vid_index).padStart(2, '0')])}</span>
-                    {t(ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{ep.title}</span>)}
+                    {ep.locked ? <span className="episode-title">{t("锁定 · 需在来源解锁")}</span> : ep.title && <span className="episode-title">{tc(ep.title)}</span>}
                   </div>
                 </button>
               );

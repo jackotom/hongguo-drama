@@ -1163,12 +1163,12 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
               </div>
               {!!selected.tags?.length && (
                 <div className="immersive-detail-tags">
-                  {selected.tags.slice(0, 6).map(tag => <span key={tag}>{t(tag)}</span>)}
+                  {selected.tags.slice(0, 6).map(tag => <span key={tag}>{tc(t(tag))}</span>)}
                 </div>
               )}
             </div>
           </div>
-          {selectedIntro && <p className="immersive-detail-intro">{selectedIntro}</p>}
+          {selectedIntro && <p className="immersive-detail-intro">{tc(selectedIntro)}</p>}
           <div className="immersive-detail-section-head">
             <strong>{t('剧评')}{seriesReviewTotal > 0 ? ` · ${formatCount(seriesReviewTotal)}` : ''}</strong>
           </div>
@@ -1189,7 +1189,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
                   <strong>{author}{rating != null ? ` · ${rating}${t('分')}` : ''}</strong>
                   {likes != null && <span><Heart size={14} />{formatCount(likes)}</span>}
                 </div>
-                <p>{item.content}</p>
+                <p>{tc(item.content)}</p>
                 <small>{formatCommentDate(item.created_at)}{item.reply_count > 0 ? ` · ${t('回复 {0}', [item.reply_count])}` : ''}</small>
               </div>
             </article>;
@@ -1211,7 +1211,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
             <span className="immersive-comment-avatar" aria-hidden="true">{author.slice(0, 1)}</span>
             <div>
               <div className="immersive-comment-meta"><strong>{author}</strong>{likes != null && <span><Heart size={14} />{formatCount(likes)}</span>}</div>
-              <p>{item.content}</p>
+              <p>{tc(item.content)}</p>
               <small>{formatCommentDate(item.created_at)}{item.reply_count > 0 ? ` · ${t('回复 {0}', [item.reply_count])}` : ''}</small>
             </div>
           </article>;

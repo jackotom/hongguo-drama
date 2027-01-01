@@ -1,6 +1,6 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Film, Download, Settings, Play, Home, Search, Clock, User, Moon, Sun, Sparkles, Activity, Calendar } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
@@ -106,8 +106,12 @@ export default function App({ platformPages = {} }) {
   const [pureWatchMode, setPureWatchMode] = useState(() => readPureWatchMode());
   const disabledModulesRef = useRef(disabledModules);
   disabledModulesRef.current = disabledModules;
-  const effectiveHiddenSidebarItems = getEffectiveHiddenSidebarItems(hiddenSidebarItems, pureWatchMode, disabledModules);
-  const disabledSet = new Set(disabledModules);
+  const memo = (fn, deps) => (typeof useMemo === 'function' ? useMemo(fn, deps) : fn());
+  const effectiveHiddenSidebarItems = memo(
+    () => getEffectiveHiddenSidebarItems(hiddenSidebarItems, pureWatchMode, disabledModules),
+    [hiddenSidebarItems, pureWatchMode, disabledModules],
+  );
+  const disabledSet = memo(() => new Set(disabledModules), [disabledModules]);
   const stealthDeskEnabled = !disabledSet.has('stealth_desk');
   const playbackEnhanceEnabled = !disabledSet.has('playback_enhance');
   const updatesAnnouncementsEnabled = !disabledSet.has('updates_announcements');
@@ -217,8 +221,14 @@ export default function App({ platformPages = {} }) {
                 nextDisabled = migrated;
                 nextPreset = resolvePresetFromDisabled(migrated);
                 writeHiddenSidebarItems([]);
+                writePureWatchMode(false);
                 setHiddenSidebarItems(new Set());
-                window.electronAPI.saveSettings?.({ disabled_modules: nextDisabled, module_preset: nextPreset }).catch(() => {});
+                setPureWatchMode(false);
+                window.electronAPI.saveSettings?.({
+                  disabled_modules: nextDisabled,
+                  module_preset: nextPreset,
+                  pure_watch_mode: false,
+                }).catch(() => {});
               }
             }
           }
@@ -267,6 +277,10 @@ export default function App({ platformPages = {} }) {
   }, [mobile]);
 
   useEffect(() => {
+    setVisited(prev => {
+      const filtered = prev.filter(id => !isPageBlockedByModules(id, disabledModules, pureWatchMode));
+      return filtered.length === prev.length ? prev : filtered;
+    });
     if (isPageBlockedByModules(page, disabledModules, pureWatchMode)) {
       const fallback = resolveInitialPage(getEffectiveHiddenSidebarItems(hiddenSidebarItems, pureWatchMode, disabledModules));
       navigate(fallback);

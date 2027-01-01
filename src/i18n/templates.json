@@ -624,7 +624,7 @@
   "{0}（尚未上线 · {1}）": "{0} (Upcoming · {1})",
   "已切换至《{0}》": "Switched to “{0}”",
   "已取消点赞《{0}》": "Unliked “{0}”",
-  "当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停这些任务（已下载视频不会被删除）。确定关闭吗？": "There are {0} active download or merge task(s). Disabling Download & Local Library Suite will pause them first (downloaded files will not be deleted). Continue?",
+  "当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停下载任务，进行中的合并任务将在后台收尾（已下载视频不会被删除）。确定关闭吗？": "There are {0} active download or merge task(s). Disabling Download & Local Library Suite will pause downloads while in-flight merge tasks finish in the background (downloaded files will not be deleted). Continue?",
   "已切换至「{0}」预设": "Switched to “{0}” preset",
   "当前：{0} · 已开启 {1} / {2}": "Current: {0} · {1} / {2} enabled",
   "关闭 {0} 项": "{0} off"

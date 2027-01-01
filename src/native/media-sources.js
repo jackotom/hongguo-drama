@@ -4,6 +4,10 @@ const BUILTIN_SOURCES = [
 ];
 
 function getMediaSources(settings) {
+  const disabled = Array.isArray(settings?.disabled_modules) ? settings.disabled_modules : [];
+  if (disabled.includes('multi_sources')) {
+    return [BUILTIN_SOURCES[0]];
+  }
   return [
     ...BUILTIN_SOURCES.filter(source => ['reelshort', 'dramabox'].includes(source.id) ? settings.builtin_sources?.[source.id] === true
       : source.id === 'hongguo' || settings.builtin_sources?.[source.id] !== false),

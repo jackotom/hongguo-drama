@@ -284,3 +284,84 @@ test('stabilizeActiveDayOrder prevents top-jump when Phase 2 prepends upcoming d
   assert.equal(disjoint.pinnedIds, null);
   assert.equal(disjoint.pendingTopCount, 0);
 });
+
+test('calendar SWR snapshot fits 4,200+ dramas with realistic 180-char signed cover URLs within 900KB while preserving exact counts and all today items', () => {
+  const now = Date.parse('2027-01-01T04:00:00Z'); // 2027-01-01 Asia/Shanghai
+  const todayKey = getShanghaiTodayKey(now);
+  const storage = makeStorage();
+
+  const signedCover = (id) => `https://p3-reading-sign.fqnovelpic.com/novel-pic/r/300x400/shortplay_${id}.jpeg~tplv-resize:0:0.image?lk3s=5b7047ff&x-expires=1799999999&x-signature=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789%3D`;
+  const days = [];
+  let seq = 1;
+  // 15 days: 7 past + today (340 dramas) + 7 future (280 dramas each) => 4,260 dramas total
+  for (let offset = -7; offset <= 7; offset += 1) {
+    const d = new Date(Date.parse('2027-01-01T04:00:00Z') + offset * 86400 * 1000);
+    const dateKey = getShanghaiTodayKey(d.getTime());
+    const count = offset === 0 ? 340 : 280;
+    const items = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = String(7500000000000000000n + BigInt(seq++));
+      items.push(makeItem(id, `测试上新热门短剧第${offset + 8}天第${i + 1}部`, {
+        cover: signedCover(id),
+        url: `https://novelquickapp.com/detail/${id}?from=calendar&date=${dateKey}`,
+        description: '一段包含剧情看点、主角设定和反转介绍的较长短剧简介内容，用于测试高数量日历压缩能力。',
+        tags: ['都市', '逆袭', '甜宠', '复仇'],
+        rating: 9.2,
+        heat: '1280万热度',
+        reservation_text: offset > 0 ? '5.6万人预约' : '',
+        schedule_text: offset > 0 ? `${dateKey} 10:00 上线` : '',
+        publish_time_text: `${dateKey.slice(5).replace('-', '/')} 10:00`,
+        play_count: offset <= 0 ? 250000 : 0,
+        upcoming: offset > 0,
+        date_key: dateKey,
+        source: 'subscribe_calendar',
+      }));
+    }
+    days.push({
+      dateKey,
+      md: dateKey.slice(5).replace('-', '/'),
+      weekday: '周五',
+      isToday: offset === 0,
+      isTomorrow: offset === 1,
+      isFuture: offset > 0,
+      hasMore: false,
+      count,
+      items,
+    });
+  }
+
+  const totalDramas = days.reduce((s, d) => s + d.count, 0);
+  assert.ok(totalDramas >= 4200, `expected >= 4200 dramas, got ${totalDramas}`);
+  const payload = {
+    success: true,
+    todayKey,
+    stage: 'complete',
+    syncing: false,
+    partial: false,
+    hasMore: false,
+    totalLoaded: totalDramas,
+    days,
+    unscheduled: [],
+    undatedReleased: [],
+  };
+
+  const ok = writeCalendarSnapshot(payload, storage, now);
+  assert.equal(ok, true, 'writeCalendarSnapshot must succeed for 4,260 dramas');
+  const raw = storage.getItem(CALENDAR_SWR_KEY);
+  assert.ok(raw && raw.length > 0 && raw.length <= MAX_CALENDAR_SNAPSHOT_CHARS, `stored size ${raw?.length} must be <= ${MAX_CALENDAR_SNAPSHOT_CHARS}`);
+
+  const restored = readCalendarSnapshot(storage, now + 60 * 1000);
+  assert.ok(restored);
+  assert.equal(restored.days.length, 15, 'all 15 date tabs must be preserved');
+  assert.equal(restored.totalLoaded, totalDramas, 'exact totalLoaded must be preserved');
+
+  for (let i = 0; i < days.length; i += 1) {
+    assert.equal(restored.days[i].dateKey, days[i].dateKey);
+    assert.equal(restored.days[i].count, days[i].count, `day ${days[i].dateKey} must keep exact count`);
+    if (days[i].isToday) {
+      assert.equal(restored.days[i].items.length, 340, 'all today items must be preserved intact');
+    } else {
+      assert.ok(restored.days[i].items.length >= 48, `non-today day ${days[i].dateKey} must preserve initial visible items`);
+    }
+  }
+});

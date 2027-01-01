@@ -198,7 +198,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
   useEffect(() => window.electronAPI.onNativePictureInPicture?.(enabled => {
     setNativePictureInPicture(enabled); onFloatingChange?.(enabled);
   }), [onFloatingChange]);
-  const floatingPlayer = useFloatingPlayer(t('{0} · 第 {1} 集', [detail?.series_title || t('红果短剧'), currentIndex]), onFloatingChange, snapshot => {
+  const floatingPlayer = useFloatingPlayer(t('{0} · 第 {1} 集', [detail?.series_title ? tc(detail.series_title) : t('红果短剧'), currentIndex]), onFloatingChange, snapshot => {
     pendingSeekRef.current = snapshot.currentTime;
     pendingAutoplayRef.current = !snapshot.paused;
   });

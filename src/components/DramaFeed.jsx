@@ -252,8 +252,8 @@ function DramaFeed({ active = true, onNavigate }) {
                 {formatPlayCountText(selected.play_count) && <span className="series-metric-item">{translateMetric(formatPlayCountText(selected.play_count))}</span>}
               </div>
             )}
-            <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || []).map(tag => t(tag))].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
-            {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{introduction}</p>}
+            <p className="drama-feed-tags">{[selected.episode_count > 0 && t('{0} 集', [selected.episode_count]), ...(selected.tags || []).map(tag => tc(t(tag)))].filter(Boolean).join(' · ') || t('来自{0}片单', [sourceLabel])}</p>
+            {typeof introduction === 'string' && introduction.trim() && <p className="drama-feed-intro">{tc(introduction)}</p>}
             <p className="drama-feed-play-note">{t("在「我的剧库」选集、播放，接着上次继续看。")}</p>
             <div className="drama-feed-actions"><button className="btn btn-primary" disabled={resolving} onClick={startItem}><Play size={16} />{t(resolving ? '正在打开剧库…' : '在剧库播放')}</button>
               {resolving && <button className="btn btn-outline" onClick={() => { playController.current?.abort(); setResolving(false); setPlayError('已取消加载，可重试本剧。'); }}>{t("取消加载")}</button>}</div>

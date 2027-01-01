@@ -31,8 +31,9 @@ export function favoriteFolderNames(row) {
   return names.length ? names : (row?.folderName ? [row.folderName] : []);
 }
 
-export function filterOfficialFavorites(rows, { folder = 'all', query = '' } = {}) {
-  const needle = String(query || '').trim().toLowerCase();
+export function filterOfficialFavorites(rows, { folder = 'all', query = '', matcher = null } = {}) {
+  const rawQuery = String(query || '').trim();
+  const needle = rawQuery.toLowerCase();
   const folderId = String(folder || '').startsWith('folder:') ? String(folder).slice(7) : '';
   return (rows || []).filter(row => {
     const folderNames = favoriteFolderNames(row);
@@ -42,7 +43,10 @@ export function filterOfficialFavorites(rows, { folder = 'all', query = '' } = {
         : folderId
           ? (Array.isArray(row?.folderIds) ? row.folderIds : []).some(id => String(id) === folderId)
           : folderNames.includes(folder));
-    return folderOk && (!needle || `${row.series_title || ''} ${row.intro || ''}`.toLowerCase().includes(needle));
+    if (!folderOk) return false;
+    if (!rawQuery) return true;
+    const hay = `${row.series_title || ''} ${row.intro || ''}`;
+    return typeof matcher === 'function' ? Boolean(matcher(hay, rawQuery)) : hay.toLowerCase().includes(needle);
   });
 }
 

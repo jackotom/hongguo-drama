@@ -65,7 +65,7 @@ export default function SidebarModulesSettings({ settings = null, onModulesSaved
       const totalBusy = activeDownloads + activeMerges;
       if (totalBusy > 0 && typeof window.confirm === 'function') {
         const ok = window.confirm(
-          t('当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停这些任务（已下载视频不会被删除）。确定关闭吗？', [totalBusy]),
+          t('当前有 {0} 个进行中的下载或合并任务，关闭「下载与本地整理套件」将先暂停下载任务，进行中的合并任务将在后台收尾（已下载视频不会被删除）。确定关闭吗？', [totalBusy]),
         );
         if (!ok) return false;
       }

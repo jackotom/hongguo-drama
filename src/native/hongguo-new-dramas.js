@@ -26,6 +26,38 @@ const WEB_RANK_ATTEMPT_TIMEOUT_MS = 6000;
 const WEB_RANK_PAGE_SIZE = 20;
 const WEB_RANK_MAX_CATEGORY_PAGES = 5;
 const CALENDAR_CONCURRENCY = 14;
+const API5_MAX_CONCURRENCY = 16;
+
+function createConcurrencyLimiter(maxConcurrent = API5_MAX_CONCURRENCY) {
+  const limit = Math.max(1, Number(maxConcurrent) || API5_MAX_CONCURRENCY);
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    while (active < limit && queue.length > 0) {
+      const task = queue.shift();
+      active += 1;
+      Promise.resolve()
+        .then(task.fn)
+        .then(task.resolve, task.reject)
+        .finally(() => {
+          active -= 1;
+          next();
+        });
+    }
+  };
+  return {
+    run(fn) {
+      return new Promise((resolve, reject) => {
+        queue.push({ fn, resolve, reject });
+        next();
+      });
+    },
+    get activeCount() { return active; },
+    get pendingCount() { return queue.length; },
+  };
+}
+
+const api5RequestLimiter = createConcurrencyLimiter(API5_MAX_CONCURRENCY);
 const CATEGORY_API = '/reading/distribution/category/landpage/v/';
 const RANK_API = '/reading/bookapi/bookmall/cell/change/v';
 const MULTI_DETAIL_API = '/reading/bookapi/multi-detail/v1/';
@@ -392,7 +424,7 @@ async function fetchMultiDetailMap(seriesIds, {
           { host: MULTI_DETAIL_HOST },
         );
         const remaining = Math.max(500, deadline - Date.now());
-        payload = await accountRequest(
+        payload = await api5RequestLimiter.run(() => accountRequest(
           signed.url,
           {
             method: 'GET',
@@ -401,7 +433,7 @@ async function fetchMultiDetailMap(seriesIds, {
           },
           deadline,
           AbortSignal.timeout(remaining),
-        );
+        ));
       } catch (error) {
         lastError = error;
       }
@@ -409,11 +441,11 @@ async function fetchMultiDetailMap(seriesIds, {
     const isValidPayload = p => p && typeof p === 'object' && (p.code === undefined || Number(p.code) === 0) && Array.isArray(p.data);
     if ((!isValidPayload(payload) || payload.data.length === 0) && typeof accountReadJson === 'function' && deadline - Date.now() > 400) {
       try {
-        const acctPayload = await accountReadJson(
+        const acctPayload = await api5RequestLimiter.run(() => accountReadJson(
           MULTI_DETAIL_API,
           { book_id: chunk.join(',') },
           { host: MULTI_DETAIL_HOST, deadline, preserveLargeIntegerFields: ['book_id', 'series_id'] },
-        );
+        ));
         if (isValidPayload(acctPayload) && (acctPayload.data.length > 0 || !isValidPayload(payload))) {
           payload = acctPayload;
         }
@@ -519,7 +551,10 @@ async function fetchLandpageSlice(genre, { gender = 'all', sort = 'online_time',
       const signed = signOpts
         ? signedMetadataRequest(CATEGORY_API, {}, body, signOpts)
         : signedMetadataRequest(CATEGORY_API, {}, body);
-      const payload = await request(signed, deadline);
+      const runReq = () => request(signed, deadline);
+      const payload = String(signed?.url || '').includes('api5-normal-lq.fqnovel.com')
+        ? await api5RequestLimiter.run(runReq)
+        : await runReq();
       if (!payload || typeof payload !== 'object' || Number(payload.code ?? 0) !== 0) {
         throw appError('App 新剧推荐暂不可用', 'APP_BUSINESS');
       }
@@ -1273,7 +1308,7 @@ async function fetchSubscribeCalendarPage({
   if (compactDate) params.target_date = compactDate;
 
   const preserveFields = ['item_id', 'item_id_str', 'series_id', 'series_id_str', 'book_id', 'vid'];
-  const sendSigned = async (signed) => {
+  const sendSigned = async (signed) => api5RequestLimiter.run(() => {
     if (typeof calendarRequest === 'function') {
       return calendarRequest(signed, deadline, params);
     }
@@ -1288,7 +1323,7 @@ async function fetchSubscribeCalendarPage({
       deadline,
       AbortSignal.timeout(remaining),
     );
-  };
+  });
   let payload = null;
   let lastError = null;
   let identity = null;
@@ -1325,11 +1360,11 @@ async function fetchSubscribeCalendarPage({
 
   if (typeof accountReadJson === 'function' && deadline - Date.now() > 800) {
     try {
-      const acctPayload = await accountReadJson(SUBSCRIBE_LIST_API, params, {
+      const acctPayload = await api5RequestLimiter.run(() => accountReadJson(SUBSCRIBE_LIST_API, params, {
         host: SUBSCRIBE_CALENDAR_HOST,
         deadline,
         preserveLargeIntegerFields: preserveFields,
-      });
+      }));
       if (acctPayload) {
         return parseSubscribeCalendarPayload(acctPayload, {
           offset: normOffset,
@@ -4167,4 +4202,6 @@ module.exports = {
   searchUpcomingViaSuggest,
   clearNewDramasCache,
   shanghaiParts,
+  API5_MAX_CONCURRENCY,
+  createConcurrencyLimiter,
 };

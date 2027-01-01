@@ -1,5 +1,10 @@
-import { t, tc as rawTc, translateMetric, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, matchesDramaQuery as rawMatchesDramaQuery, translateMetric, useLanguage, getLanguage } from '../i18n';
 const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
+const matchesDramaQuery = (text, q) => (
+  typeof rawMatchesDramaQuery === 'function'
+    ? rawMatchesDramaQuery(text, q)
+    : String(text || '').toLowerCase().includes(String(q || '').trim().toLowerCase())
+);
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw, Clock, Search, X } from './icons';
 import './WatchHistory.css';
@@ -72,16 +77,17 @@ export default function WatchHistory({ active = true, onNavigate }) {
     const suggestions = suggestionsByGroup.get(group);
     return !!suggestions?.sequels?.some(sequel => sequel.upcoming !== true && !watchedIds.has(sequel.series_id));
   };
-  const normalizedQuery = String(searchQuery || '').trim().toLowerCase();
+  const trimmedQuery = String(searchQuery || '').trim();
+  const normalizedQuery = trimmedQuery.toLowerCase();
   const matchesSearch = row => {
-    if (!normalizedQuery) return true;
-    if (String(row.series_title || '').toLowerCase().includes(normalizedQuery)) return true;
+    if (!trimmedQuery) return true;
+    if (matchesDramaQuery(row.series_title || '', trimmedQuery)) return true;
     const group = groupById.get(row.series_id);
     if (group && group[0].series_id === row.series_id) {
       const suggestions = suggestionsByGroup.get(group);
-      if (suggestions?.sequels?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
-      if (suggestions?.upcomingSequels?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
-      if (suggestions?.similarSeries?.some(item => String(item.series_title || '').toLowerCase().includes(normalizedQuery))) return true;
+      if (suggestions?.sequels?.some(item => matchesDramaQuery(item.series_title || '', trimmedQuery))) return true;
+      if (suggestions?.upcomingSequels?.some(item => matchesDramaQuery(item.series_title || '', trimmedQuery))) return true;
+      if (suggestions?.similarSeries?.some(item => matchesDramaQuery(item.series_title || '', trimmedQuery))) return true;
     }
     return false;
   };
@@ -96,7 +102,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       return matchesSearch(row);
     })
     .sort((a, b) => b.updatedAt - a.updatedAt))
-    .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat(), [listedGroups, filter, normalizedQuery, groupById, suggestionsByGroup, watchedIds]);
+    .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat(), [listedGroups, filter, trimmedQuery, groupById, suggestionsByGroup, watchedIds]);
 
   const savePreferences = next => {
     setPreferences(next);

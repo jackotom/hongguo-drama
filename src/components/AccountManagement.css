@@ -352,6 +352,7 @@
 }
 .account-drama-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
@@ -360,8 +361,11 @@
 }
 .account-drama-card-actions .btn {
   width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   min-height: 28px;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border-radius: 7px;
   font-size: 12px;
   line-height: 1.25;
@@ -490,15 +494,15 @@
   .account-drama-grid { grid-template-columns: minmax(0, 1fr); }
   .account-message-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@container account-workspace (min-width: 960px) {
+@container account-workspace (min-width: 1060px) {
   .account-drama-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .account-message-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@container account-workspace (max-width: 959px) and (min-width: 700px) {
+@container account-workspace (max-width: 1059px) and (min-width: 720px) {
   .account-drama-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container account-workspace (max-width: 699px) and (min-width: 460px) {
+@container account-workspace (max-width: 719px) and (min-width: 460px) {
   .account-drama-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

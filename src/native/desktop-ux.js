@@ -118,6 +118,7 @@ function createDesktopUxController({
   iconPath = '',
   appTitle = '红果短剧',
   getAppTitle = null,
+  isEnabled = () => true,
 }) {
   let opacity = MAX_OPACITY;
   let passthrough = false;
@@ -545,6 +546,7 @@ function createDesktopUxController({
 
   function handleWindowClose(event) {
     if (isQuitting()) return false;
+    if (typeof isEnabled === 'function' && !isEnabled()) return false;
     if (getSettings?.()?.tray_enabled === true) {
       const result = hideToTray();
       if (result?.success) {
@@ -578,16 +580,30 @@ function createDesktopUxController({
 
   function dispose() {
     setKeepAwake(false);
+    const win = mainWin();
     if (passthrough) {
-      try { mainWin()?.setIgnoreMouseEvents?.(false); } catch {}
+      try { win?.setIgnoreMouseEvents?.(false); } catch {}
       if (previousAlwaysOnTop !== null) {
-        try { mainWin()?.setAlwaysOnTop?.(previousAlwaysOnTop); } catch {}
+        try { win?.setAlwaysOnTop?.(previousAlwaysOnTop); } catch {}
       }
       passthrough = false;
       previousAlwaysOnTop = null;
+      try { notifyPassthrough(); } catch {}
     }
-    portraitFitted = false;
-    preFitBounds = null;
+    if (opacity !== MAX_OPACITY) {
+      try { setOpacity(MAX_OPACITY); } catch { opacity = MAX_OPACITY; }
+    }
+    if (portraitFitted) {
+      try { restorePortraitWindow(); } catch {
+        portraitFitted = false;
+        preFitBounds = null;
+      }
+    } else {
+      preFitBounds = null;
+    }
+    if (!isQuitting() && win && typeof win.isVisible === 'function' && !win.isVisible()) {
+      try { showMainWindow(); } catch {}
+    }
     if (passthroughKey && passthroughShortcutRegistered && globalShortcut?.unregister) {
       try { globalShortcut.unregister(passthroughKey); } catch {}
     }
