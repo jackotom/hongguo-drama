@@ -10,7 +10,7 @@ const tick = (ui, time) => {
   const ui = mount({ prepare: p => p.prefetch ? new Promise(r => { finish = r; }) : { success: true, url: 'hongguo-stream://one' } });
   await ui.flush(); ui.metadata();
   assert.equal(ui.button('缓存后续 2 集').props['aria-pressed'], true, 'restored playback shortcut reflects the cache preference');
-  assert.equal(ui.button('缓存后续 2 集').props.style.whiteSpace, 'nowrap', 'two-ahead cache label must stay on one line');
+  assert.notEqual(ui.button('缓存后续 2 集').props.style?.whiteSpace, 'nowrap', 'two-ahead cache label must wrap inside its grid cell');
   assert.equal(ui.media.currentTime, 0);
   assert.equal(ui.prepares.length, 2, 'opening episode one must immediately prefetch episode two');
   tick(ui, 1); tick(ui, 2); await ui.flush();
