@@ -47,8 +47,8 @@ function PlayerDialogs({
               {t(confirmAsk.title)}
             </div>
             <div className="player-confirm-msg">
-              {String(confirmAsk.message).split('\n').map((line, i) => (
-                <p key={i}>{t(line)}</p>
+              {t(String(confirmAsk.message)).split('\n').map((line, i) => (
+                <p key={i}>{line}</p>
               ))}
             </div>
             <div className="player-confirm-foot">
