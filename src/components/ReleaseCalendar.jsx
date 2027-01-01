@@ -153,7 +153,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
       <OfficialFavorites active={active} onCountChange={setOfficialCount} onNavigate={onNavigate} onOpenDetail={openDetail} />
     </div>
     {filter !== 'official' && <>
-        <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{dated.length > 0 ? ` · ${dated[dated.length - 1].date} 至 ${dated[0].date}` : ''}{t("。按北京时间显示，不是完整上新排期。")}</p>
+        <p className="release-coverage">{t("本机收录 ")}{t(rows.length)}{t(" 部 · 有公开日期 ")}{t(dated.length)}{t(" 部")}{dated.length > 0 ? t(` · ${dated[dated.length - 1].date} 至 ${dated[0].date}`) : ''}{t("。按北京时间显示，不是完整上新排期。")}</p>
         {reserveNotice && <p className="release-coverage" role="status">{t(reserveNotice)}</p>}
         {library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
         {!library.error && !filtered.length && <div className="release-empty"><h3>{t(filter === 'favorite' ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t("前往「发现短剧」打开官方短剧，展开「公开剧评」读取首次公开日期；也可以点「收藏到本机」，留待下次观看。")}</p></div>}
