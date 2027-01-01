@@ -1016,9 +1016,9 @@
 .player-online-quality-row .player-decoder-control { min-width: 0; max-width: 100%; }
 .player-decoder-control .input-field { min-width: 0; }
 .layout-landscape .player-online-quality-row { margin-block: 12px 24px; }
-.player-header .player-header-right { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; }
+.player-header .player-header-right { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; grid-auto-rows: 1fr; align-items: stretch; }
 .player-header-right .player-series-actions { display: contents; }
-.player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; overflow-wrap: anywhere; }
+.player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 50px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; overflow-wrap: anywhere; }
 .player-header-right .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .player-header-right .series-count { font-size: inherit; min-width: 0; padding: 0 .35em; }
 /* Avoid backdrop-filter over <video> so DirectComposition hardware overlays / Auto HDR stay active. */
