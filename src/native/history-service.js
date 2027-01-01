@@ -316,7 +316,8 @@ function createHistoryService({
         const value = items => Math.min(...items.map(priority));
         return value(a) - value(b) || Math.max(...b.map(row => row.updatedAt)) - Math.max(...a.map(row => row.updatedAt));
       });
-      const end = deadline(BATCH_BUDGET);
+      // A manual run must finish: a budgeted retry would restart from the same head. Items keep their own timeout.
+      const end = selected.force ? Infinity : deadline(BATCH_BUDGET);
       const processed = new Set();
       let checked = 0, failed = 0, skipped = 0;
       send('watch-history-progress', { phase: 'start', total: eligible.length, checked, failed, current: '', remaining: eligible.length });

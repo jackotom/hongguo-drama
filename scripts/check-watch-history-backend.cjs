@@ -185,3 +185,27 @@ test('history episode check does not re-inflate dismissed series or fail on main
   assert.equal(playback['2000002'].unreadEpisodes, 2);
   assert.equal(playback['2000002'].lastEpisodeCheckError, '');
 });
+
+for (const [label, manual, expected] of [['manual check runs past the 90 s budget', true, 6], ['background check stops at the 90 s budget', false, 2]]) test(label, async t => {
+  const { createHistoryService } = require('../src/native/history-service');
+  let now = 1_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const handlers = {};
+  const registry = Array.from({ length: 6 }, (_, i) => ({ series_id: `300000${i}`, series_title: `预算剧${'甲乙丙丁戊己'[i]}`, total: 1, episodes: [{ vid_index: 1 }] }));
+  const playback = Object.fromEntries(registry.map(item => [item.series_id, { watched: true, vid_index: 1, currentTime: 1, updatedAt: 1 }]));
+  const service = createHistoryService({
+    ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
+    watchHistory: require('../src/native/watch-history'),
+    seriesSearch: require('../src/native/series-search'),
+    store: { getPlayback: () => structuredClone(playback), updatePlayback: updater => updater(playback) },
+    // Each fetch costs 50 s of fake time, so the second one exhausts the budget.
+    hongguo: { fetchEpisodeList: async sid => { now += 50_000; return registry.find(item => item.series_id === sid); } },
+    getSettings: () => ({ watch_sequels_enabled: false }),
+    getSeriesRegistry: () => registry,
+    upsertSeriesRegistry() {}, saveSeriesRegistry() {}, send() {}, safeErrorText: text => text,
+  });
+  const result = manual ? await handlers['refresh-watch-history']({}) : await service.refresh();
+  assert.equal(result.checked, expected);
+  assert.equal(result.remaining, 6 - expected);
+});
+
