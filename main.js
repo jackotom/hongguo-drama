@@ -704,7 +704,7 @@ function rebuildSeriesRegistryFromTasks() {
 }
 
 function saveDownloadTasks(options = {}) {
-  const { notify = true, queueOnly = false } = options;
+  const { notify = true, queueOnly = false, manualPause = false } = options;
   invalidateSeriesProgress();
   const serializable = downloadTasks.map((task) => {
     const rest = {};
@@ -720,7 +720,12 @@ function saveDownloadTasks(options = {}) {
   });
   store.saveTasks(serializable);
   try { sqliteStore?.syncDownloadsSnapshot(serializable); } catch (_) {}
-  if (notify) emitDownloadQueueChanged(queueOnly ? { queueOnly: true } : {});
+  if (notify) {
+    emitDownloadQueueChanged({
+      ...(queueOnly ? { queueOnly: true } : {}),
+      ...(manualPause ? { manualPause: true } : {}),
+    });
+  }
 }
 
 /** 重试/继续类操作在持久化失败时恢复任务字段与队列，避免未保存的任务随后被启动。 */
@@ -827,8 +832,16 @@ function countActiveDownloadTasks() {
   return count;
 }
 
+function countRetryingDownloadTasks() {
+  return typeof sourceRetryTimers !== 'undefined' && sourceRetryTimers ? sourceRetryTimers.size : 0;
+}
+
 function emitDownloadQueueChanged(extra = {}) {
-  sendToRenderer('download-queue-changed', { ...extra, activeTasksCount: countActiveDownloadTasks() });
+  sendToRenderer('download-queue-changed', {
+    ...extra,
+    activeTasksCount: countActiveDownloadTasks(),
+    retryingCount: countRetryingDownloadTasks(),
+  });
 }
 // 说明：这里必须「立即返回」。早期实现写成 `await executeDownload(task)`，
 // 会让一次调用只启动一个任务、并一直阻塞到该任务结束，
@@ -1070,7 +1083,7 @@ function pauseAllTasks() {
     delete task.retryAt; delete task.sourceRetries; delete task.sourceRetryLimit;
   }
   downloadQueue = [];
-  try { saveDownloadTasks(); }
+  try { saveDownloadTasks({ notify: false }); }
   catch (error) { restoreQueueTasks(snapshot); throw error; }
   clearTimeout(downloadQueueTimer);
   downloadQueueTimer = null;
@@ -7439,12 +7452,12 @@ function removeFinishedRecords(seriesId, saveChanges = false) {
 }
 
 /** 删掉一组任务记录（从内存与队列中移除） */
-function dropTaskRecords(ids, keepFiles = false) {
+function dropTaskRecords(ids, keepFiles = false, options = {}) {
   const set = new Set(ids.filter(id => !downloadTasks.some(task => task.id === id && (isTaskInFlight(task) || !keepFiles && hasPendingTemporaries(task)))));
   const previousTasks = downloadTasks, previousQueue = downloadQueue;
   downloadTasks = downloadTasks.filter((t) => !set.has(t.id));
   downloadQueue = downloadQueue.filter((t) => !set.has(t.id));
-  try { saveDownloadTasks(); }
+  try { saveDownloadTasks({ manualPause: Boolean(options?.manualPause) }); }
   catch (error) { downloadTasks = previousTasks; downloadQueue = previousQueue; throw error; }
   return previousTasks.length - downloadTasks.length;
 }
@@ -7453,6 +7466,7 @@ async function deleteTaskRecords(taskIds, options) {
   const deleteFiles = options?.deleteFiles === true;
   let freed = 0, failed = 0, fileCount = 0, count = 0;
   let cancelledRetries = false;
+  let stoppedActive = false;
   const removed = [], errors = [], warnings = [];
   const prepared = [];
   for (const id of new Set(taskIds)) {
@@ -7465,6 +7479,7 @@ async function deleteTaskRecords(taskIds, options) {
       cancelledRetries = cancelScheduledRetries([task]) || cancelledRetries;
       clearSourceRetry(task);
       if (isTaskInFlight(task)) {
+        stoppedActive = true;
         await stopTaskAndWait(task);
         if (!downloadTasks.includes(task) || isTaskInFlight(task) || task.cancelled === false || task.retryAt) {
           errors.push('任务状态已变化，已保留文件和记录，请重试'); continue;
@@ -7491,7 +7506,8 @@ async function deleteTaskRecords(taskIds, options) {
       removed.push(id);
     } catch (error) { errors.push(error.message); }
   }
-  try { if (removed.length || cancelledRetries) count = dropTaskRecords(removed, !deleteFiles); }
+  const manualPause = stoppedActive || cancelledRetries;
+  try { if (removed.length || cancelledRetries) count = dropTaskRecords(removed, !deleteFiles, { manualPause }); }
   catch (error) { errors.push(`任务记录保存失败，原记录已保留：${error.message}${cancelledRetries ? '；自动重试取消状态未保存' : ''}`); }
   return { success: errors.length === 0, count, fileCount, freed, failed, warning: warnings.length ? [...new Set(warnings)].join('；') : undefined, error: errors.length ? [...new Set(errors)].join('；') : undefined };
 }
@@ -7583,14 +7599,14 @@ async function deleteEpisodeFile(seriesId, vidIndex, validateBeforeDelete) {
     const cancelledRetries = cancelScheduledRetries(tasks);
     const result = await removeEpisodeFiles(ownedPaths, tasks, validateBeforeDelete);
     if (result.warning || result.failed) {
-      try { if (cancelledRetries) dropTaskRecords([]); }
+      try { if (cancelledRetries) dropTaskRecords([], false, { manualPause: true }); }
       catch (error) { return { ...result, success: false, error: `任务记录保存失败，原记录已保留：${error.message}${cancelledRetries ? '；自动重试取消状态未保存' : ''}` }; }
       return { ...result, success: false,
         error: [result.warning, result.failed ? '文件删除失败，任务记录已保留' : ''].filter(Boolean).join('；') || undefined };
     }
     const ids = tasks.filter(task => task.savePath && ownsEpisodeFiles(task.savePath, tasks)
       && !hasPendingTemporaries(task) && episodeFilePaths(task.savePath).every(file => !fs.existsSync(file))).map(task => task.id);
-    try { if (ids.length || cancelledRetries) dropTaskRecords(ids); }
+    try { if (ids.length || cancelledRetries) dropTaskRecords(ids, false, { manualPause: cancelledRetries }); }
     catch (error) { return { ...result, success: false, error: `文件清理已执行；任务记录保存失败，原记录已保留：${error.message}${cancelledRetries ? '；自动重试取消状态未保存' : ''}` }; }
     return { ...result, success: true, error: undefined };
   } catch (error) {
@@ -7749,15 +7765,15 @@ ipcMain.handle('stop-download', async (event, taskId) => {
   if (!task) return { success: false, error: '任务不存在' };
 
   const snapshot = snapshotQueueTasks([task]);
+  clearSourceRetry(task);
   task.cancelled = true;
   delete task.retryAt; delete task.sourceRetries; delete task.sourceRetryLimit;
   task.status = 'stopped';
   task.error = '';
   task.endTime = Date.now();
   downloadQueue = downloadQueue.filter(item => item.id !== task.id);
-  try { saveDownloadTasks(); }
+  try { saveDownloadTasks({ manualPause: true }); }
   catch (error) { restoreQueueTasks(snapshot); throw error; }
-  clearSourceRetry(task);
   if (task.cancelSource) { try { task.cancelSource.cancel('用户停止下载'); } catch (_) {} }
   if (task.writer) { try { task.writer.destroy(); } catch (_) {} }
   delete task.cancelSource;
@@ -7845,19 +7861,37 @@ ipcMain.handle('get-queue-status', async () => ({
   active: activeDownloads,
   queued: downloadQueue.length,
   activeTasksCount: countActiveDownloadTasks(),
+  retryingCount: countRetryingDownloadTasks(),
   maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
   postProcessing: activePostProcessing,
   maxConcurrentTranscode: MAX_CONCURRENT_TRANSCODES,
   cooldownUntil: hongguoDownloadReadyAt > Date.now() ? hongguoDownloadReadyAt : 0,
 }));
 
+let postDownloadQuitTimer = null;
+function hasPendingWorkBlockingAutoQuit() {
+  return countActiveDownloadTasks() > 0
+    || countRetryingDownloadTasks() > 0
+    || Boolean(batchMergeState?.running)
+    || mergeTasks.some(isActiveMergeTask);
+}
+
 // 下载完成后轻自动操作：仅安全退出当前应用（严禁休眠/关机等系统电源命令）
 ipcMain.handle('quit-app-after-downloads', async () => {
-  if (countActiveDownloadTasks() > 0 || mergeTasks.some(isActiveMergeTask)) {
-    return { success: false, error: '当前仍有下载或合并任务在进行，已取消自动关闭' };
+  if (hasPendingWorkBlockingAutoQuit()) {
+    if (postDownloadQuitTimer) {
+      clearTimeout(postDownloadQuitTimer);
+      postDownloadQuitTimer = null;
+    }
+    return { success: false, error: '当前仍有下载、自动重试或合并任务在进行，已取消自动关闭' };
   }
-  // 走标准 app.quit()，经过 before-quit 完成所有持久化刷盘与 SQLite 安全关闭。
-  setTimeout(() => { app.quit(); }, 50);
+  if (postDownloadQuitTimer) return { success: true };
+  // 走标准 app.quit()，经过 before-quit 完成所有持久化刷盘与 SQLite 安全关闭；延迟窗口内二次复核防竞态。
+  postDownloadQuitTimer = setTimeout(() => {
+    postDownloadQuitTimer = null;
+    if (hasPendingWorkBlockingAutoQuit()) return;
+    app.quit();
+  }, 50);
   return { success: true };
 });
 
@@ -8633,7 +8667,7 @@ function createWindow() {
   attachContextMenu(contents, {
     Menu,
     getLanguage: () => nativeLanguage || app.getLocale?.() || 'zh-CN',
-    getWindow: () => mainWindow,
+    getWindow: () => (stealth?.enabled ? undefined : mainWindow),
   });
   syncMainWindowScale();
   rendererSecurity.protectWindow(mainWindow);

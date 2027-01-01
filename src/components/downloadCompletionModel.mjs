@@ -33,11 +33,28 @@ export function extractActiveDownloadCount(payload) {
   return null;
 }
 
+export function extractRetryingDownloadCount(payload) {
+  if (!payload || typeof payload !== 'object') return 0;
+  if (typeof payload.retryingCount === 'number' && Number.isFinite(payload.retryingCount)) {
+    return Math.max(0, Math.floor(payload.retryingCount));
+  }
+  return 0;
+}
+
 export function countActiveFromTaskList(tasks) {
   if (!Array.isArray(tasks)) return 0;
   let count = 0;
   for (const task of tasks) {
     if (task && (task.status === 'downloading' || task.status === 'pending')) count += 1;
+  }
+  return count;
+}
+
+export function countRetryingFromTaskList(tasks) {
+  if (!Array.isArray(tasks)) return 0;
+  let count = 0;
+  for (const task of tasks) {
+    if (task && task.status === 'failed' && task.retryAt) count += 1;
   }
   return count;
 }
@@ -54,6 +71,7 @@ export function createCompletionBatchState() {
     batchActive: false,
     completedInBatch: 0,
     inFlightCount: 0,
+    retryingCount: 0,
     lastEndedByStop: false,
   };
 }
@@ -70,7 +88,7 @@ export function reduceCompletionBatch(state, event) {
 
   if (event.type === 'manual_reset') {
     return {
-      state: { batchActive: false, completedInBatch: 0, inFlightCount: 0, lastEndedByStop: true },
+      state: { batchActive: false, completedInBatch: 0, inFlightCount: 0, retryingCount: 0, lastEndedByStop: true },
       shouldTrigger: false,
       cancelCountdown: false,
     };
@@ -82,6 +100,7 @@ export function reduceCompletionBatch(state, event) {
         batchActive: true,
         completedInBatch: current.completedInBatch + 1,
         inFlightCount: current.inFlightCount,
+        retryingCount: current.retryingCount || 0,
         lastEndedByStop: false,
       },
       shouldTrigger: false,
@@ -101,24 +120,30 @@ export function reduceCompletionBatch(state, event) {
   }
 
   if (event.type === 'failed') {
+    const retrying = Math.max(0, Math.floor(Number(event.retryingCount) || 0));
+    const hasRetry = Boolean(event.willRetry) || retrying > 0;
     return {
       state: {
         ...current,
+        batchActive: current.batchActive || hasRetry,
+        retryingCount: hasRetry ? Math.max(current.retryingCount || 0, retrying || 1) : (current.retryingCount || 0),
         lastEndedByStop: false,
       },
       shouldTrigger: false,
-      cancelCountdown: false,
+      cancelCountdown: hasRetry,
     };
   }
 
   if (event.type === 'sync') {
     const count = Math.max(0, Math.floor(Number(event.inFlightCount) || 0));
-    if (count > 0) {
+    const retrying = Math.max(0, Math.floor(Number(event.retryingCount) || 0));
+    if (count > 0 || retrying > 0) {
       return {
         state: {
           batchActive: true,
           completedInBatch: current.completedInBatch,
           inFlightCount: count,
+          retryingCount: retrying,
           lastEndedByStop: false,
         },
         shouldTrigger: false,
@@ -145,13 +170,17 @@ export function reduceCompletionBatch(state, event) {
  * Synthesizes a soft, pleasant offline bell chime using Web Audio API.
  * Zero external assets or network requests.
  */
-export function playDownloadCompletionChime(win = typeof window !== 'undefined' ? window : null) {
+export function playDownloadCompletionChime(
+  win = typeof window !== 'undefined' ? window : null,
+  { closeDelayMs = 950 } = {},
+) {
+  let ctx = null;
   try {
     const AudioCtx = win?.AudioContext || win?.webkitAudioContext;
     if (typeof AudioCtx !== 'function') return false;
-    const ctx = new AudioCtx();
+    ctx = new AudioCtx();
     if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      void ctx.resume().catch(() => {});
+      Promise.resolve(ctx.resume()).catch(() => {});
     }
     const now = ctx.currentTime || 0;
     const notes = [
@@ -174,12 +203,15 @@ export function playDownloadCompletionChime(win = typeof window !== 'undefined' 
     }
     if (typeof setTimeout === 'function') {
       const timer = setTimeout(() => {
-        try { void ctx.close?.(); } catch {}
-      }, 950);
+        Promise.resolve(ctx?.close?.()).catch(() => {});
+      }, closeDelayMs);
       timer?.unref?.();
     }
     return true;
   } catch {
+    if (ctx) {
+      Promise.resolve(ctx.close?.()).catch(() => {});
+    }
     return false;
   }
 }

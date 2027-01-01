@@ -2998,7 +2998,7 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     assert.match(newDramasSrc, /item\.schedule_text\s*\?\s*tc\(t\(item\.schedule_text\)\)/, 'NewDramas schedule_text must go through tc(t(...))');
   });
 
-  await test('WatchHistory & NewDramas use responsive 4-column card grids with wrapping buttons (#257 #317)', async () => {
+  await test('WatchHistory & NewDramas use responsive 4-column card grids with wrapping buttons and non-duplicated status rows (#257 #317)', async () => {
     const historyCss = fs.readFileSync(path.join(__dirname, 'WatchHistory.css'), 'utf8');
     const newDramasCss = fs.readFileSync(path.join(__dirname, 'NewDramas.css'), 'utf8');
     assert.match(historyCss, /\.history-list\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/, 'WatchHistory must use 4-column grid on wide screens');
@@ -3009,6 +3009,50 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     assert.match(newDramasCss, /repeat\(3,\s*minmax\(0,\s*1fr\)\)/, 'NewDramas must adapt to 3 columns');
     assert.match(newDramasCss, /repeat\(2,\s*minmax\(0,\s*1fr\)\)/, 'NewDramas must adapt to 2 columns');
     assert.match(newDramasCss, /\.new-drama-row-actions\s*\{[^}]*flex-wrap:\s*wrap/, 'NewDramas card action buttons must wrap');
+
+    // P1-2: NewDramas status row keeps badge on the left and shows clean time text without duplicated prefix
+    const { getShanghaiTodayKey } = await import('./calendarCache.mjs');
+    const todayKey = getShanghaiTodayKey();
+    const todayMd = todayKey.slice(5).replace('-', '/');
+    const ui = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      getNewDramaCalendar: async () => ({
+        success: true,
+        todayKey,
+        stage: 'complete',
+        syncing: false,
+        hasMore: false,
+        partial: false,
+        totalLoaded: 2,
+        days: [{
+          dateKey: todayKey,
+          md: todayMd,
+          weekday: '周六',
+          isToday: true,
+          isTomorrow: false,
+          isFuture: false,
+          loaded: true,
+          synced: true,
+          hasMore: false,
+          count: 2,
+          items: [
+            { series_id: 'R1', series_title: '已上线测试', cover: '', episode_count: 60, upcoming: false, publish_time_text: `${todayMd} 08:00` },
+            { series_id: 'U1', series_title: '待上线测试', cover: '', episode_count: 0, upcoming: true, publish_time_text: `${todayMd} 10:00` },
+          ],
+        }],
+        unscheduled: [],
+        undatedReleased: [],
+      }),
+    }, { active: true }, memoryStorage());
+    try {
+      await ui.flush();
+      ui.button('上新日历').props.onClick();
+      await ui.flush();
+      const schedules = ui.nodes().filter(n => n.props?.className === 'new-drama-schedule').map(n => n.children.join(''));
+      assert.deepEqual(schedules, [`${todayMd} 08:00`, `预计 ${todayMd} 10:00 上线`], 'schedule text must not duplicate 待上线/已上线 prefix');
+    } finally { ui.unmount(); }
   });
 
   await test('AccountManagement My Follows & My Reservations auto-load on scroll bottom, prevent re-entry, and clean up observers (#257)', async () => {
@@ -3091,11 +3135,12 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       await ui.flush();
       assert.ok(ui.text().includes('待上线预约 40'));
 
-      // Error on page 3 detaches observer so it won't loop; manual fallback button retries cleanly
+      // Error on page 3 detaches observer so it won't loop; inline error shows beside fallback button
       failResPage3 = true;
       ui.triggerIntersection(true);
       await ui.flush();
       assert.equal(ui.observerCount(), 0, 'observer must detach on load-more error');
+      assert.ok(ui.find(n => n.props?.className === 'account-load-more-error'), 'inline load-more error must render beside button');
       assert.ok(ui.text().includes('预约第3页超时'));
       failResPage3 = false;
       ui.button('加载更多').props.onClick();
@@ -3157,9 +3202,11 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
   await test('App sidebar displays real-time download badge (0 hidden, live count, 999+, hidden when disabled) and handles post-download countdown safely (#257)', async () => {
     let onQueueChanged = null;
     let onCompleted = null;
+    let onStopped = null;
+    let onFailed = null;
     let onTaskAdded = null;
     let quitCalls = 0;
-    let currentQueue = { active: 0, queued: 0, activeTasksCount: 0 };
+    let currentQueue = { active: 0, queued: 0, activeTasksCount: 0, retryingCount: 0 };
     const app = await mount('../App', {
       getAppInfo: async () => ({ version: '10.7.8' }),
       getSettings: async () => ({ disabled_modules: [], module_preset: 'full' }),
@@ -3168,6 +3215,8 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       getQueueStatus: async () => currentQueue,
       onDownloadQueueChanged: (cb) => { onQueueChanged = cb; return () => { onQueueChanged = null; }; },
       onDownloadCompleted: (cb) => { onCompleted = cb; return () => { onCompleted = null; }; },
+      onDownloadStopped: (cb) => { onStopped = cb; return () => { onStopped = null; }; },
+      onDownloadFailed: (cb) => { onFailed = cb; return () => { onFailed = null; }; },
       onDownloadTaskAdded: (cb) => { onTaskAdded = cb; return () => { onTaskAdded = null; }; },
       quitAppAfterDownloads: async () => { quitCalls += 1; return { success: true }; },
     });
@@ -3185,12 +3234,64 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       dmNode.props.onPostDownloadActionChange('quit');
       await app.flush();
 
+      // Active downloads appear -> badge shows 1200 as 999+
+      currentQueue = { active: 3, queued: 1197, activeTasksCount: 1200, retryingCount: 0 };
+      onQueueChanged({ activeTasksCount: 1200, retryingCount: 0 });
+      await app.flush();
+      assert.equal(badge()?.children?.join(''), '999+');
+
+      // P0-1a regression: 1 completes, then user manually stops last task (queue-changed(0, manualPause: true) BEFORE download-stopped)
+      currentQueue = { active: 2, queued: 0, activeTasksCount: 2, retryingCount: 0 };
+      onQueueChanged({ activeTasksCount: 2, retryingCount: 0 });
+      await app.flush();
+      onCompleted({ id: 'stop-1' });
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
+      await app.flush();
+      currentQueue = { active: 0, queued: 0, activeTasksCount: 0, retryingCount: 0 };
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 0, manualPause: true });
+      onStopped({ id: 'stop-2' });
+      await app.flush();
+      assert.equal(app.find(n => n.props?.className === 'app-post-download-banner'), undefined, 'P0-1: single-item stop must NOT trigger auto-quit countdown');
+
+      // P0-1b regression: 1 completes, remaining pending task is deleted (no download-stopped, only queue-changed(0, manualPause: true))
+      onQueueChanged({ activeTasksCount: 2, retryingCount: 0 });
+      await app.flush();
+      onCompleted({ id: 'del-1' });
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
+      await app.flush();
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 0, manualPause: true });
+      await app.flush();
+      assert.equal(app.find(n => n.props?.className === 'app-post-download-banner'), undefined, 'P0-1: deleting pending task must NOT trigger auto-quit countdown');
+
+      // P1-1 regression: 1 completes, 1 fails with retryAt scheduled (retryingCount: 1) -> must NOT trigger countdown while retry pending
+      onQueueChanged({ activeTasksCount: 2, retryingCount: 0 });
+      await app.flush();
+      onCompleted({ id: 'retry-1' });
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
+      await app.flush();
+      currentQueue = { active: 0, queued: 0, activeTasksCount: 0, retryingCount: 1 };
+      onFailed({ id: 'retry-2', retryAt: Date.now() + 15000 });
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 1 });
+      await app.flush();
+      assert.equal(app.find(n => n.props?.className === 'app-post-download-banner'), undefined, 'P1-1: scheduled retry must prevent early countdown');
+
+      // Retry finishes -> active=0 and retryingCount=0 -> countdown triggers
+      currentQueue = { active: 0, queued: 0, activeTasksCount: 0, retryingCount: 0 };
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
+      await app.flush();
+      onCompleted({ id: 'retry-2' });
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 0 });
+      await app.flush();
+      assert.equal(badge(), undefined, 'badge hides at 0');
+      assert.ok(app.find(n => n.props?.className === 'app-post-download-banner'), '10s countdown banner must appear');
+      assert.ok(app.text().includes('10 秒后自动关闭'));
+
       // Also verify DownloadManager selector strictly exposes ONLY none / chime / quit / chime_quit (no sleep/shutdown)
       const dmUi = await mount('DownloadManager', {
         getDownloadTasks: async () => [],
         getSeriesList: async () => [],
         getMergeTasks: async () => [],
-        getQueueStatus: async () => ({ active: 0, queued: 0, activeTasksCount: 0, maxConcurrent: 3 }),
+        getQueueStatus: async () => ({ active: 0, queued: 0, activeTasksCount: 0, retryingCount: 0, maxConcurrent: 3 }),
       }, { active: true });
       try {
         await dmUi.flush();
@@ -3199,27 +3300,6 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
         const optValues = postSelect.children.filter(c => c?.type === 'option').map(c => c.props.value);
         assert.deepEqual(optValues, ['none', 'chime', 'quit', 'chime_quit'], 'must ONLY offer none / chime / quit / chime_quit');
       } finally { dmUi.unmount(); }
-
-      // Active downloads appear -> badge shows 1200 as 999+
-      currentQueue = { active: 3, queued: 1197, activeTasksCount: 1200 };
-      onQueueChanged({ activeTasksCount: 1200 });
-      await app.flush();
-      assert.equal(badge()?.children?.join(''), '999+');
-
-      // Drop to 2 active -> badge shows 2
-      currentQueue = { active: 2, queued: 0, activeTasksCount: 2 };
-      onQueueChanged({ activeTasksCount: 2 });
-      await app.flush();
-      assert.equal(badge()?.children?.join(''), '2');
-
-      // Batch completes -> badge hides and 10s countdown banner appears
-      onCompleted({ id: 't1' });
-      currentQueue = { active: 0, queued: 0, activeTasksCount: 0 };
-      onQueueChanged({ activeTasksCount: 0 });
-      await app.flush();
-      assert.equal(badge(), undefined, 'badge hides at 0');
-      assert.ok(app.find(n => n.props?.className === 'app-post-download-banner'), '10s countdown banner must appear');
-      assert.ok(app.text().includes('10 秒后自动关闭'));
 
       // Clicking Cancel immediately aborts countdown and never calls quit
       app.button('立即取消').props.onClick();
@@ -3230,21 +3310,21 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
       assert.equal(quitCalls, 0, 'canceling countdown must prevent app quit');
 
       // Trigger another batch completion -> new task joining cancels countdown automatically
-      onQueueChanged({ activeTasksCount: 1 });
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
       await app.flush();
       onCompleted({ id: 't2' });
-      onQueueChanged({ activeTasksCount: 0 });
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 0 });
       await app.flush();
       assert.ok(app.find(n => n.props?.className === 'app-post-download-banner'));
       onTaskAdded({ id: 't3' });
-      onQueueChanged({ activeTasksCount: 1 });
+      onQueueChanged({ activeTasksCount: 1, retryingCount: 0 });
       await app.flush();
       assert.equal(app.find(n => n.props?.className === 'app-post-download-banner'), undefined, 'new task joining must cancel countdown');
       assert.equal(quitCalls, 0);
 
       // Final batch completes and countdown reaches 0 -> calls quitAppAfterDownloads once
       onCompleted({ id: 't3' });
-      onQueueChanged({ activeTasksCount: 0 });
+      onQueueChanged({ activeTasksCount: 0, retryingCount: 0 });
       await app.flush();
       for (let sec = 0; sec < 10; sec++) {
         app.advanceTimers(1000, true);

@@ -4161,5 +4161,6 @@
   "本批次下载已全部完成。": "Đợt tải xuống đã hoàn tất.",
   "已取消自动关闭程序。": "Đã hủy tự động thoát ứng dụng.",
   "当前仍有下载或合并任务在进行，已取消自动关闭": "Vẫn còn tác vụ tải hoặc ghép đang chạy; đã hủy tự thoát",
-  "无法自动关闭程序，请手动退出": "Không thể tự thoát ứng dụng, hãy thoát thủ công"
+  "无法自动关闭程序，请手动退出": "Không thể tự thoát ứng dụng, hãy thoát thủ công",
+  "当前仍有下载、自动重试或合并任务在进行，已取消自动关闭": "Vẫn còn tác vụ tải, tự thử lại hoặc ghép đang chạy; đã hủy tự thoát"
 }

@@ -4161,5 +4161,6 @@
   "本批次下载已全部完成。": "All downloads in this batch have finished.",
   "已取消自动关闭程序。": "Automatic app quit canceled.",
   "当前仍有下载或合并任务在进行，已取消自动关闭": "Active download or merge tasks are still running; auto-quit canceled",
-  "无法自动关闭程序，请手动退出": "Could not quit automatically. Please exit manually."
+  "无法自动关闭程序，请手动退出": "Could not quit automatically. Please exit manually.",
+  "当前仍有下载、自动重试或合并任务在进行，已取消自动关闭": "Active downloads, scheduled retries, or merge tasks are still running; auto-quit canceled"
 }

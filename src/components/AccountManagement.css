@@ -204,7 +204,8 @@
 .account-online-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; padding: 10px 14px; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
 .account-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; }
 .account-subtabs { display: flex; flex-wrap: wrap; gap: 6px; }
-.account-load-more { display: flex; justify-content: center; margin-top: 14px; }
+.account-load-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; margin-top: 14px; }
+.account-load-more-error { color: var(--danger); font-size: 12.5px; }
 .account-message-list { list-style: none; display: grid; gap: 10px; margin-top: 12px; padding: 0; }
 .account-message-item { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
 .account-message-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 13px; }

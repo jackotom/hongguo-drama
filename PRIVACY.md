@@ -23,7 +23,7 @@
   - **Windows（安装版）**：`%APPDATA%\hongguo-downloader\`
   - **Windows（便携版）**：可执行程序同级目录下的 `data\` 文件夹（若该目录不可写，则自动回退至系统配置目录）
   - **Linux**：`~/.config/hongguo-downloader/`
-- **本地敏感凭据保护**：账号登录态（`account-session.bin`）、网络代理密码及第三方 AI API Key 在系统支持时均通过操作系统安全存储 API（Electron `safeStorage`：macOS 钥匙串、Windows DPAPI、Linux libsecret）加密保存。若操作系统安全存储不可用，代理密码与 AI API Key 仅在当前运行会话的内存中保留，不会以明文落盘。
+- **本地敏感凭据保护**：账号登录态（`account-session.bin`）、网络代理密码及第三方 AI API Key 在系统支持时均通过操作系统安全存储 API（Electron `safeStorage`：macOS 钥匙串、Windows DPAPI、Linux libsecret）加密保存。若操作系统安全存储不可用（含 Linux `basic_text` 回退场景），账号登录态（`account-session.bin`）、代理密码与 AI API Key 均仅在当前运行会话的内存中保留，不会以明文落盘。
 
 ### 2. 可选的红果账号登录、云端同步与第三方片源
 
@@ -79,7 +79,7 @@ All application data generated during normal use is stored exclusively on your l
   - **Windows (Installer)**: `%APPDATA%\hongguo-downloader\`
   - **Windows (Portable)**: `data\` folder next to the executable (falls back to the system profile directory if the portable directory is not writable)
   - **Linux**: `~/.config/hongguo-downloader/`
-- **Protection of Sensitive Local Credentials**: Account session credentials (`account-session.bin`), proxy passwords, and third-party AI API keys are encrypted via the operating system's secure storage API (Electron `safeStorage`: macOS Keychain, Windows DPAPI, Linux libsecret) when available. If OS secure storage is unavailable, proxy passwords and AI API keys remain in memory for the current session only and are never written to disk in plaintext.
+- **Protection of Sensitive Local Credentials**: Account session credentials (`account-session.bin`), proxy passwords, and third-party AI API keys are encrypted via the operating system's secure storage API (Electron `safeStorage`: macOS Keychain, Windows DPAPI, Linux libsecret) when available. If OS secure storage is unavailable (including Linux `basic_text` fallback), account session credentials (`account-session.bin`), proxy passwords, and AI API keys all remain in memory for the current session only and are never written to disk in plaintext.
 
 ### 2. Optional Hongguo Account Sign-In, Cloud Sync & Third-Party Sources
 

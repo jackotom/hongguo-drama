@@ -1240,6 +1240,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                 </div>
               </li>)}</ul>
               {hasMoreFollows && <div ref={followsSentinelRef} className="account-load-more">
+                {follows.loadMoreError && <span className="account-load-more-error" role="alert">{t(follows.loadMoreError)}</span>}
                 <button type="button" className="btn btn-outline btn-sm" disabled={follows.loading} onClick={loadMoreFollows}>{t(follows.loading ? '加载中…' : '加载更多')}</button>
               </div>}
             </>}
@@ -1361,6 +1362,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                 </li>;
               })}</ul>
               {reservations.hasMore && <div ref={reservationsSentinelRef} className="account-load-more">
+                {reservations.loadMoreError && <span className="account-load-more-error" role="alert">{t(reservations.loadMoreError)}</span>}
                 <button type="button" className="btn btn-outline btn-sm" disabled={reservations.loading} onClick={() => loadReservations(reservations.online, true)}>{t(reservations.loading ? '加载中…' : '加载更多')}</button>
               </div>}
             </>}

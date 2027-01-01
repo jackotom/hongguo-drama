@@ -26,11 +26,13 @@ import * as downloadCompletionModel from './components/downloadCompletionModel.m
 const POST_DOWNLOAD_COUNTDOWN_SECONDS = downloadCompletionModel.POST_DOWNLOAD_COUNTDOWN_SECONDS || 10;
 const normalizePostDownloadAction = (...args) => (typeof downloadCompletionModel.normalizePostDownloadAction === 'function' ? downloadCompletionModel.normalizePostDownloadAction(...args) : 'none');
 const extractActiveDownloadCount = (...args) => (typeof downloadCompletionModel.extractActiveDownloadCount === 'function' ? downloadCompletionModel.extractActiveDownloadCount(...args) : null);
+const extractRetryingDownloadCount = (...args) => (typeof downloadCompletionModel.extractRetryingDownloadCount === 'function' ? downloadCompletionModel.extractRetryingDownloadCount(...args) : 0);
 const countActiveFromTaskList = (...args) => (typeof downloadCompletionModel.countActiveFromTaskList === 'function' ? downloadCompletionModel.countActiveFromTaskList(...args) : 0);
+const countRetryingFromTaskList = (...args) => (typeof downloadCompletionModel.countRetryingFromTaskList === 'function' ? downloadCompletionModel.countRetryingFromTaskList(...args) : 0);
 const formatDownloadBadgeCount = (...args) => (typeof downloadCompletionModel.formatDownloadBadgeCount === 'function' ? downloadCompletionModel.formatDownloadBadgeCount(...args) : '');
 const createCompletionBatchState = () => (typeof downloadCompletionModel.createCompletionBatchState === 'function'
   ? downloadCompletionModel.createCompletionBatchState()
-  : { batchActive: false, completedInBatch: 0, inFlightCount: 0, lastEndedByStop: false });
+  : { batchActive: false, completedInBatch: 0, inFlightCount: 0, retryingCount: 0, lastEndedByStop: false });
 const reduceCompletionBatch = (...args) => (typeof downloadCompletionModel.reduceCompletionBatch === 'function'
   ? downloadCompletionModel.reduceCompletionBatch(...args)
   : { state: args[0] || createCompletionBatchState(), shouldTrigger: false, cancelCountdown: false });
@@ -157,22 +159,22 @@ export default function App({ platformPages = {} }) {
       setPostDownloadNotice('');
       setPostDownloadCountdown(POST_DOWNLOAD_COUNTDOWN_SECONDS);
     } else if (action === 'chime') {
-      setPostDownloadNotice(t('本批次下载已全部完成。'));
+      setPostDownloadNotice('本批次下载已全部完成。');
     }
   }, []);
   const cancelPostDownloadCountdown = useCallback(() => {
     setPostDownloadCountdown(null);
-    setPostDownloadNotice(t('已取消自动关闭程序。'));
+    setPostDownloadNotice('已取消自动关闭程序。');
   }, []);
   const executePostDownloadQuit = useCallback(async () => {
     setPostDownloadCountdown(null);
     try {
       const res = await window.electronAPI?.quitAppAfterDownloads?.();
       if (res && res.success === false) {
-        setPostDownloadNotice(res.error || t('当前仍有下载或合并任务在进行，已取消自动关闭'));
+        setPostDownloadNotice(res.error || '当前仍有下载、自动重试或合并任务在进行，已取消自动关闭');
       }
     } catch (error) {
-      setPostDownloadNotice(error?.message || t('无法自动关闭程序，请手动退出'));
+      setPostDownloadNotice(error?.message || '无法自动关闭程序，请手动退出');
     }
   }, []);
   useEffect(() => {
@@ -187,10 +189,12 @@ export default function App({ platformPages = {} }) {
     const applyCount = (count, extra = {}) => {
       if (cancelled) return;
       const normalized = Math.max(0, Math.floor(Number(count) || 0));
+      const retryingCount = Math.max(0, Math.floor(Number(extra.retryingCount) || 0));
       setActiveDownloadCount(normalized);
       const step = reduceCompletionBatch(completionBatchRef.current, {
         type: 'sync',
         inFlightCount: normalized,
+        retryingCount,
         manualPause: Boolean(extra.manualPause),
       });
       completionBatchRef.current = step.state;
@@ -202,12 +206,12 @@ export default function App({ platformPages = {} }) {
         const q = await window.electronAPI?.getQueueStatus?.();
         const fromQueue = extractActiveDownloadCount(q);
         if (fromQueue !== null) {
-          applyCount(fromQueue, extra);
+          applyCount(fromQueue, { ...extra, retryingCount: extractRetryingDownloadCount(q) });
           return;
         }
         const list = await window.electronAPI?.getDownloadTasks?.({ verifyFiles: false });
         if (Array.isArray(list)) {
-          applyCount(countActiveFromTaskList(list), extra);
+          applyCount(countActiveFromTaskList(list), { ...extra, retryingCount: countRetryingFromTaskList(list) });
         }
       } catch {}
     };
@@ -224,7 +228,10 @@ export default function App({ platformPages = {} }) {
         const direct = extractActiveDownloadCount(payload);
         if (direct !== null) {
           if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
-          applyCount(direct, { manualPause: Boolean(payload?.manualPause) });
+          applyCount(direct, {
+            manualPause: Boolean(payload?.manualPause),
+            retryingCount: extractRetryingDownloadCount(payload),
+          });
         } else {
           scheduleSync({ manualPause: Boolean(payload?.manualPause) });
         }
@@ -243,9 +250,13 @@ export default function App({ platformPages = {} }) {
         completionBatchRef.current = step.state;
         scheduleSync();
       }),
-      window.electronAPI?.onDownloadFailed?.(() => {
-        const step = reduceCompletionBatch(completionBatchRef.current, { type: 'failed' });
+      window.electronAPI?.onDownloadFailed?.((payload) => {
+        const step = reduceCompletionBatch(completionBatchRef.current, {
+          type: 'failed',
+          willRetry: Boolean(payload?.retryAt),
+        });
         completionBatchRef.current = step.state;
+        if (step.cancelCountdown) setPostDownloadCountdown(null);
         scheduleSync();
       }),
     ].filter(Boolean);
@@ -863,7 +874,9 @@ export default function App({ platformPages = {} }) {
         {mobile && moreOpen && <div className="mobile-more-mask" onClick={() => setMoreOpen(false)}><section className="mobile-more" role="dialog" aria-modal="true" aria-label={t("更多功能")} onClick={event => event.stopPropagation()}>
           <h2>{t("更多功能")}</h2>
           {MENU.filter(item => !['browse','download','player','history'].includes(item.id) && (item.id === 'settings' || !effectiveHiddenSidebarItems.has(item.id))).map(item => {
-            const Icon = item.icon; return <button key={item.id} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(item.label)}</span></button>;
+            const Icon = item.icon;
+            const badgeText = item.id === 'manager' ? downloadBadgeText : '';
+            return <button key={item.id} onClick={() => navigate(item.id)}><Icon size={21} /><span>{t(item.label)}</span>{badgeText && <span className="sidebar-badge" aria-hidden="true">{badgeText}</span>}</button>;
           })}
           <button className="btn btn-outline" onClick={() => setMoreOpen(false)}>{t("关闭")}</button>
         </section></div>}

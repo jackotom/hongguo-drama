@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import useDialogKeyboard from './useDialogKeyboard';
 import './DownloadManager.css';
 import { Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, CheckSquare, Play, Pause, Layers, Bell } from './icons';
+import * as downloadCompletionModel from './downloadCompletionModel.mjs';
 
 const STATUS_TEXT = {
   pending: '等待中',
@@ -144,38 +145,10 @@ function DownloadManager({
     }
   };
   const previewChime = () => {
-    if (typeof onPreviewCompletionChime === 'function') {
-      const ok = onPreviewCompletionChime();
-      showToast(ok === false ? '当前环境不支持音频提示音' : '已试听下载完成提示音');
-      return;
-    }
-    try {
-      const AudioCtx = window?.AudioContext || window?.webkitAudioContext;
-      if (typeof AudioCtx !== 'function') {
-        showToast('当前环境不支持音频提示音');
-        return;
-      }
-      const ctx = new AudioCtx();
-      if (ctx.state === 'suspended') void ctx.resume?.().catch(() => {});
-      const now = ctx.currentTime || 0;
-      for (const [freq, start, dur] of [[523.25, 0, 0.24], [659.25, 0.14, 0.26], [783.99, 0.28, 0.42]]) {
-        const osc = ctx.createOscillator();
-        const amp = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + start);
-        amp.gain.setValueAtTime(0.0001, now + start);
-        amp.gain.linearRampToValueAtTime(0.15, now + start + 0.02);
-        amp.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
-        osc.connect(amp);
-        amp.connect(ctx.destination);
-        osc.start(now + start);
-        osc.stop(now + start + dur + 0.03);
-      }
-      setTimeout(() => { try { void ctx.close?.(); } catch {} }, 950);
-      showToast('已试听下载完成提示音');
-    } catch {
-      showToast('当前环境不支持音频提示音');
-    }
+    const ok = typeof onPreviewCompletionChime === 'function'
+      ? onPreviewCompletionChime()
+      : Boolean(downloadCompletionModel.playDownloadCompletionChime?.());
+    showToast(ok === false ? '当前环境不支持音频提示音' : '已试听下载完成提示音');
   };
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);

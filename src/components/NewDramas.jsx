@@ -741,14 +741,10 @@ export default function NewDramas({ active = true, onNavigate }) {
     const playText = formatPlayCountText(item.play_count);
     const epText = formatEpisodeText(item);
     const scheduleLabel = isUpcoming
-      ? [
-          t('待上线'),
-          item.publish_time_text ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)]) : (item.schedule_text ? tc(t(item.schedule_text)) : ''),
-        ].filter(Boolean).join(' · ')
-      : [
-          t('已上线'),
-          formatMonthDay(item.publish_time_text),
-        ].filter(Boolean).join(' · ');
+      ? (item.publish_time_text
+        ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)])
+        : (item.schedule_text ? tc(t(item.schedule_text)) : ''))
+      : formatMonthDay(item.publish_time_text);
 
     return (
       <li key={id} data-series-id={id} className="new-drama-row">
@@ -771,7 +767,7 @@ export default function NewDramas({ active = true, onNavigate }) {
             </h3>
             <div className="new-drama-row-status">
               {isUpcoming ? <span className="badge-preview">{t('待上线')}</span> : <span className="badge">{t('已上线')}</span>}
-              <span className="new-drama-schedule" title={scheduleLabel}>{scheduleLabel}</span>
+              {scheduleLabel && <span className="new-drama-schedule" title={scheduleLabel}>{scheduleLabel}</span>}
             </div>
             {Array.isArray(item.tags) && item.tags.length > 0 && (
               <div className="new-drama-row-tags" title={item.tags.map(tag => translateMetric(tag)).join(' · ')}>{item.tags.map(tag => translateMetric(tag)).join(' · ')}</div>
