@@ -211,11 +211,11 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
   };
 
   const removeFavorite = async row => {
-    if (window.confirm && !window.confirm(t('确定取消收藏《{0}》吗？', [row.series_title]))) return;
+    if (window.confirm && !window.confirm(t('确定取消收藏《{0}》吗？', [tc(row.series_title)]))) return;
     await runRowAction(
       row,
       () => window.electronAPI.setAccountFavorite?.(row.series_id, false),
-      t('已取消收藏《{0}》', [row.series_title]),
+      t('已取消收藏《{0}》', [tc(row.series_title)]),
     );
   };
 
@@ -234,14 +234,14 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
     const membership = sourceMembership(row);
     if (!membership) return;
     const target = availableFolders.find(folder => String(folder.folder_id) === String(targetFolderId));
-    if (window.confirm && !window.confirm(t('确定将《{0}》移动到“{1}”吗？', [row.series_title, target?.folder_name || '']))) return;
+    if (window.confirm && !window.confirm(t('确定将《{0}》移动到“{1}”吗？', [tc(row.series_title), tc(target?.folder_name || '')]))) return;
     await runRowAction(row, () => window.electronAPI.moveAccountFavorite?.({
       itemId: membership.itemId || row.itemId || row.series_id,
       sourceFolderId: membership.folderId,
       targetFolderId,
       content_type: membership.contentType || row.contentType || 1,
       book_type: membership.bookType || row.bookType || 2,
-    }), t('已将《{0}》移动到“{1}”', [row.series_title, target?.folder_name || '']));
+    }), t('已将《{0}》移动到“{1}”', [tc(row.series_title), tc(target?.folder_name || '')]));
   };
 
   const refresh = async () => {
@@ -282,7 +282,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       setFolderEditor(null);
       if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
       else await loadFavorites();
-      setNotice(folderEditor.mode === 'rename' ? t('已重命名收藏夹“{0}”', [name]) : t('已新建收藏夹“{0}”', [name]));
+      setNotice(folderEditor.mode === 'rename' ? t('已重命名收藏夹“{0}”', [tc(name)]) : t('已新建收藏夹“{0}”', [tc(name)]));
     } catch (failure) {
       setError(failure.message || '收藏夹操作失败，请重试');
     } finally {
@@ -292,7 +292,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
 
   const deleteSelectedFolder = async () => {
     if (!selectedFolderObj || folderBusy) return;
-    if (window.confirm && !window.confirm(t('确定删除收藏夹“{0}”吗？删除后其中的短剧会移出该收藏夹。', [selectedFolderObj.folder_name]))) return;
+    if (window.confirm && !window.confirm(t('确定删除收藏夹“{0}”吗？删除后其中的短剧会移出该收藏夹。', [tc(selectedFolderObj.folder_name)]))) return;
     setFolderBusy(true);
     setError('');
     setNotice('');
@@ -303,7 +303,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       setFolderEditor(null);
       if (Array.isArray(result.results) || Array.isArray(result.folders)) applyResult(result);
       else await loadFavorites();
-      setNotice(t('已删除收藏夹“{0}”', [selectedFolderObj.folder_name]));
+      setNotice(t('已删除收藏夹“{0}”', [tc(selectedFolderObj.folder_name)]));
     } catch (failure) {
       setError(failure.message || '删除收藏夹失败，请重试');
     } finally {
@@ -340,8 +340,8 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
           <strong className="account-drama-card-title" title={tc(row.series_title)}>{tc(row.series_title)}{parsed ? ` · ${t(parsed)}` : ''}</strong>
           <span className="account-drama-card-meta">
             <span className="account-drama-badge">{row.total ? t('共 {0} 集', [row.total]) : t('集数未知')}</span>
-            <span className="account-drama-date" title={folderNames.length ? folderNames.join(' / ') : t('书架')}>
-              {folderNames.length ? folderNames.join(' / ') : t('书架')}
+            <span className="account-drama-date" title={folderNames.length ? folderNames.map(tc).join(' / ') : t('书架')}>
+              {folderNames.length ? folderNames.map(tc).join(' / ') : t('书架')}
             </span>
           </span>
           {(metricsText || row.intro || dateText) && (
@@ -356,7 +356,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
           <Folder size={13} />
           <select className="input-field" aria-label={t("移动到")} value="" disabled={!!busyRow} onChange={event => moveFavorite(row, event.target.value)}>
             <option value="">{t("移动到收藏夹…")}</option>
-            {targets.map(folder => <option key={folder.folder_id} value={folder.folder_id}>{folder.folder_name}</option>)}
+            {targets.map(folder => <option key={folder.folder_id} value={folder.folder_id}>{tc(folder.folder_name)}</option>)}
           </select>
         </div>
       )}
@@ -392,7 +392,7 @@ export default function OfficialFavorites({ active = true, onCountChange, onNavi
       {availableFolders.length > 0 && <label>{t("收藏夹")}<select className="input-field" value={favoriteFolder} onChange={event => setFavoriteFolder(event.target.value)}>
         <option value="all">{t("全部")}</option>
         {hasUnfiledFavorites && <option value="unfiled">{t("未分类")}</option>}
-        {availableFolders.map(folder => <option key={folder.folder_id} value={`folder:${folder.folder_id}`}>{folder.folder_name}{folder.loaded === false ? t('（待加载）') : ''}</option>)}
+        {availableFolders.map(folder => <option key={folder.folder_id} value={`folder:${folder.folder_id}`}>{tc(folder.folder_name)}{folder.loaded === false ? t('（待加载）') : ''}</option>)}
       </select></label>}
       <label>{t("排序")}<select className="input-field" value={sortMode} onChange={event => setSortMode(event.target.value)}>
         <option value="recent">{t("最近收藏")}</option>

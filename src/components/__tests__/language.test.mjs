@@ -468,4 +468,8 @@ test('DIY module center, presets, account cards and #334 OpenCC S2T/T2S conversi
   assert.equal(isSimplifiedConverterReady(), true);
   assert.equal(convertToTraditional('七零携空间下乡，我的物资满仓传'), '七零攜空間下鄉，我的物資滿倉傳');
   assert.equal(convertToSimplified('七零攜空間下鄉，我的物資滿倉傳'), '七零携空间下乡，我的物资满仓传');
+  // #334: upstream dynamic reservation notes & schedule phrases missing from static dictionary must convert cleanly via tc(t(...))
+  assert.equal(convertToTraditional(translateTw('即将上线，火速预约')), '即將上線，火速預約');
+  assert.equal(convertToTraditional(translateTw('近期上线，敬请期待')), '近期上線，敬請期待');
+  assert.equal(convertToTraditional(translateTw('预计1月15日上线')), '預計1月15日上線');
 });

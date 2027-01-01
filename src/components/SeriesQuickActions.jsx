@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { t, useLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import * as moduleCtx from '../moduleContext';
 const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
@@ -196,7 +197,7 @@ export default function SeriesQuickActions({
       else accountState.reservations.delete(id);
       accountState.reservationsAt = Date.now();
       notifySync();
-      emitFeedback(next ? t('已预约《{0}》', [title || id]) : t('已取消预约《{0}》', [title || id]), 'success');
+      emitFeedback(next ? t('已预约《{0}》', [tc(title || id)]) : t('已取消预约《{0}》', [tc(title || id)]), 'success');
     } catch (error) {
       emitFeedback(error?.message || '预约操作失败，请先登录红果账号', 'error');
     } finally {

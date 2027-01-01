@@ -216,7 +216,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         syncAccountFollowsCache(nextItems);
         return { ...prev, items: nextItems };
       });
-      setStatus(t('已取消追更《{0}》', [item.series_title]));
+      setStatus(t('已取消追更《{0}》', [tc(item.series_title)]));
     } catch (failure) {
       setError(failure.message || '取消追更失败');
     } finally {
@@ -234,7 +234,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       const res = await window.electronAPI.setSeriesLike({ seriesId: item.series_id, liked: false });
       if (!res?.success || res.signedIn === false) throw new Error(res?.error || '取消点赞失败');
       setLikes(prev => ({ ...prev, items: prev.items.filter(row => row.series_id !== item.series_id) }));
-      setStatus(t('已取消点赞《{0}》', [item.series_title]));
+      setStatus(t('已取消点赞《{0}》', [tc(item.series_title)]));
     } catch (failure) {
       setError(failure.message || '取消点赞失败');
     } finally {
@@ -314,7 +314,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         items: prev.items.filter(row => row.series_id !== item.series_id),
         onlineNoticeCount: isOnline ? Math.max(0, prev.onlineNoticeCount - 1) : prev.onlineNoticeCount,
       }));
-      setStatus(t('已移除预约《{0}》', [item.series_title]));
+      setStatus(t('已移除预约《{0}》', [tc(item.series_title)]));
     } catch (failure) {
       setError(failure.message || '取消预约失败');
     } finally {
@@ -756,7 +756,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
     const ids = [...new Set((Array.isArray(seriesIds) ? seriesIds : [seriesIds]).filter(Boolean))];
     if (!ids.length || busy || deletingHistory || !window.electronAPI?.deleteAccountHistory) return;
     const confirmText = ids.length === 1 && singleTitle
-      ? t('确定删除红果云端观看记录《{0}》吗？删除后将同步从官方 App 观看历史中移除。', [singleTitle])
+      ? t('确定删除红果云端观看记录《{0}》吗？删除后将同步从官方 App 观看历史中移除。', [tc(singleTitle)])
       : t('确定删除选中的 {0} 条红果云端观看记录吗？删除后将同步从官方 App 观看历史中移除。', [ids.length]);
     if (typeof window.confirm === 'function' && !window.confirm(confirmText)) return;
     const version = ++historyRequest.current;
@@ -776,7 +776,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       }
       if (!result?.success) throw new Error(result?.error || '删除云端观看记录失败，请重试');
       setStatus(ids.length === 1 && singleTitle
-        ? t('已删除云端观看记录《{0}》', [singleTitle])
+        ? t('已删除云端观看记录《{0}》', [tc(singleTitle)])
         : t('已删除 {0} 条云端观看记录', [result.deleted || ids.length]));
     } catch (failure) {
       if (version === historyRequest.current) {
@@ -868,7 +868,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
               : <User size={24} />}
           </span>
           <div className="account-profile-id">
-            <strong>{account.nickname}</strong>
+            <strong>{tc(account.nickname)}</strong>
             <small>{t("已登录红果账号")}</small>
           </div>
           <div className="account-profile-count">
@@ -886,7 +886,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : progress.uploading ? t("正在上传观看进度…")
             : progress.pending ? t("还有 {0} 部待同步，点击「刷新记录」重试。", [progress.pending])
             : progress.lastUpload ? t("最近上报成功 · 《{0}》第 {1} 集 {2} 秒",
-              [progress.lastUpload.title, progress.lastUpload.index, progress.lastUpload.seconds])
+              [tc(progress.lastUpload.title), progress.lastUpload.index, progress.lastUpload.seconds])
             : t("已开启，在线播放时每 15 秒及暂停时上报。")}</p>
         </div> : <p>{t("最近 50 部；不会批量导入本机记录")}</p>}
         <div className="account-page-actions">
@@ -1237,9 +1237,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : !reservations.items.length ? <div className="account-history-empty">{t(reservations.online ? '暂无已上线的预约短剧。' : '暂无待上线的预约短剧。')}</div>
             : <>
               <ul className="account-drama-grid">{reservations.items.map(row => {
-                const statusNote = row.note || (row.publishAt
-                  ? t('预计上线：{0}', [new Date(row.publishAt).toLocaleDateString(getLanguage())])
-                  : row.total ? t('共 {0} 集', [row.total]) : t('已预约'));
+                const statusNote = row.note
+                  ? tc(t(row.note))
+                  : (row.publishAt
+                    ? t('预计上线：{0}', [new Date(row.publishAt).toLocaleDateString(getLanguage())])
+                    : row.total ? t('共 {0} 集', [row.total]) : t('已预约'));
                 const openDetail = () => setDetailSeries({
                   series_id: row.series_id,
                   series_title: row.series_title,
@@ -1307,7 +1309,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
               <ul className="account-message-grid">{messages.items.map(msg => <li key={msg.id || `${msg.createdAt}:${msg.content}`} className="account-message-card">
                 <div className="account-message-card-main">
                   <div className="account-message-head">
-                    <strong>{msg.senderName || t('红果用户')}</strong>
+                    <strong>{msg.senderName ? tc(msg.senderName) : t('红果用户')}</strong>
                     <small>{msg.createdAt ? new Date(msg.createdAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small>
                   </div>
                   {msg.content && <p className="account-message-body">{tc(msg.content)}</p>}

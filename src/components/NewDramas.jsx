@@ -623,7 +623,7 @@ export default function NewDramas({ active = true, onNavigate }) {
         else next.delete(id);
         return next;
       });
-      showNotice(nextReserved ? t('已预约《{0}》', [item.series_title]) : t('已取消预约《{0}》', [item.series_title]), 'info');
+      showNotice(nextReserved ? t('已预约《{0}》', [tc(item.series_title)]) : t('已取消预约《{0}》', [tc(item.series_title)]), 'info');
     } catch (error) {
       showNotice(error?.message || '预约操作失败，请先登录红果账号', 'error', true);
     } finally {
@@ -709,13 +709,13 @@ export default function NewDramas({ active = true, onNavigate }) {
       if (!entries.some(entry => entry.isIntersecting)) return;
       if (remainingActiveItems > 0) {
         setCalVisibleCount(prev => prev + CALENDAR_DAY_PAGE_STEP);
-      } else if (activeDay?.dateKey && activeDay.hasMore && !calLoading && !calLoadingMore && !calSyncing) {
+      } else if (activeDay?.dateKey && activeDay.hasMore && !calLoading && !calLoadingMore && !calSyncing && !calRevalidating) {
         void loadCalendar({ loadMore: true, targetDateKey: activeDay.dateKey });
       }
     }, { rootMargin: '400px 0px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, tab, remainingActiveItems, activeDayCanFetchMore, activeDay?.dateKey, activeDay?.hasMore, calLoading, calLoadingMore, calSyncing, loadCalendar]);
+  }, [active, tab, remainingActiveItems, activeDayCanFetchMore, activeDay?.dateKey, activeDay?.hasMore, calLoading, calLoadingMore, calSyncing, calRevalidating, loadCalendar]);
 
   // 「新剧预约」滚动触底自动加载更多（加载中防重入、无更多数据或加载失败时停止自动触发，切页/切筛选后正常重置）
   useEffect(() => {
@@ -743,7 +743,7 @@ export default function NewDramas({ active = true, onNavigate }) {
     const scheduleLabel = isUpcoming
       ? [
           t('待上线'),
-          item.publish_time_text ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)]) : (item.schedule_text ? t(item.schedule_text) : ''),
+          item.publish_time_text ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)]) : (item.schedule_text ? tc(t(item.schedule_text)) : ''),
         ].filter(Boolean).join(' · ')
       : [
           t('已上线'),
@@ -759,7 +759,7 @@ export default function NewDramas({ active = true, onNavigate }) {
         )}
         <button type="button" className="new-drama-row-cover" onClick={() => setDetailSeries(item)} aria-label={t(`查看《${item.series_title}》详情`)}>
           {item.cover ? (
-            <img src={item.cover} alt={item.series_title} loading="lazy" />
+            <img src={item.cover} alt={tc(item.series_title)} loading="lazy" />
           ) : (
             <div className="cover-placeholder"><Film size={20} /></div>
           )}
@@ -912,10 +912,10 @@ export default function NewDramas({ active = true, onNavigate }) {
                   const favText = formatFavoriteText(item.favorite_count);
                   const epText = formatEpisodeText(item);
                   const coverMetric = heatText || playText;
-                  const topBadge = (item.season_badge ? translateSeasonLabel(item.season_badge) : '') || (item.released_today ? t('今日上新') : '');
+                  const topBadge = (item.season_badge ? tc(translateSeasonLabel(item.season_badge)) : '') || (item.released_today ? t('今日上新') : '');
                   return (
                     <div className="new-drama-card-item" key={item.series_id}>
-                      <button type="button" className="new-drama-card" onClick={() => setDetailSeries(item)} title={item.series_title}>
+                      <button type="button" className="new-drama-card" onClick={() => setDetailSeries(item)} title={tc(item.series_title)}>
                         <div className="browse-cover">
                           {topBadge && (
                             <span className={`new-drama-season-badge ${!item.season_badge && item.released_today ? 'is-today' : ''}`}>
@@ -923,7 +923,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                             </span>
                           )}
                           {item.cover ? (
-                            <img src={item.cover} alt={item.series_title} loading="lazy" />
+                            <img src={item.cover} alt={tc(item.series_title)} loading="lazy" />
                           ) : (
                             <div className="cover-placeholder"><Film size={22} /></div>
                           )}
@@ -1161,7 +1161,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
-                              disabled={calLoading || calLoadingMore || calSyncing}
+                              disabled={calLoading || calLoadingMore || calSyncing || calRevalidating}
                               onClick={() => loadCalendar({ loadMore: true, targetDateKey: activeDay.dateKey })}
                             >
                               {t(calLoadingMore ? '加载中…' : '加载更多排期')}
@@ -1177,19 +1177,6 @@ export default function NewDramas({ active = true, onNavigate }) {
                   <Calendar size={28} />
                   <h3>{t('暂无按日期归档的上新排期')}</h3>
                   <p>{t('可切换到「新剧推荐」或「新剧预约」查看最新剧集。')}</p>
-                </div>
-              )}
-
-              {calHasMore && !activeDayCanFetchMore && (
-                <div className="new-dramas-more">
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    disabled={calLoading || calLoadingMore}
-                    onClick={() => loadCalendar({ loadMore: true })}
-                  >
-                    {t(calLoadingMore ? '加载中…' : '加载更多排期')}
-                  </button>
                 </div>
               )}
 

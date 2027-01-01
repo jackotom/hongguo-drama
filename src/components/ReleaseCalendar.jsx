@@ -77,7 +77,7 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
         if (nextReserved) next.add(id); else next.delete(id);
         return next;
       });
-      setReserveNotice(nextReserved ? t('已预约《{0}》', [item.title]) : t('已取消预约《{0}》', [item.title]));
+      setReserveNotice(nextReserved ? t('已预约《{0}》', [tc(item.title)]) : t('已取消预约《{0}》', [tc(item.title)]));
     } catch (failure) {
       setReserveNotice(failure.message || '预约操作失败，请先登录红果账号');
     } finally {

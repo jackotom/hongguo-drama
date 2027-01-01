@@ -2921,5 +2921,82 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     } finally { raceUi.unmount(); }
   });
 
+  await test('NewDramas calendar hides bottom load-more button when active day is exhausted even if global hasMore is true (#317)', async () => {
+    const { getShanghaiTodayKey } = await import('./calendarCache.mjs');
+    const todayKey = getShanghaiTodayKey();
+    const tomorrowKey = new Date(Date.parse(`${todayKey}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const todayMd = todayKey.slice(5).replace('-', '/');
+    const tomorrowMd = tomorrowKey.slice(5).replace('-', '/');
+    const calls = [];
+    const ui = await mount('NewDramas', {
+      prewarmNewDramas: async () => ({ success: true }),
+      getAccountReservations: async () => ({ success: true, signedIn: false, items: [] }),
+      getNewDramaRecommendations: async () => ({ success: true, items: [], page: 1, hasMore: false }),
+      getNewDramaCalendar: async (opts) => {
+        calls.push(opts);
+        if (opts.loadMore && opts.targetDateKey === tomorrowKey) {
+          return {
+            success: true,
+            todayKey,
+            stage: 'complete',
+            syncing: false,
+            hasMore: true,
+            partial: false,
+            totalLoaded: 3,
+            days: [
+              { dateKey: todayKey, md: todayMd, weekday: '周六', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: true, hasMore: false, count: 1, items: [{ series_id: 'T0', series_title: '今日剧', cover: '', episode_count: 10, upcoming: false, publish_time_text: `${todayMd} 08:00` }] },
+              { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周日', isToday: false, isTomorrow: true, isFuture: true, loaded: true, synced: true, hasMore: false, count: 2, items: [{ series_id: 'M1', series_title: '明日剧1', cover: '', episode_count: 0, upcoming: true, publish_time_text: `${tomorrowMd} 10:00` }, { series_id: 'M2', series_title: '明日剧2', cover: '', episode_count: 0, upcoming: true, publish_time_text: `${tomorrowMd} 12:00` }] },
+            ],
+            unscheduled: [],
+            undatedReleased: [],
+          };
+        }
+        return {
+          success: true,
+          todayKey,
+          stage: 'complete',
+          syncing: false,
+          hasMore: true, // global hasMore is true (e.g. another day or releasedCursors), but today's day.hasMore is false
+          partial: false,
+          totalLoaded: 2,
+          days: [
+            { dateKey: todayKey, md: todayMd, weekday: '周六', isToday: true, isTomorrow: false, isFuture: false, loaded: true, synced: true, hasMore: false, count: 1, items: [{ series_id: 'T0', series_title: '今日剧', cover: '', episode_count: 10, upcoming: false, publish_time_text: `${todayMd} 08:00` }] },
+            { dateKey: tomorrowKey, md: tomorrowMd, weekday: '周日', isToday: false, isTomorrow: true, isFuture: true, loaded: true, synced: true, hasMore: true, count: 1, items: [{ series_id: 'M1', series_title: '明日剧1', cover: '', episode_count: 0, upcoming: true, publish_time_text: `${tomorrowMd} 10:00` }] },
+          ],
+          unscheduled: [],
+          undatedReleased: [],
+        };
+      },
+    }, { active: true }, memoryStorage());
+    try {
+      await ui.flush();
+      ui.button('上新日历').props.onClick();
+      await ui.flush();
+      assert.equal(ui.button('加载更多排期'), undefined, 'must NOT render bottom load-more button when active day hasMore=false');
+
+      // Switch to Tomorrow (which has day.hasMore=true) -> per-day load-more button appears, sends targetDateKey, and disappears once exhausted
+      ui.button('明天').props.onClick();
+      await ui.flush();
+      const loadMoreBtn = ui.button('加载更多排期');
+      assert.ok(loadMoreBtn, 'day with hasMore=true must show per-day load-more button');
+      await loadMoreBtn.props.onClick();
+      await ui.flush();
+      assert.equal(calls.at(-1).loadMore, true);
+      assert.equal(calls.at(-1).targetDateKey, tomorrowKey);
+      assert.equal(ui.button('加载更多排期'), undefined, 'load-more button must hide once active day hasMore becomes false');
+      assert.ok(ui.text().includes('明日剧2'));
+    } finally { ui.unmount(); }
+  });
+
+  await test('AccountManagement My Reservations & Detail Drawer convert upstream zh-CN note/schedule text via display-only tc without mutating payloads (#334)', async () => {
+    const accountSrc = fs.readFileSync(path.join(__dirname, 'AccountManagement.jsx'), 'utf8');
+    const drawerSrc = fs.readFileSync(path.join(__dirname, 'SeriesDetailDrawer.jsx'), 'utf8');
+    const newDramasSrc = fs.readFileSync(path.join(__dirname, 'NewDramas.jsx'), 'utf8');
+    assert.match(accountSrc, /row\.note\s*\?\s*tc\(t\(row\.note\)\)/, 'My Reservations row.note must go through tc(t(...))');
+    assert.match(drawerSrc, /detail\.schedule_text\)\s*return\s*tc\(t\(detail\.schedule_text\)\)/, 'SeriesDetailDrawer schedule_text must go through tc(t(...))');
+    assert.match(drawerSrc, /detail\.note\)\s*return\s*tc\(t\(detail\.note\)\)/, 'SeriesDetailDrawer note must go through tc(t(...))');
+    assert.match(newDramasSrc, /item\.schedule_text\s*\?\s*tc\(t\(item\.schedule_text\)\)/, 'NewDramas schedule_text must go through tc(t(...))');
+  });
+
   process.exitCode = failures ? 1 : 0;
 })();
