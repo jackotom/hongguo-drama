@@ -1368,12 +1368,20 @@ test('fetchNewDramaCalendar fused mode combines full landpage latest uploads, of
   assert.ok(todayBucket);
   // 20 部全量最新上线剧 + 1 部翻页剧 + 1 部今日待上线剧 = 22 部（彻底突破 15 部上限，且重复 ID 已去重）
   assert.equal(todayBucket.count, 22);
-  // 第一条是今日待上线预约剧，紧接着是按最新上线时间倒序的已上线剧
-  assert.equal(todayBucket.items[0].series_id, '7760000000000000001');
-  assert.equal(todayBucket.items[0].upcoming, true);
-  assert.equal(todayBucket.items[0].reserved, true);
-  assert.equal(todayBucket.items[1].series_id, '7750000000000000099');
+  // 全天统一按上线/预计上线时间从早到晚升序排列：18:01..18:20 -> 19:39（已上线）-> 20:00（今日待上线）
+  assert.equal(todayBucket.items[0].series_id, '7750000000000000001');
+  assert.equal(todayBucket.items[0].upcoming, false);
+  assert.equal(todayBucket.items[1].series_id, '7750000000000000002');
   assert.equal(todayBucket.items[1].upcoming, false);
+  assert.equal(todayBucket.items[todayBucket.items.length - 2].series_id, '7750000000000000099');
+  assert.equal(todayBucket.items[todayBucket.items.length - 2].upcoming, false);
+  const lastTodayItem = todayBucket.items[todayBucket.items.length - 1];
+  assert.equal(lastTodayItem.series_id, '7760000000000000001');
+  assert.equal(lastTodayItem.upcoming, true);
+  assert.equal(lastTodayItem.reserved, true);
+  for (let i = 1; i < todayBucket.items.length; i += 1) {
+    assert.ok(todayBucket.items[i].publish_at >= todayBucket.items[i - 1].publish_at, 'today items must be chronologically ascending');
+  }
   // 验证重复 ID 7750000000000000001 去重合并字段（保留 multi-detail 精确时间、取较大 play_count、补全 description）
   const mergedDup = todayBucket.items.filter(i => i.series_id === '7750000000000000001');
   assert.equal(mergedDup.length, 1);
@@ -2065,37 +2073,157 @@ test('fetchNewDramaCalendar filters uncurated landpage comic/AI uploads when off
   assert.equal(today.count, 2);
 });
 
-test('compareCalendarDayItems sorts upcoming chronologically ascending with deterministic tie-breakers and released descending (#317)', () => {
+test('compareCalendarDayItems sorts both released and upcoming chronologically ascending with undated last and deterministic tie-breakers (#317)', () => {
   const { compareCalendarDayItems } = require('./hongguo-new-dramas');
-  const items = [
-    // Released items (must appear after upcoming, sorted by publish_at desc -> play_count desc -> series_id asc)
+
+  // 1) 昨日/历史日期（全部已上线）：按 publish_at 升序 -> 同时间点播放量降序 -> 收藏数降序 -> series_id 升序；无精确时间排最后
+  const pastItems = [
+    { series_id: '9100000000000000005', upcoming: false, publish_at: 0, play_count: 100, favorite_count: 90 },
+    { series_id: '9100000000000000004', upcoming: false, publish_at: Date.parse('2027-01-01T10:00:00Z'), play_count: 500, favorite_count: 10 },
+    { series_id: '9100000000000000003', upcoming: false, publish_at: Date.parse('2027-01-01T02:00:00Z'), play_count: 300, favorite_count: 50 },
+    { series_id: '9100000000000000002', upcoming: false, publish_at: Date.parse('2027-01-01T02:00:00Z'), play_count: 300, favorite_count: 50 },
+    { series_id: '9100000000000000001', upcoming: false, publish_at: Date.parse('2027-01-01T02:00:00Z'), play_count: 300, favorite_count: 200 },
+    { series_id: '9100000000000000000', upcoming: false, publish_at: Date.parse('2027-01-01T02:00:00Z'), play_count: 900, favorite_count: 10 },
+    { series_id: '9100000000000000006', upcoming: false, publish_at: 0, play_count: 800, favorite_count: 10 },
+    { series_id: '9100000000000000007', upcoming: false, publish_at: Date.parse('2027-01-01T00:00:00Z'), play_count: 10, favorite_count: 5 },
+  ];
+  assert.deepEqual([...pastItems].sort(compareCalendarDayItems).map(i => i.series_id), [
+    '9100000000000000007', // 00:00
+    '9100000000000000000', // 02:00 play 900
+    '9100000000000000001', // 02:00 play 300, fav 200
+    '9100000000000000002', // 02:00 play 300, fav 50, id ...002
+    '9100000000000000003', // 02:00 play 300, fav 50, id ...003
+    '9100000000000000004', // 10:00
+    '9100000000000000006', // undated play 800
+    '9100000000000000005', // undated play 100
+  ]);
+
+  // 2) 今日混合（已上线 + 待上线）：全天按时间轴从早到晚统一升序顺滑衔接，同时间点已上线在待上线之前，无精确时间统一排后
+  const todayMixed = [
     { series_id: '9000000000000000010', upcoming: false, publish_at: Date.parse('2027-01-02T01:00:00Z'), play_count: 500 },
     { series_id: '9000000000000000011', upcoming: false, publish_at: Date.parse('2027-01-02T03:00:00Z'), play_count: 100 },
     { series_id: '9000000000000000012', upcoming: false, publish_at: Date.parse('2027-01-02T03:00:00Z'), play_count: 900 },
     { series_id: '9000000000000000013', upcoming: false, publish_at: 0, play_count: 50 },
-    // Upcoming items (must appear first, sorted by publish_at asc -> reservation desc -> favorite desc -> series_id asc; undated last)
+    { series_id: '9000000000000000014', upcoming: true, publish_at: Date.parse('2027-01-02T03:00:00Z'), reservation_text: '99万人预约' },
     { series_id: '9000000000000000005', upcoming: true, publish_at: Date.parse('2027-01-02T09:00:00Z'), reservation_text: '' },
-    { series_id: '9000000000000000002', upcoming: true, publish_at: Date.parse('2027-01-02T02:00:00Z'), reservation_text: '5万人预约' },
-    { series_id: '9000000000000000001', upcoming: true, publish_at: Date.parse('2027-01-02T02:00:00Z'), reservation_text: '30万人预约' },
+    { series_id: '9000000000000000002', upcoming: true, publish_at: Date.parse('2027-01-02T05:00:00Z'), reservation_text: '5万人预约' },
+    { series_id: '9000000000000000001', upcoming: true, publish_at: Date.parse('2027-01-02T05:00:00Z'), reservation_text: '30万人预约' },
     { series_id: '9000000000000000004', upcoming: true, publish_at: Date.parse('2027-01-02T07:00:00Z'), reservation_text: '' },
-    { series_id: '9000000000000000003', upcoming: true, publish_at: Date.parse('2027-01-02T00:35:00Z'), reservation_text: '' },
     { series_id: '9000000000000000006', upcoming: true, publish_at: 0, reservation_text: '80万人预约' },
   ];
-  const sorted = [...items].sort(compareCalendarDayItems).map(i => i.series_id);
-  assert.deepEqual(sorted, [
-    // Upcoming by publish_at asc (00:35 -> 02:00 [30w > 5w] -> 07:00 -> 09:00 -> undated)
-    '9000000000000000003',
-    '9000000000000000001',
-    '9000000000000000002',
-    '9000000000000000004',
-    '9000000000000000005',
-    '9000000000000000006',
-    // Released by publish_at desc (03:00 [900 > 100] -> 01:00 -> undated)
-    '9000000000000000012',
-    '9000000000000000011',
-    '9000000000000000010',
-    '9000000000000000013',
+  assert.deepEqual([...todayMixed].sort(compareCalendarDayItems).map(i => i.series_id), [
+    '9000000000000000010', // 01:00 released
+    '9000000000000000012', // 03:00 released (play 900)
+    '9000000000000000011', // 03:00 released (play 100)
+    '9000000000000000014', // 03:00 upcoming (same timestamp -> after released)
+    '9000000000000000001', // 05:00 upcoming (30w)
+    '9000000000000000002', // 05:00 upcoming (5w)
+    '9000000000000000004', // 07:00 upcoming
+    '9000000000000000005', // 09:00 upcoming
+    '9000000000000000013', // undated released
+    '9000000000000000006', // undated upcoming
   ]);
+
+  // 3) 未来日期（全部待上线）：按 publish_at 升序 -> 预约数降序 -> 收藏数降序 -> series_id 升序；无精确时间排最后
+  const futureItems = [
+    { series_id: '9200000000000000006', upcoming: true, publish_at: 0, reservation_text: '50万人预约', favorite_count: 10 },
+    { series_id: '9200000000000000005', upcoming: true, publish_at: 0, reservation_text: '10万人预约', favorite_count: 500 },
+    { series_id: '9200000000000000004', upcoming: true, publish_at: Date.parse('2027-01-03T08:00:00Z'), reservation_text: '20万人预约', favorite_count: 100 },
+    { series_id: '9200000000000000003', upcoming: true, publish_at: Date.parse('2027-01-03T02:00:00Z'), reservation_text: '20万人预约', favorite_count: 100 },
+    { series_id: '9200000000000000002', upcoming: true, publish_at: Date.parse('2027-01-03T02:00:00Z'), reservation_text: '20万人预约', favorite_count: 100 },
+    { series_id: '9200000000000000001', upcoming: true, publish_at: Date.parse('2027-01-03T02:00:00Z'), reservation_text: '20万人预约', favorite_count: 300 },
+    { series_id: '9200000000000000000', upcoming: true, publish_at: Date.parse('2027-01-03T02:00:00Z'), reservation_text: '1.2亿人预约', favorite_count: 1 },
+  ];
+  assert.deepEqual([...futureItems].sort(compareCalendarDayItems).map(i => i.series_id), [
+    '9200000000000000000', // 02:00 1.2亿
+    '9200000000000000001', // 02:00 20w, fav 300
+    '9200000000000000002', // 02:00 20w, fav 100, id ...002
+    '9200000000000000003', // 02:00 20w, fav 100, id ...003
+    '9200000000000000004', // 08:00
+    '9200000000000000006', // undated 50w
+    '9200000000000000005', // undated 10w
+  ]);
+});
+
+test('fetchNewDramaCalendar orders yesterday, today (released -> upcoming), and tomorrow all ascending by publish time (#317)', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2027-01-02T04:00:00Z'); // 2027-01-02 12:00 CST
+
+  const calendarRequest = async (_signed, _deadline, params) => {
+    const dk = params.target_date || '20270102';
+    if (dk === '20270101') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 3,
+          subscribe_items: [
+            { is_online: true, item_id: '0', schedule_publish_time: Math.floor(Date.parse('2027-01-01T12:00:00Z') / 1000), subscribe_data: { series_id: '9300000000000000003', title: '昨日晚间剧', episode_cnt: 40 } },
+            { is_online: true, item_id: '0', subscribe_data: { series_id: '9300000000000000004', title: '昨日无时间剧', episode_cnt: 40 } },
+            { is_online: true, item_id: '0', schedule_publish_time: Math.floor(Date.parse('2027-01-01T00:00:00Z') / 1000), subscribe_data: { series_id: '9300000000000000001', title: '昨日早间剧', episode_cnt: 40 } },
+            { is_online: true, item_id: '0', schedule_publish_time: Math.floor(Date.parse('2027-01-01T04:00:00Z') / 1000), subscribe_data: { series_id: '9300000000000000002', title: '昨日午间剧', episode_cnt: 40 } },
+          ],
+        },
+      };
+    }
+    if (dk === '20270103') {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          next_offset: 3,
+          subscribe_items: [
+            { is_online: false, item_id: '9300000000000000023', name: '明日晚间剧', schedule_publish_time: Math.floor(Date.parse('2027-01-03T11:00:00Z') / 1000) },
+            { is_online: false, item_id: '9300000000000000024', name: '明日无时间剧' },
+            { is_online: false, item_id: '9300000000000000021', name: '明日早间剧', schedule_publish_time: Math.floor(Date.parse('2027-01-03T01:00:00Z') / 1000) },
+          ],
+        },
+      };
+    }
+    return {
+      code: 0,
+      data: {
+        calendar_schema: { date_list: ['20270101', '20270102', '20270103'], default_date: '20270102', current_date: '20270102' },
+        has_more: false,
+        next_offset: 4,
+        subscribe_items: [
+          { is_online: false, item_id: '9300000000000000014', name: '今日晚间待上线', schedule_publish_time: Math.floor(Date.parse('2027-01-02T10:00:00Z') / 1000) },
+          { is_online: true, item_id: '0', schedule_publish_time: Math.floor(Date.parse('2027-01-02T03:00:00Z') / 1000), subscribe_data: { series_id: '9300000000000000012', title: '今日午间已上线', episode_cnt: 40 } },
+          { is_online: false, item_id: '9300000000000000013', name: '今日下午待上线', schedule_publish_time: Math.floor(Date.parse('2027-01-02T06:00:00Z') / 1000) },
+          { is_online: true, item_id: '0', schedule_publish_time: Math.floor(Date.parse('2027-01-02T00:00:00Z') / 1000), subscribe_data: { series_id: '9300000000000000011', title: '今日早间已上线', episode_cnt: 40 } },
+          { is_online: true, item_id: '0', subscribe_data: { series_id: '9300000000000000015', title: '今日无时间已上线', episode_cnt: 40 } },
+        ],
+      },
+    };
+  };
+
+  const cal = await fetchNewDramaCalendar({
+    now,
+    identityRequest: mockIdentity,
+    request: async () => ({ code: 0, data: { has_more: false, video_data: [] } }),
+    calendarRequest,
+    multiDetailLoader: async () => new Map(),
+    ssrRequest: async () => ({ status: 404, data: '' }),
+  });
+
+  assert.equal(cal.success, true);
+  assert.deepEqual(
+    cal.days.find(d => d.dateKey === '2027-01-01')?.items.map(i => i.series_id),
+    ['9300000000000000001', '9300000000000000002', '9300000000000000003', '9300000000000000004'],
+  );
+  assert.deepEqual(
+    cal.days.find(d => d.dateKey === '2027-01-02')?.items.map(i => i.series_id),
+    ['9300000000000000011', '9300000000000000012', '9300000000000000013', '9300000000000000014', '9300000000000000015'],
+  );
+  assert.deepEqual(
+    cal.days.find(d => d.dateKey === '2027-01-03')?.items.map(i => i.series_id),
+    ['9300000000000000021', '9300000000000000023', '9300000000000000024'],
+  );
 });
 
 test('fetchNewDramaCalendar loadMore keeps session alive beyond 2 minutes and no-ops without mutating other dates when target date is exhausted (#317)', async (t) => {

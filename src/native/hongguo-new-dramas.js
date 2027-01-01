@@ -1541,31 +1541,29 @@ function parseReservationSortNum(text) {
 
 /**
  * 上新日历单日剧集统一确定性排序（#317）：
- * - 待上线（upcoming）排在已上线（released）之前；
- * - 待上线：按预计上线时间（publish_at）升序（即将/最早上线在前；无精确时间戳排后），
- *   同时间点按预约人数降序 → 收藏数降序 → series_id 稳定兜底；
- * - 已上线：按上线时间（publish_at）降序（最新上线在前；无精确时间戳排后），
- *   同时间点按播放量降序 → 收藏数降序 → series_id 稳定兜底。
+ * - 已上线（released）与待上线（upcoming）统一按上线/预计上线时间（publish_at）升序排列（全天从早到晚顺滑衔接）；
+ * - 有精确时间戳（publish_at > 0）排在无精确时间戳（publish_at <= 0）之前；
+ * - 同时间点（含同为无精确时间戳）时：已上线排在待上线之前，同状态内保持稳定次级兜底排序：
+ *   - 待上线：预约人数降序 → 收藏数降序 → series_id 升序；
+ *   - 已上线：播放量降序 → 收藏数降序 → series_id 升序。
  */
 function compareCalendarDayItems(a, b) {
+  const rawPa = Number(a?.publish_at);
+  const rawPb = Number(b?.publish_at);
+  const pa = Number.isFinite(rawPa) && rawPa > 0 ? rawPa : 0;
+  const pb = Number.isFinite(rawPb) && rawPb > 0 ? rawPb : 0;
+  if ((pa > 0) !== (pb > 0)) return pa > 0 ? -1 : 1;
+  if (pa !== pb) return pa - pb;
   const ua = Boolean(a?.upcoming);
   const ub = Boolean(b?.upcoming);
-  if (ua !== ub) return ua ? -1 : 1;
-  const pa = Number(a?.publish_at) || 0;
-  const pb = Number(b?.publish_at) || 0;
-  if (ua && ub) {
-    if ((pa > 0) !== (pb > 0)) return pa > 0 ? -1 : 1;
-    if (pa !== pb) return pa - pb;
+  if (ua !== ub) return ua ? 1 : -1;
+  if (ua) {
     const resDiff = parseReservationSortNum(b?.reservation_text) - parseReservationSortNum(a?.reservation_text);
     if (resDiff !== 0) return resDiff;
-    const favDiff = (Number(b?.favorite_count) || 0) - (Number(a?.favorite_count) || 0);
-    if (favDiff !== 0) return favDiff;
-    return String(a?.series_id || '').localeCompare(String(b?.series_id || ''));
+  } else {
+    const playDiff = (Number(b?.play_count) || 0) - (Number(a?.play_count) || 0);
+    if (playDiff !== 0) return playDiff;
   }
-  if ((pa > 0) !== (pb > 0)) return pa > 0 ? -1 : 1;
-  if (pb !== pa) return pb - pa;
-  const playDiff = (Number(b?.play_count) || 0) - (Number(a?.play_count) || 0);
-  if (playDiff !== 0) return playDiff;
   const favDiff = (Number(b?.favorite_count) || 0) - (Number(a?.favorite_count) || 0);
   if (favDiff !== 0) return favDiff;
   return String(a?.series_id || '').localeCompare(String(b?.series_id || ''));
