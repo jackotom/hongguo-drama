@@ -388,25 +388,121 @@
   background: var(--danger-bg);
   color: var(--danger);
 }
+.account-drama-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+.account-drama-card-check {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: rgba(15, 23, 42, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.account-drama-card-check.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.account-drama-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.account-drama-select-label input {
+  accent-color: var(--accent);
+}
+.account-drama-card-move {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-muted, var(--border));
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+.account-drama-card-move .input-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.release-card-actions {
+  flex-wrap: wrap;
+}
+.release-card-actions .is-favorited {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.account-message-grid {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.account-message-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.account-message-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.account-message-card-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
 
 @media (max-width: 1320px) {
   .account-drama-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 960px) {
   .account-drama-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   .account-drama-grid { grid-template-columns: minmax(0, 1fr); }
+  .account-message-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @container account-workspace (min-width: 960px) {
   .account-drama-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .account-message-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container account-workspace (max-width: 959px) and (min-width: 700px) {
   .account-drama-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container account-workspace (max-width: 699px) and (min-width: 460px) {
   .account-drama-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-message-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container account-workspace (max-width: 459px) {
   .account-drama-grid { grid-template-columns: minmax(0, 1fr); }
+  .account-message-grid { grid-template-columns: minmax(0, 1fr); }
 }

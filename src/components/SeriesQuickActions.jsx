@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { t, useLanguage } from '../i18n';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 
 const ACCOUNT_CACHE_TTL_MS = 60_000;
 export const ACCOUNT_QUICK_ACTIONS_SYNC_EVENT = 'hongguo:series-quick-actions-changed';
@@ -108,6 +110,9 @@ export default function SeriesQuickActions({
   onFeedback,
 }) {
   useLanguage();
+  const accountEnabled = useModuleEnabled('hongguo_account');
+  const effectiveShowFollow = showAccountFollow && accountEnabled;
+  const effectiveShowReserve = showAccountReserve && accountEnabled;
   const id = String(seriesId || '').trim();
   const isHongguoId = /^\d{6,30}$/.test(id);
   const [library, setLibrary] = useState(readLocalLibrary);
@@ -118,17 +123,18 @@ export default function SeriesQuickActions({
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
 
   useEffect(() => {
+    if (!accountEnabled) return undefined;
     attachAccountListener();
     const bump = () => setTick(n => n + 1);
     window.addEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, bump);
     return () => window.removeEventListener(ACCOUNT_QUICK_ACTIONS_SYNC_EVENT, bump);
-  }, []);
+  }, [accountEnabled]);
 
   useEffect(() => {
-    if (!id || !isHongguoId) return;
-    if (showAccountFollow) void ensureAccountFollows();
-    if (showAccountReserve || upcoming) void ensureAccountReservations();
-  }, [id, isHongguoId, showAccountFollow, showAccountReserve, upcoming]);
+    if (!id || !isHongguoId || !accountEnabled) return;
+    if (effectiveShowFollow) void ensureAccountFollows();
+    if (effectiveShowReserve || upcoming) void ensureAccountReservations();
+  }, [id, isHongguoId, accountEnabled, effectiveShowFollow, effectiveShowReserve, upcoming]);
 
   if (!id) return null;
 
@@ -198,11 +204,11 @@ export default function SeriesQuickActions({
     }
   };
 
-  const canFollow = showAccountFollow && isHongguoId && (
+  const canFollow = effectiveShowFollow && isHongguoId && (
     typeof window.electronAPI?.setAccountFollow === 'function'
     || typeof window.electronAPI?.setAccountFavorite === 'function'
   );
-  const canReserve = (showAccountReserve || upcoming) && isHongguoId && typeof window.electronAPI?.setSeriesReservation === 'function';
+  const canReserve = (effectiveShowReserve || (upcoming && accountEnabled)) && isHongguoId && typeof window.electronAPI?.setSeriesReservation === 'function';
 
   if (!showLocalFavorite && !canFollow && !canReserve) return null;
 

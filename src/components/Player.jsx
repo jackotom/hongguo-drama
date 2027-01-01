@@ -1,4 +1,5 @@
-import { t, useLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import useFloatingPlayer from './useFloatingPlayer';
@@ -17,6 +18,9 @@ import SeasonSwitcher from './SeasonSwitcher';
 import NasDownload from './NasDownload';
 import CastPanel from './CastPanel';
 import VideoEnhancement, { usePlaybackGpuState, useVideoEnhancement } from './VideoEnhancement';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
+const isModuleEnabledSync = id => (typeof moduleCtx?.isModuleEnabledSync === 'function' ? moduleCtx.isModuleEnabledSync(id) : true);
 import SeriesPicker from './SeriesPicker';
 import PlayerDialogs from './PlayerDialogs';
 import './Player.css';
@@ -63,6 +67,7 @@ function probeCompatCache(state, mobile, seriesId, episode, quality) {
 }
 
 function requestMediaSync(media) {
+  if (!isModuleEnabledSync('hongguo_account')) return Promise.resolve('');
   if (!media?.online || media.syncId || !window.electronAPI?.setProgressSync
       || typeof window.electronAPI.getAccountStatus !== 'function') return Promise.resolve(media?.syncId || '');
   if (!media.syncPromise) {
@@ -93,6 +98,14 @@ function sameMediaUrl(a, b) {
 
 function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded, onSelectSeason: externalSelectSeason, switchingSeasonId: externalSwitchingSeasonId = '' }) {
   useLanguage();
+  const danmakuCommunityEnabled = useModuleEnabled('danmaku_community');
+  const playbackEnhanceEnabled = useModuleEnabled('playback_enhance');
+  const dlnaCastEnabled = useModuleEnabled('dlna_cast');
+  const stealthDeskEnabled = useModuleEnabled('stealth_desk');
+  const downloadSuiteEnabled = useModuleEnabled('download_suite');
+  const accountEnabled = useModuleEnabled('hongguo_account');
+  const discoverEnabled = useModuleEnabled('discover_browse');
+  const searchResolveEnabled = useModuleEnabled('search_resolve');
   const mobile = window.electronAPI.platform === 'android';
   const playbackGpu = usePlaybackGpuState();
   const playbackGpuRef = useRef(playbackGpu);
@@ -1356,7 +1369,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
   }, [mobile, playbackActive, softwareStream, changePlaybackRate]);
   const danmakuSource = useDanmakuSource();
   const visualActive = canPlay && (active || floatingPlayer.floating);
-  const danmakuActive = visualActive && showDanmakuControls && !(typeof pureWatchMode === 'boolean' && pureWatchMode);
+  const danmakuActive = visualActive && showDanmakuControls && !(typeof danmakuCommunityEnabled === 'boolean' && !danmakuCommunityEnabled) && !(typeof pureWatchMode === 'boolean' && pureWatchMode);
   const commentDanmaku = useCommentDanmaku({ seriesId: activeSeriesId, episodeId: current?.vid, active: danmakuActive && danmakuSource === 'comments' });
   const officialDanmaku = useOfficialDanmaku({ seriesId: activeSeriesId, vid: current?.vid, active: danmakuActive && danmakuSource === 'official', preferences: commentDanmaku });
   const danmaku = { ...(danmakuSource === 'official' ? officialDanmaku : commentDanmaku), sourceKind: danmakuSource, setSource: writeDanmakuSource };
@@ -2283,7 +2296,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       } else if (an || (isImmersive && isSeriesLocked)) {
         const hasLocked = episodes.some(ep => ep.locked);
         showToast(hasLocked ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
-        if (!immersive && !hasLocked && stateRef.current.autoNextSeason && sid && window.electronAPI?.findSeriesSequels) {
+        if (!immersive && !hasLocked && isModuleEnabledSync('playback_enhance') && stateRef.current.autoNextSeason && sid && window.electronAPI?.findSeriesSequels) {
           window.electronAPI.findSeriesSequels(sid).then(res => {
             if (!mountedRef.current || stateRef.current.activeSeriesId !== sid) return;
             const first = Array.isArray(res?.results) ? res.results[0] : null;
@@ -3420,10 +3433,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           <p>{t("还没有可播放的短剧")}</p>
           <p className="player-empty-sub">{t("先发现或搜索一部短剧，在这里选择集数、观看和管理。")}</p>
           <div className="player-empty-actions">
-            {onNavigate && (
+            {onNavigate && discoverEnabled && (
               <button className="btn btn-primary" onClick={() => onNavigate('browse')}>{t("发现短剧")}</button>
             )}
-            {onNavigate && (
+            {onNavigate && searchResolveEnabled && (
               <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("搜索剧集")}</button>
             )}
           </div>
@@ -3438,8 +3451,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       {/* 剧集选择：当前剧 + 下拉管理面板（替代原来会越堆越长的横条） */}
       <div className="player-series-row" hidden={actionsHidden || (mobile && controlsHidden)}>
         <div className="player-series-current">
-          <span className="player-series-name" title={detail ? detail.series_title : ''}>
-            {detail ? detail.series_title : '—'}
+          <span className="player-series-name" title={detail ? tc(detail.series_title) : ''}>
+            {detail ? tc(detail.series_title) : '—'}
           </span>
           <span className="player-stat">{t(mobile ? `第 ${currentIndex} 集 · 共 ${episodes.length || 0} 集` : `已下载 ${playableCount} / ${episodes.length || 0} 集`)}</span>
         </div>
@@ -3451,7 +3464,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
         </div>
       )}
       {!mobile && <div className="player-online-quality-row" hidden={actionsHidden}>
-          {!immersive && <div className="episode-group-tools">
+          {!immersive && playbackEnhanceEnabled && <div className="episode-group-tools">
             <button className={`btn btn-outline ${groupSize ? 'btn-autonext-on' : ''}`} aria-pressed={!!groupSize}
               disabled={!groupSize && !validSize} title={t("每部剧单独设置。组内连续播放，进度条按可播放的原集等分")}
               onClick={() => changeGrouping(groupSize ? 0 : Number(draftSize))}>{t("多集合一 ")}{t(groupSize ? '开' : '关')}</button>
@@ -3491,7 +3504,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
 
       <div className="player-header" hidden={actionsHidden}>
         <div className="player-header-right">
-          {!mobile && <button className="btn btn-outline" disabled={current?.status !== 'completed'}
+          {!mobile && playbackEnhanceEnabled && <button className="btn btn-outline" disabled={current?.status !== 'completed'}
             title={t("用系统为 MP4 设置的默认播放器打开已下载本集；可在系统中设为 VLC、IINA 等播放器")}
             onClick={async () => {
               videoRef.current?.pause();
@@ -3527,7 +3540,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
             title={group ? t("按播放顺序为需要转换的分集预转码") : t("配合“缓存后续 2 集”在后台将后续分集预转为 H.264 兼容格式，切集直接播放；默认关闭")}>
             <Zap size={15} />{t("后台转码 ")}{t(bgCompatTranscode ? '开' : '关')}
           </button>}
-          {!mobile && <button aria-pressed={autoDelete} className={`btn btn-outline ${autoDelete ? 'btn-autonext-on' : ''}`}
+          {!mobile && downloadSuiteEnabled && <button aria-pressed={autoDelete} className={`btn btn-outline ${autoDelete ? 'btn-autonext-on' : ''}`}
             disabled={qualityLoading || playbackSettingSaving}
             title={group ? t("大集结束时删除本组已播完的原集文件和缓存，跳过的原集保留") : t("看完一集后删除该集的下载文件与播放缓存；开启前需确认")}
             onClick={() => autoDelete ? savePlaybackSetting('auto_delete_watched', false, setAutoDelete) : setConfirmAsk({
@@ -3590,7 +3603,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       {/* 播放区 */}
       <div className="player-floating-slot" ref={floatingPlayer.attachSlot}>
         {floatingPlayer.floating && <div className="player-floating-placeholder" role="status">
-          <p>{t("正在悬浮窗播放《")}{detail?.series_title}》</p>
+          <p>{t("正在悬浮窗播放《")}{tc(detail?.series_title)}》</p>
           <button className="btn btn-outline" onClick={floatingPlayer.toggle}>{t("返回主窗口")}</button>
         </div>}
       </div>
@@ -3753,11 +3766,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           </div>}
         <canvas ref={transitionFrameRef} className="player-transition-frame" aria-hidden="true"
           style={{ visibility: holdingFrame ? 'visible' : 'hidden' }} />
-        <VideoEnhancement videoRef={videoRef} source={mediaSource} available={visualActive} enhancement={enhancement} />
-        {danmakuSource === 'official'
+        {playbackEnhanceEnabled && <VideoEnhancement videoRef={videoRef} source={mediaSource} available={visualActive} enhancement={enhancement} />}
+        {danmakuCommunityEnabled && (danmakuSource === 'official'
           ? <OfficialDanmaku clipOffset={movieClip?.start || 0} videoRef={videoRef} source={mediaSource} available={visualActive} danmaku={danmaku} />
-          : <CommentDanmaku videoRef={videoRef} source={mediaSource} available={visualActive} danmaku={danmaku} />}
-      <PlayerControls floating={floatingPlayer.floating || nativePictureInPicture} onToggleFloating={async () => {
+          : <CommentDanmaku videoRef={videoRef} source={mediaSource} available={visualActive} danmaku={danmaku} />)}
+      <PlayerControls floating={floatingPlayer.floating || nativePictureInPicture} onToggleFloating={stealthDeskEnabled ? async () => {
           if (document.querySelector('.stealth-mode')) throw new Error('请先退出小窗模式');
           changeWindowFill(false);
           const video = videoRef.current;
@@ -3777,19 +3790,19 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           const owner = stageRef.current?.ownerDocument || document;
           if (owner.fullscreenElement) await owner.exitFullscreen();
           floatingPlayer.toggle();
-        }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls && !pureWatchMode ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={!!nextForPlayback(currentIndex)} holdSpeedActive={holdSpeedVisible} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
+        } : undefined} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={danmakuCommunityEnabled && showDanmakuControls && !pureWatchMode ? danmaku : null} enhancement={playbackEnhanceEnabled ? enhancement : null} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={!!nextForPlayback(currentIndex)} holdSpeedActive={holdSpeedVisible} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={playbackEnhanceEnabled && lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
           seriesSkip={seriesSkipSettings} onSeriesSkipChange={changeSeriesSkipSettings}
           seriesId={activeSeriesId}
           seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode}
-          onSelectSeason={externalSelectSeason || (!mobile ? switchToSeason : undefined)}
+          onSelectSeason={playbackEnhanceEnabled ? (externalSelectSeason || (!mobile ? switchToSeason : undefined)) : undefined}
           switchingSeasonId={externalSelectSeason ? externalSwitchingSeasonId : switchingSeasonId}
-          grouping={grouping} onGroupSeek={seekInGroup} movieClip={movieClip}
+          grouping={playbackEnhanceEnabled ? grouping : null} onGroupSeek={seekInGroup} movieClip={movieClip}
           episodesOpen={episodesOpen} onOpenEpisodes={mobile ? () => setEpisodesOpen(true) : undefined}
-          onOpenDownloads={mobile ? () => onNavigate?.('manager') : undefined}
+          onOpenDownloads={mobile && downloadSuiteEnabled ? () => onNavigate?.('manager') : undefined}
           cacheNext={cacheNext} autoNext={autoNext} autoDelete={autoDelete} playbackSettingsBusy={qualityLoading || playbackSettingSaving}
           onToggleCacheNext={mobile ? () => savePlaybackSetting('cache_next_episode', !cacheNext, setCacheNext) : undefined}
           onToggleAutoNext={mobile ? () => setAutoNext(value => !value) : undefined}
-          onToggleAutoDelete={mobile ? () => autoDelete
+          onToggleAutoDelete={mobile && downloadSuiteEnabled ? () => autoDelete
             ? savePlaybackSetting('auto_delete_watched', false, setAutoDelete)
             : setConfirmAsk({
               title: '开启看完自动删除',
@@ -3802,15 +3815,15 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           decoderMode={fastConversion ? 'hardware' : softwareDecode ? 'software' : 'auto'} onDecoderChange={changeDecoder} decoderBusy={qualityLoading || playbackSettingSaving}
           onlineQuality={onlineQuality} supportsOnlineQuality={supportsOnlineQuality} onQualityChange={changeOnlineQuality}
           pictureMode={pictureMode} onPictureModeChange={changePictureMode} rate={playbackRate} onRateChange={changePlaybackRate} onError={showToast}
-          windowOpacity={windowOpacity} onWindowOpacityChange={!mobile && window.electronAPI?.setWindowOpacity ? changeWindowOpacity : undefined}
+          windowOpacity={windowOpacity} onWindowOpacityChange={!mobile && stealthDeskEnabled && window.electronAPI?.setWindowOpacity ? changeWindowOpacity : undefined}
           mousePassthrough={mousePassthrough} mousePassthroughKey={mousePassthroughKey}
-          onToggleMousePassthrough={!mobile && window.electronAPI?.toggleMousePassthrough ? toggleMousePassthrough : undefined}
+          onToggleMousePassthrough={!mobile && stealthDeskEnabled && window.electronAPI?.toggleMousePassthrough ? toggleMousePassthrough : undefined}
           portraitFitted={portraitFitted}
-          onFitPortraitWindow={!mobile && window.electronAPI?.fitPortraitWindow ? fitPortraitWindow : undefined}
-          onSaveScreenshot={!mobile && window.electronAPI?.saveVideoScreenshot ? saveVideoScreenshot : undefined}
-          onSendDanmaku={!pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) && current?.vid && window.electronAPI?.publishAccountInteraction ? sendLiveDanmaku : undefined} />
+          onFitPortraitWindow={!mobile && stealthDeskEnabled && window.electronAPI?.fitPortraitWindow ? fitPortraitWindow : undefined}
+          onSaveScreenshot={!mobile && playbackEnhanceEnabled && window.electronAPI?.saveVideoScreenshot ? saveVideoScreenshot : undefined}
+          onSendDanmaku={danmakuCommunityEnabled && accountEnabled && !pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) && current?.vid && window.electronAPI?.publishAccountInteraction ? sendLiveDanmaku : undefined} />
         {nextSeasonPrompt && <div className="player-next-season-banner" role="status">
-          <span>{t('本季已播完 · 发现下一季《{0}》', [nextSeasonPrompt.series_title])}</span>
+          <span>{t('本季已播完 · 发现下一季《{0}》', [tc(nextSeasonPrompt.series_title)])}</span>
           <div className="player-next-season-actions">
             <button type="button" className="btn btn-primary btn-sm" onClick={playPromptedNextSeason}>{t('立即播放下一季')}</button>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setNextSeasonPrompt(null)}>{t('暂不播放')}</button>
@@ -3976,8 +3989,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       {current && (
         <div className="player-now">
           <span className="player-now-title">
-            {t("《{0}》第 {1} 集", [detail?.series_title || '', current.vid_index])}</span>
-          {current.title && <span className="player-now-sub">{current.title}</span>}
+            {t("《{0}》第 {1} 集", [tc(detail?.series_title || ''), current.vid_index])}</span>
+          {current.title && <span className="player-now-sub">{tc(current.title)}</span>}
           <span className={`player-now-status status-${current.status}`}>
             {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '未下载')}
           </span>
@@ -4039,7 +4052,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
       <div className="player-tips">{t("快捷键：")}{SHORTCUT_ACTIONS.map(action => `${formatShortcut(shortcuts[action.id], t)} ${t(action.label)}`).join(' · ')}{t("。可在设置中更改。")}<br />
         <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("（不保存到下载目录）；双击才加入下载队列。 连播时遇到未下载的集会自动转在线播放。")}</div>
 
-      {!actionsHidden && (
+      {!actionsHidden && playbackEnhanceEnabled && (
         <SeasonSwitcher
           seriesId={activeSeriesId}
           active={active && !actionsHidden}
@@ -4048,14 +4061,14 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
           variant="section"
           disableUpcoming
           onSelectSeason={switchToSeason}
-          onBatchDownloadSeasons={!mobile && typeof window.electronAPI?.hongguoDownloadBatch === 'function' ? handleBatchDownloadSeasons : undefined}
+          onBatchDownloadSeasons={!mobile && downloadSuiteEnabled && typeof window.electronAPI?.hongguoDownloadBatch === 'function' ? handleBatchDownloadSeasons : undefined}
           onCancelBatchDownload={handleCancelBatchDownloadSeasons}
           batchDownloading={seasonBatchState.running}
           batchStatusText={seasonBatchState.statusText}
         />
       )}
 
-      <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
+      {downloadSuiteEnabled && <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
         <h3 id="player-download-heading">{t("下载清晰度")}</h3>
         <div className="player-management-actions">
             <select className="input-field" aria-labelledby="player-download-heading" value={downloadQuality} disabled={qualityLoading}
@@ -4218,22 +4231,22 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
             )}
           </div>
         )}
-      </div>
+      </div>}
 
       </section>
       </div>
 
       <div className="player-footer" hidden={actionsHidden}>
-        {!mobile && <CastPanel seriesId={activeSeriesId} episode={current} title={detail?.series_title} videoRef={videoRef} />}
-        {!pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) ? (
+        {!mobile && dlnaCastEnabled && <CastPanel seriesId={activeSeriesId} episode={current} title={detail?.series_title} videoRef={videoRef} />}
+        {danmakuCommunityEnabled && !pureWatchMode && /^[0-9]{6,30}$/.test(String(activeSeriesId)) ? (
           <CommunityPanel seriesId={activeSeriesId} episodeId={current?.vid} title={detail?.series_title || ''} cover={detail?.cover || ''}
-            trailingAction={<NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />}>
-            <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />
+            trailingAction={downloadSuiteEnabled ? <NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} /> : null}>
+            {playbackEnhanceEnabled && <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />}
           </CommunityPanel>
-        ) : <div className="player-footer-tools">
-          <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />
-          <NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />
-        </div>}
+        ) : (playbackEnhanceEnabled || downloadSuiteEnabled) ? <div className="player-footer-tools">
+          {playbackEnhanceEnabled && <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />}
+          {downloadSuiteEnabled && <NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />}
+        </div> : null}
       </div>
       {toast && <div className="dm-toast dm-toast-success" onClick={() => setToast(null)}>
         {t(toast)}

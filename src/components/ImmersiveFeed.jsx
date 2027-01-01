@@ -1,4 +1,5 @@
-import { getLanguage, t, useLanguage, formatCompactCount } from '../i18n';
+import { getLanguage, t, tc as rawTc, useLanguage, formatCompactCount } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Player from './Player';
 import useMediaSources from './useMediaSources';
@@ -17,6 +18,8 @@ import {
 } from './immersiveFeedModel.mjs';
 import { Bookmark, Download, Film, Heart, Maximize2, MessageSquare, Minimize2, RefreshCw, Search, Share2, Sparkles, X } from './icons';
 import { applyTasteFilter } from './tasteFilter.mjs';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import { SHORTCUT_ACTIONS, readShortcuts, shortcutKey } from '../shortcuts';
 import './ImmersiveFeed.css';
 
@@ -77,6 +80,7 @@ const formatCommentDate = value => {
 
 export default function ImmersiveFeed({ active = true, target, onNavigate, onTargetChange, onStageChange }) {
   useLanguage();
+  const discoverEnabled = useModuleEnabled('discover_browse');
   const { revision } = useMediaSources();
   const [catalogChannel] = useState(readCatalogChannel);
   const [category, setCategory] = useState('hot-drama');
@@ -961,7 +965,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
                 title={t('查看评分与剧评')}
                 onClick={() => openDrawer('details')}
               >
-                <strong>{selected.series_title}</strong>
+                <strong>{tc(selected.series_title)}</strong>
               </button>
             ) : (
               <strong>{t('沉浸刷剧')}</strong>
@@ -1026,14 +1030,14 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
                 <button key={item.series_id} type="button" className="immersive-search-item" onClick={() => playSearchResult(item)}>
                   {item.cover ? <img src={item.cover} alt="" /> : <span className="immersive-search-thumb-fallback"><Film size={16} /></span>}
                   <span className="immersive-search-item-meta">
-                    <strong>{item.series_title}</strong>
-                    <small>{item.episode_count > 0 ? t('{0} 集', [item.episode_count]) : (item.intro || item.series_intro || '')}</small>
+                    <strong>{tc(item.series_title)}</strong>
+                    <small>{item.episode_count > 0 ? t('{0} 集', [item.episode_count]) : tc(item.intro || item.series_intro || '')}</small>
                   </span>
                 </button>
               ))}
             </div>
           )}
-          {onNavigate && (
+          {onNavigate && discoverEnabled && (
             <div className="immersive-search-foot">
               <button type="button" className="immersive-search-full-link" onClick={() => { setSearchOpen(false); onNavigate('browse'); }}>
                 {t('前往完整搜索页')}
@@ -1099,7 +1103,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
               title={t('点击查看评分与剧评')}
               onClick={() => openDrawer('details')}
             >
-              <strong>{selected.series_title}</strong>
+              <strong>{tc(selected.series_title)}</strong>
             </button>
             <span>{tab === 'ranking' && selected.series_id !== pinnedItem?.series_id ? t('榜单第 {0} 名', [index + 1]) : t('第 {0} / {1} 部', [index + 1, visibleItems.length])}</span>
           </p>
@@ -1146,7 +1150,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
           <div className="immersive-detail-hero">
             {selected.cover && <img className="immersive-detail-cover" src={selected.cover} alt="" referrerPolicy="no-referrer" />}
             <div className="immersive-detail-summary">
-              <h3>{selected.series_title}</h3>
+              <h3>{tc(selected.series_title)}</h3>
               <div className="immersive-detail-metrics">
                 {seriesRating != null && (
                   <span className="immersive-detail-score">

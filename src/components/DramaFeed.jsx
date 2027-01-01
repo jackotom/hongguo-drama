@@ -1,7 +1,10 @@
-import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import RandomDrama, { DramaPoster } from './RandomDrama';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
@@ -30,6 +33,7 @@ function clockOf(timestamp) {
 // 先显示会话内上次片单，再后台更新；更新失败保留旧内容。只有“刷新片单”强制取最新。
 function DramaFeed({ active = true, onNavigate }) {
   useLanguage();
+  const searchResolveEnabled = useModuleEnabled('search_resolve');
   const [source, setSource] = useState('hongguo');
   const [catalogChannel, setCatalogChannel] = useState(() => {
     try { return localStorage.getItem(CATALOG_CHANNEL_KEY) === 'web' ? 'web' : 'app'; }
@@ -232,14 +236,14 @@ function DramaFeed({ active = true, onNavigate }) {
         {error && <p>{t(error)}</p>}
         <p>{t(ranking ? '可在上方切换目录线路或来源，继续发现短剧。' : '可在上方切换来源，继续发现短剧。')}</p>
         <div className="drama-feed-actions"><button className="btn btn-primary" disabled={!source} onClick={() => loadList(true)}>{t("重新加载")}</button>
-          {onNavigate && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}</div>
+          {onNavigate && searchResolveEnabled && <button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button>}</div>
       </div>}
       {selected && <>
         <div className="drama-feed-feature">
           <DramaPoster item={selected} />
           <div className="drama-feed-copy">
             <p className="drama-feed-rank">{t(ranking && selected.rank > 0 ? `榜单第 ${selected.rank} 名` : `本次片单第 ${index + 1} 部`)}{ranking && selected.heat ? ` · ${translateMetric(selected.heat)}` : ''}</p>
-            <h3>{selected.series_title}</h3>
+            <h3>{tc(selected.series_title)}</h3>
             {(formatRatingText(selected.rating) || formatHeatText(selected) || formatFavoriteText(selected.favorite_count) || formatPlayCountText(selected.play_count)) && (
               <div className="series-metrics-bar">
                 {formatRatingText(selected.rating) && <span className="series-metric-rating"><strong>★ {translateMetric(formatRatingText(selected.rating))}</strong></span>}
@@ -272,7 +276,7 @@ function DramaFeed({ active = true, onNavigate }) {
               formatEpisodeText(item) ? t(formatEpisodeText(item)) : '',
             ].filter(Boolean);
             return <button key={item.series_id} className="drama-feed-next" disabled={resolving} onClick={() => selectItem(index + offset + 1)}>
-              <DramaPoster item={item} /><span><strong>{item.series_title}</strong><small>{subBits.join(' · ')}</small></span>
+              <DramaPoster item={item} /><span><strong>{tc(item.series_title)}</strong><small>{subBits.join(' · ')}</small></span>
             </button>;
           })}
         </div></div> : <p className="drama-feed-hint">{t("已到本次片单末尾，换个来源，或摇一摇发现新故事。")}</p>}

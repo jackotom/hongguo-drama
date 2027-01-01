@@ -1,15 +1,20 @@
-import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw, Clock, Search, X } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import { formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
 
 const PREFERENCES_KEY = 'hongguo:watch-history-preferences';
 
 export default function WatchHistory({ active = true, onNavigate }) {
   useLanguage();
+  const discoverEnabled = useModuleEnabled('discover_browse');
+  const accountEnabled = useModuleEnabled('hongguo_account');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -156,7 +161,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
     try {
       let deleteCloud = false;
       const isHongguoId = /^\d{6,30}$/.test(String(row.series_id || ''));
-      if (isHongguoId && typeof window.confirm === 'function'
+      if (accountEnabled && isHongguoId && typeof window.confirm === 'function'
         && typeof window.electronAPI?.getAccountStatus === 'function'
         && typeof window.electronAPI?.getAccountHistory === 'function'
         && typeof window.electronAPI?.deleteAccountHistory === 'function') {
@@ -309,7 +314,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
     </p>}
     {t(loading ? <p role="status">{t("正在读取观看记录…")}</p> : !rows.length ? <div className="history-empty">
       <Clock size={30} /><h2>{t("还没有观看记录")}</h2><p>{t("真正开始播放后，短剧和进度会出现在这里。")}</p>
-      <button className="btn btn-primary" onClick={() => onNavigate?.('browse')}>{t("去发现短剧")}</button>
+      {discoverEnabled && <button className="btn btn-primary" onClick={() => onNavigate?.('browse')}>{t("去发现短剧")}</button>}
     </div> : !visibleRows.length ? <div className="history-empty" role="status">
       <Clock size={30} /><h2>{t(emptyTitle)}</h2>
       {normalizedQuery
@@ -326,7 +331,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       <button className="history-resume" onClick={() => resume(row)} disabled={!active || !!opening || !!removing} aria-label={t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes ? `，新增${row.unreadEpisodes}集` : '，发现疑似续作'}` : ''}`)}>
         {row.cover && !failedCovers[row.series_id] ? <img className="history-cover" src={row.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedCovers(prev => prev[row.series_id] ? prev : { ...prev, [row.series_id]: true })} /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
         <span className="history-copy">
-          <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
+          <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{tc(row.series_title)}</span>
           <span className="history-progress">{t("看到第 ")}{t(row.vid_index)}{t(" 集 / 共 ")}{t(row.total)}{t(" 集 · ")}{t(Math.floor((row.currentTime || 0) / 60))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</span>
           {(formatRatingText(row.rating) || formatHeatText(row) || formatFavoriteText(row.favorite_count) || formatPlayCountText(row.play_count)) && (
             <span className="history-time">{[
@@ -357,7 +362,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
         </div>
       </div>
       </div>
-      {isHead && !!sequels.length && <div className="history-sequels"><span>{t("疑似续作")}</span>{sequels.map(sequel => <button key={sequel.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => resume(sequel.origin, sequel)}>{sequel.series_title}</button>)}</div>}
+      {isHead && !!sequels.length && <div className="history-sequels"><span>{t("疑似续作")}</span>{sequels.map(sequel => <button key={sequel.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => resume(sequel.origin, sequel)}>{tc(sequel.series_title)}</button>)}</div>}
       {isHead && !!upcomingSequels.length && <div className="history-sequels history-sequels-upcoming" title={t("尚未正式上线，仅作预约预告参考，不计入「待观看」")}>
         <span>{t("待上线预告")}</span>
         {upcomingSequels.map(sequel => (
@@ -375,7 +380,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
             })}
           >
             <span className="history-upcoming-badge">{t(sequel.preview_badge || '预告')}</span>
-            <span>{sequel.series_title}</span>
+            <span>{tc(sequel.series_title)}</span>
             {sequel.schedule_text && <span className="history-upcoming-schedule">{t(sequel.schedule_text)}</span>}
           </button>
         ))}
@@ -383,9 +388,9 @@ export default function WatchHistory({ active = true, onNavigate }) {
       {isHead && !!similar.length && <div className="history-sequels" title={t("名称相近，仅供核对；不会用于隐藏低季或批量归组")}>
         <span>{t("疑似同剧（仅提示）")}</span>{similar.map(candidate => <button key={candidate.series_id} className="btn btn-outline btn-sm" disabled={!active || !!opening || !!removing} onClick={() => (candidate.upcoming ? setDetailSeries({ series_id: candidate.series_id, series_title: candidate.series_title, upcoming: true, ...(candidate.schedule_text ? { schedule_text: candidate.schedule_text } : {}), ...(candidate.preview_badge ? { preview_badge: candidate.preview_badge } : {}) }) : resume(candidate.origin, candidate))}>
           {candidate.upcoming && <span className="history-upcoming-badge">{t(candidate.preview_badge || '预告')}</span>}
-          {candidate.series_title}
+          {tc(candidate.series_title)}
         </button>)}
-        {similar.filter(candidate => rows.some(item => item.series_id === candidate.series_id)).map(candidate => <button key={`group:${candidate.series_id}`} className="btn btn-outline btn-sm" onClick={() => decide(candidate.series_id, row.series_id)}>{t("确认《")}{candidate.series_title}{t("》为同剧")}</button>)}
+        {similar.filter(candidate => rows.some(item => item.series_id === candidate.series_id)).map(candidate => <button key={`group:${candidate.series_id}`} className="btn btn-outline btn-sm" onClick={() => decide(candidate.series_id, row.series_id)}>{t("确认《")}{tc(candidate.series_title)}{t("》为同剧")}</button>)}
       </div>}
       {row.lastEpisodeCheckError && <p className="history-check-error">{t("分集更新检查未完成：")}{t(row.lastEpisodeCheckError)}</p>}
       {row.lastSequelCheckError && <p className="history-check-error">{t("续作检查未完成：")}{t(row.lastSequelCheckError)}</p>}

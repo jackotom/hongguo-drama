@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { t, translateMetric, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import useDialogKeyboard from './useDialogKeyboard';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { Film, RefreshCw, Download, Play, Check, X } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import SeriesQuickActions from './SeriesQuickActions';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import {
   formatRatingText,
   formatRatingCountText,
@@ -39,6 +42,7 @@ export default function SeriesDetailDrawer({
   onPublicDetails,
 }) {
   useLanguage();
+  const downloadSuiteEnabled = useModuleEnabled('download_suite');
   const mobile = window.electronAPI?.platform === 'android';
   const { sources: mediaSources } = useMediaSources();
   const [detail, setDetail] = useState(null);
@@ -281,7 +285,7 @@ export default function SeriesDetailDrawer({
         <div className="browse-drawer-head">
           <div className="browse-drawer-title">
             <Film size={18} />
-            <span>{detail ? `《${detail.series_title}》` : series?.series_title ? `《${series.series_title}》` : t("加载中…")}</span>
+            <span>{detail ? `《${tc(detail.series_title)}》` : series?.series_title ? `《${tc(series.series_title)}》` : t("加载中…")}</span>
             {isUpcoming && <span className="badge-preview">{t("预告")}</span>}
           </div>
           <button className="icon-btn" onClick={handleClose} title={t("关闭")}>
@@ -352,7 +356,7 @@ export default function SeriesDetailDrawer({
                     <div className="browse-drawer-sub">{t("该剧尚未上线或暂无公开分集，可先收藏、追更或预约。")}</div>
                   )}
                   {detail.description && (
-                    <p className="browse-drawer-desc">{detail.description}</p>
+                    <p className="browse-drawer-desc">{tc(detail.description)}</p>
                   )}
                   {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                     <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
@@ -426,7 +430,7 @@ export default function SeriesDetailDrawer({
                 {t(mobile && selectingDownloads ? '返回播放' : '立即播放')}
               </button>
               <div className="browse-foot-right">
-                {!isUpcoming && (
+                {!isUpcoming && downloadSuiteEnabled && (
                   <button
                     className={`btn ${mobile && !selectingDownloads ? 'btn-outline' : 'btn-primary'}`}
                     disabled={submitting || ((!mobile || selectingDownloads) && selectedIdx.size === 0)}

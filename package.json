@@ -31,6 +31,7 @@
   "dependencies": {
     "axios": "1.20.0",
     "electron-updater": "6.8.9",
+    "opencc-js": "^1.4.2",
     "openhongguo": "0.4.1"
   },
   "devDependencies": {
@@ -278,4 +279,3 @@
   "homepage": "https://github.com/jackotom/hongguo-drama",
   "bugs": "https://github.com/jackotom/hongguo-drama/issues"
 }
-

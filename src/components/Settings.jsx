@@ -6,14 +6,6 @@ import useDialogKeyboard from './useDialogKeyboard';
 import './Settings.css';
 import AppearanceSettings from './AppearanceSettings';
 import SidebarModulesSettings from './SidebarModulesSettings';
-
-const PURE_WATCH_MODE_STORAGE_KEY = 'hongguo:pure-watch-mode:v1';
-function writePureWatchMode(enabled) {
-  try {
-    if (enabled === true) window.localStorage?.setItem(PURE_WATCH_MODE_STORAGE_KEY, '1');
-    else window.localStorage?.removeItem(PURE_WATCH_MODE_STORAGE_KEY);
-  } catch {}
-}
 import ShortcutSettings from './ShortcutSettings';
 import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
@@ -152,6 +144,8 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     pure_watch_mode: false,
+    disabled_modules: [],
+    module_preset: 'full',
     background_compat_transcode: false,
     tray_enabled: false,
     mouse_passthrough_key: 'CommandOrControl+Shift+T',
@@ -277,7 +271,6 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       if (version === refreshVersion.current) {
-        writePureWatchMode(fresh.pure_watch_mode === true);
         if (fresh.download_encoder && fresh.download_encoder !== 'cpu') setLastGpuEncoder(fresh.download_encoder);
         setSettings(fresh);
         setTastePreferDraft((fresh.taste_prefer_tags || []).join('，'));
@@ -297,7 +290,6 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       if (version !== refreshVersion.current || savingRef.current) return;
-      if (!instantSwitchPending.current.has('pure_watch_mode')) writePureWatchMode(fresh.pure_watch_mode === true);
       if (!instantSwitchPending.current.has('download_encoder') && fresh.download_encoder && fresh.download_encoder !== 'cpu') {
         setLastGpuEncoder(fresh.download_encoder);
       }
@@ -397,7 +389,6 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     try {
       const result = await window.electronAPI.saveSettings({ [key]: nextValue });
       if (!result?.success) throw new Error(result?.error || '设置保存失败，请重试');
-      if (key === 'pure_watch_mode') writePureWatchMode(nextValue);
       const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       setSettings(prev => {
         if (!prev) return fresh;
@@ -656,6 +647,17 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
 
   const proxyInfo = describeProxy(settings);
   const mode = proxyDraft ? proxyDraft.proxy_mode : 'system';
+  const disabledModulesSet = new Set(Array.isArray(settings.disabled_modules) ? settings.disabled_modules : []);
+  const modEnabled = (id) => !disabledModulesSet.has(id);
+  const stealthDeskEnabled = modEnabled('stealth_desk');
+  const downloadSuiteEnabled = modEnabled('download_suite');
+  const danmakuCommunityEnabled = modEnabled('danmaku_community');
+  const playbackEnhanceEnabled = modEnabled('playback_enhance');
+  const watchHistoryEnabled = modEnabled('watch_history');
+  const multiSourcesEnabled = modEnabled('multi_sources');
+  const updatesAnnouncementsEnabled = modEnabled('updates_announcements');
+  const tasteFilterEnabled = modEnabled('immersive_feed') || modEnabled('discover_browse');
+  const searchResolveEnabled = modEnabled('search_resolve');
 
   return (
     <div className="settings-container">
@@ -665,43 +667,32 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
       </div>
 
       <section className="settings-card" aria-label={t("外观设置")}><AppearanceSettings active={active} /></section>
-      <section className="settings-card" aria-label={t("纯刷剧模式")}>
-        <div className="settings-group pure-watch-group">
-          <span className="settings-label">{t("纯刷剧模式（无互动极简版）")}</span>
-          <label className="proxy-switch-row">
-            <input
-              type="checkbox"
-              aria-label={t("开启纯刷剧模式")}
-              checked={settings.pure_watch_mode === true}
-              disabled={instantSwitchSaving.pure_watch_mode}
-              onChange={event => toggleInstantSwitch('pure_watch_mode', event.target.checked)}
-            />
-            <span className="proxy-switch-text">
-              {t("开启纯刷剧模式")}
-              <em>{t("默认关闭。勾选立即生效：隐藏热播推荐、沉浸刷剧、红果账号与弹幕/评论互动，仅保留本机观看记录且不触发云端同步；关闭后恢复原有设置与数据。")}</em>
-            </span>
-          </label>
-        </div>
+      <section className="settings-card" aria-label={t("侧边栏模块设置")}>
+        <SidebarModulesSettings
+          settings={settings}
+          onModulesSaved={(patch) => setSettings(prev => (prev ? { ...prev, ...patch } : prev))}
+        />
       </section>
-      <section className="settings-card" aria-label={t("下载画质降级")}>
-        <div className="settings-group">
-          <span className="settings-label">{t("下载画质自动降级")}</span>
-          <label className="proxy-switch-row">
-            <input
-              type="checkbox"
-              aria-label={t("允许自动降级下载低画质")}
-              checked={settings.download_allow_lower_quality !== false}
-              disabled={instantSwitchSaving.download_allow_lower_quality}
-              onChange={event => toggleInstantSwitch('download_allow_lower_quality', event.target.checked)}
-            />
-            <span className="proxy-switch-text">
-              {t("允许自动降级下载低画质")}
-              <em>{t("默认开启。勾选时，若选定清晰度暂不可用会自动降级下载更低画质并提示；关闭后严格按所选清晰度下载，未获取到对应画质时直接报错，不自动落盘低画质文件。")}</em>
-            </span>
-          </label>
-        </div>
-      </section>
-      <section className="settings-card" aria-label={t("侧边栏模块设置")}><SidebarModulesSettings pureWatchMode={settings.pure_watch_mode === true} /></section>
+      {downloadSuiteEnabled && (
+        <section className="settings-card" aria-label={t("下载画质降级")}>
+          <div className="settings-group">
+            <span className="settings-label">{t("下载画质自动降级")}</span>
+            <label className="proxy-switch-row">
+              <input
+                type="checkbox"
+                aria-label={t("允许自动降级下载低画质")}
+                checked={settings.download_allow_lower_quality !== false}
+                disabled={instantSwitchSaving.download_allow_lower_quality}
+                onChange={event => toggleInstantSwitch('download_allow_lower_quality', event.target.checked)}
+              />
+              <span className="proxy-switch-text">
+                {t("允许自动降级下载低画质")}
+                <em>{t("默认开启。勾选时，若选定清晰度暂不可用会自动降级下载更低画质并提示；关闭后严格按所选清晰度下载，未获取到对应画质时直接报错，不自动落盘低画质文件。")}</em>
+              </span>
+            </label>
+          </div>
+        </section>
+      )}
       <fieldset className="settings-card" disabled={saving} aria-label={t("网络代理")}>
         <div className="settings-group">
           <label className="settings-label">{t("网络代理")}</label>
@@ -717,29 +708,31 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
         </div>
 
       </fieldset>
-      <ShortcutSettings active={active} />
-      <section className="settings-card" aria-label={t("画中画小窗设置")}>
-        <div className="settings-group">
-          <label className="settings-label" htmlFor="picture-in-picture-mode">{t("画中画小窗")}</label>
-          <select id="picture-in-picture-mode" className="input-field select-field"
-            value={settings.picture_in_picture_mode === 'native' ? 'native' : 'custom'}
-            disabled={!active || saving || pictureModeSaving}
-            aria-describedby="picture-in-picture-mode-hint"
-            onChange={changePictureInPictureMode}>
-            <option value="native">{t("系统原生")}</option>
-            <option value="custom">{t("应用自带")}</option>
-          </select>
-          <p className="settings-hint" id="picture-in-picture-mode-hint">{t("选择立即自动保存。已打开的小窗不会被中断或切换，下次开启时生效。系统原生使用操作系统的画中画能力；应用自带可显示当前剧名，并支持返回主窗口。")}</p>
-          {(pictureModeSaving || pictureModeNotice) && <p className="settings-hint" role="status">{t(pictureModeSaving ? '正在保存…' : pictureModeNotice)}</p>}
-          {pictureModeError && <p className="appearance-error" role="alert">{t(pictureModeError)}</p>}
-        </div>
-      </section>
-      {window.electronAPI.platform !== 'android' && <section className="settings-card" aria-label={t('小窗模式')}>
+      <ShortcutSettings active={active} showBossKey={stealthDeskEnabled} />
+      {stealthDeskEnabled && (
+        <section className="settings-card" aria-label={t("画中画小窗设置")}>
+          <div className="settings-group">
+            <label className="settings-label" htmlFor="picture-in-picture-mode">{t("画中画小窗")}</label>
+            <select id="picture-in-picture-mode" className="input-field select-field"
+              value={settings.picture_in_picture_mode === 'native' ? 'native' : 'custom'}
+              disabled={!active || saving || pictureModeSaving}
+              aria-describedby="picture-in-picture-mode-hint"
+              onChange={changePictureInPictureMode}>
+              <option value="native">{t("系统原生")}</option>
+              <option value="custom">{t("应用自带")}</option>
+            </select>
+            <p className="settings-hint" id="picture-in-picture-mode-hint">{t("选择立即自动保存。已打开的小窗不会被中断或切换，下次开启时生效。系统原生使用操作系统的画中画能力；应用自带可显示当前剧名，并支持返回主窗口。")}</p>
+            {(pictureModeSaving || pictureModeNotice) && <p className="settings-hint" role="status">{t(pictureModeSaving ? '正在保存…' : pictureModeNotice)}</p>}
+            {pictureModeError && <p className="appearance-error" role="alert">{t(pictureModeError)}</p>}
+          </div>
+        </section>
+      )}
+      {stealthDeskEnabled && window.electronAPI.platform !== 'android' && <section className="settings-card" aria-label={t('小窗模式')}>
         <StealthWakeRegion active={active} focusRequest={wakeRegionFocus} />
       </section>}
-      <BuiltinSources />
-      <CustomSources active={active} />
-      <p className="settings-hint">{t("播放页顶部可开启小窗模式：窗口缩小、置顶并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续，Esc 或 Dock 可恢复主窗口。")}</p>
+      {multiSourcesEnabled && <BuiltinSources />}
+      {multiSourcesEnabled && <CustomSources active={active} />}
+      {stealthDeskEnabled && <p className="settings-hint">{t("播放页顶部可开启小窗模式：窗口缩小、置顶并在支持的系统上跨虚拟桌面可见；鼠标移开时暂停隐藏，移回继续，Esc 或 Dock 可恢复主窗口。")}</p>}
       <fieldset ref={playbackCardRef} id="playback-settings-card" className={`settings-card${playbackHighlighted ? ' settings-card-focused' : ''}`} disabled={saving}>
         <div className="settings-group">
           <span className="settings-label">{t("播放与缓存")}</span>
@@ -747,16 +740,16 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.compat_mode !== false} onChange={event => update('compat_mode', event.target.checked)} /><span className="proxy-switch-text">{t("自动兼容模式")}<em>{t("无法解码时尝试转码播放，解决部分黑屏有声问题。")}</em></span></label>
           {window.electronAPI.platform !== 'android' && (
             <>
-              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} disabled={instantSwitchSaving.lights_off_mode} onChange={event => toggleInstantSwitch('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>
+              {playbackEnhanceEnabled && <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} disabled={instantSwitchSaving.lights_off_mode} onChange={event => toggleInstantSwitch('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>}
               <label className="proxy-switch-row"><input type="checkbox" aria-label={t("缓存时后台预转码")} checked={settings.background_compat_transcode === true} disabled={instantSwitchSaving.background_compat_transcode} onChange={event => toggleInstantSwitch('background_compat_transcode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存时后台预转码")}<em>{t("默认关闭。勾选立即生效：配合“缓存后续 2 集”，播放当前集时在后台把后续分集提前转为 H.264 兼容格式，切集直接播放（单任务低占用，不抢当前集）。")}</em></span></label>
-              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("关闭窗口最小化到系统托盘")} checked={settings.tray_enabled === true} disabled={instantSwitchSaving.tray_enabled} onChange={event => toggleInstantSwitch('tray_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("关闭窗口最小化到系统托盘")}<em>{t("勾选后，点击关闭按钮隐藏到系统托盘常驻，可通过托盘菜单随时恢复窗口或关闭鼠标穿透。")}</em></span></label>
+              {stealthDeskEnabled && <label className="proxy-switch-row"><input type="checkbox" aria-label={t("关闭窗口最小化到系统托盘")} checked={settings.tray_enabled === true} disabled={instantSwitchSaving.tray_enabled} onChange={event => toggleInstantSwitch('tray_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("关闭窗口最小化到系统托盘")}<em>{t("勾选后，点击关闭按钮隐藏到系统托盘常驻，可通过托盘菜单随时恢复窗口或关闭鼠标穿透。")}</em></span></label>}
             </>
           )}
-          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播完本季自动检索下一季")} checked={settings.auto_next_season !== false} disabled={instantSwitchSaving.auto_next_season} onChange={event => toggleInstantSwitch('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("播完本季自动检索下一季")}<em>{t("开启连播并看完最后一集时，自动检索同名续作并在播放区提示一键连看。")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" checked={settings.auto_delete_watched === true} onChange={event => update('auto_delete_watched', event.target.checked)} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后删除该集已下载的视频、在线播放缓存和转码缓存。下载文件会永久删除；需要时可重新下载。保存后生效。")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled !== false} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
+          {playbackEnhanceEnabled && <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播完本季自动检索下一季")} checked={settings.auto_next_season !== false} disabled={instantSwitchSaving.auto_next_season} onChange={event => toggleInstantSwitch('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("播完本季自动检索下一季")}<em>{t("开启连播并看完最后一集时，自动检索同名续作并在播放区提示一键连看。")}</em></span></label>}
+          {downloadSuiteEnabled && <label className="proxy-switch-row"><input type="checkbox" checked={settings.auto_delete_watched === true} onChange={event => update('auto_delete_watched', event.target.checked)} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后删除该集已下载的视频、在线播放缓存和转码缓存。下载文件会永久删除；需要时可重新下载。保存后生效。")}</em></span></label>}
+          {searchResolveEnabled && <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled !== false} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>}
         </div>
-        {window.electronAPI.platform !== 'android' && window.electronAPI?.setMousePassthroughKey && (
+        {stealthDeskEnabled && window.electronAPI.platform !== 'android' && window.electronAPI?.setMousePassthroughKey && (
           <div className="settings-group">
             <label className="settings-label" htmlFor="mouse-passthrough-key">{t("鼠标穿透全局快捷键")}</label>
             <div className="preset-row">
@@ -777,7 +770,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           </div>
         )}
 
-        {window.electronAPI?.saveTastePreferences && (
+        {tasteFilterEnabled && window.electronAPI?.saveTastePreferences && (
           <div className="settings-group">
             <span className="settings-label">{t("刷剧口味偏好与屏蔽标签")}</span>
             <p className="settings-hint">{t("用于「沉浸刷剧」与「发现短剧」自动过滤不想看的题材并优先推荐偏好题材。")}</p>
@@ -815,6 +808,8 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           </div>
         )}
 
+        {danmakuCommunityEnabled && (
+        <>
         <div className="settings-group">
           <span className="settings-label">{t("弹幕按钮设置")}</span>
           <div className="settings-inline-save">
@@ -835,6 +830,10 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             } catch (error) { setSaveError(error.message || '来源链接打开失败'); }
           }}>{t("弹幕实现参考 dawei233/hongguo-drama（GPL-3.0）")}</button>
         </div>
+        </>
+        )}
+        {downloadSuiteEnabled && (
+        <>
         <div className="settings-group">
           <label className="settings-label">{t("下载目录")}</label>
           <div className="folder-row">
@@ -1016,14 +1015,18 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           </select>
           <p className="settings-hint">{t("同时编码 ")}<b>{settings.max_concurrent_transcode || 1}</b>{t(" 个视频（切换立即生效）。多核 CPU 或显卡加速可适当调高以加快下载编码统一速度，建议 1~4；ByteVC2 片源因解码内存占用高固定单路转换。")}</p>
         </div>
+        </>
+        )}
 
 
+        {watchHistoryEnabled && (
         <div className="settings-group">
           <span className="settings-label">{t("追剧提醒")}</span>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_updates_enabled !== false} onChange={event => update('watch_updates_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("自动检查新集")}<em>{t("应用运行期间，每部剧约 6 小时检查一次；列表较多时分批检查")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_sequels_enabled !== false} onChange={event => update('watch_sequels_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("查找疑似新一季")}<em>{t("约每天按剧名搜索一次，仅提示同名且季数更高的剧；可能遗漏或误报")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_notifications_enabled === true} onChange={event => update('watch_notifications_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("发送系统通知")}<em>{t("默认关闭。开启后还需允许 macOS 通知；关闭不影响观看记录红点")}</em></span></label>
         </div>
+        )}
 
         <div className="settings-group">
           <span className="settings-label">{t("配置文件位置")}</span>
@@ -1103,7 +1106,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <span className="settings-label">{t("独立预览")}</span>
           <p className="settings-hint">{t("预览数据独立保存，不接收正式版更新，不会覆盖已安装的红果短剧。")}</p>
         </div>
-        </> : <>
+        </> : updatesAnnouncementsEnabled ? <>
         <div className="settings-group">
           <span className="settings-label">{t("检测更新")}</span>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("自动检测更新")} checked={settings.app_updates_enabled !== false} onChange={event => update('app_updates_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("自动检测更新")}<em>{t("启动时及运行期间每 6 小时检查正式新版。保存后生效；下载和重启安装都由你点击确认。")}</em></span></label>
@@ -1130,9 +1133,9 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <button type="button" className="btn btn-outline" disabled={settings.app_updates_enabled === false} onClick={() => window.dispatchEvent(new CustomEvent('hongguo-check-app-update'))}><RefreshCw size={15} />{t("检查更新")}</button>
           <p className="settings-hint">{t("可重新打开已关闭的更新提醒、查看下载进度或安装已下载的新版。关闭检测后需重新开启并保存。")}</p>
         </div>
-        </>}
+        </> : null}
 
-        {!preview && <AnnouncementSettings />}
+        {!preview && updatesAnnouncementsEnabled && <AnnouncementSettings />}
 
         <div className={`settings-footer-bar${(dirty || saving || saved || (saveError && !proxyOpen)) ? ' is-sticky' : ''}`}>
           <div className="settings-footer">

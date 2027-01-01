@@ -1985,3 +1985,82 @@ test('fetchNewDramaCalendar uses V5 74532 with CN headers and parallel multi-pag
   assert.equal(burst2.days.find(d => d.dateKey === '2027-01-02')?.hasMore, false);
   assert.ok(tomorrowOffsets.includes(24) && tomorrowOffsets.includes(48), 'future pages advance in 24-item offsets');
 });
+
+test('fetchNewDramaCalendar filters uncurated landpage comic/AI uploads when official subscribe calendar has released items for that date (#317)', async () => {
+  clearNewDramasCache();
+  const mockIdentity = async () => ({
+    device_id: '1234567890123456789',
+    iid: '9876543210987654321',
+    cdid: '12345678-1234-4234-8234-123456789012',
+  });
+  const now = Date.parse('2027-01-01T08:00:00Z');
+  const todayTs = Date.parse('2027-01-01T02:00:00Z');
+
+  const request = async (signed) => {
+    const body = JSON.parse(signed.body.toString());
+    const genre = body.select_items.genre[0];
+    const sort = body.select_items.sort[0];
+    if (genre === 'comic_series' && sort === 'online_time' && body.offset === 0) {
+      return {
+        code: 0,
+        data: {
+          has_more: false,
+          video_data: [
+            // Uncurated bulk UGC comic (content_type 1004, no released_today badge) -> should NOT flood today when official subscribe/list has released items
+            { series_id: '7881000000000000001', title: '海量未入选漫剧1', episode_cnt: 30, content_type: '1004' },
+            // Curated comic also present in official subscribe/list -> MUST remain
+            { series_id: '7881000000000000002', title: '官方精选漫剧', episode_cnt: 40, content_type: '1004' },
+          ],
+        },
+      };
+    }
+    return { code: 0, data: { has_more: false, video_data: [] } };
+  };
+
+  const calendarRequest = async () => ({
+    code: 0,
+    data: {
+      calendar_schema: { date_list: ['20270101'], default_date: '20270101', current_date: '20270101' },
+      has_more: false,
+      next_offset: 2,
+      subscribe_items: [
+        {
+          is_online: true,
+          item_id: '0',
+          subscribe_data: { series_id: '7881000000000000002', title: '官方精选漫剧', episode_cnt: 40, content_type: '1004' },
+          schedule_publish_time: Math.floor(todayTs / 1000),
+        },
+        {
+          is_online: false,
+          item_id: '7881000000000000003',
+          name: '今日待上线新剧',
+          expected_rec_text: '80万人预约',
+          schedule_publish_time: Math.floor(Date.parse('2027-01-01T10:00:00Z') / 1000),
+        },
+      ],
+    },
+  });
+
+  const multiDetailLoader = async (ids) => {
+    const map = new Map();
+    for (const id of ids) map.set(id, { first_online_time: todayTs, schedule_publish_time: 0 });
+    return map;
+  };
+
+  const cal = await fetchNewDramaCalendar({
+    now,
+    identityRequest: mockIdentity,
+    request,
+    calendarRequest,
+    multiDetailLoader,
+    ssrRequest: async () => ({ status: 404, data: '' }),
+  });
+
+  const today = cal.days.find(d => d.dateKey === '2027-01-01');
+  assert.ok(today);
+  const ids = today.items.map(i => i.series_id);
+  assert.equal(ids.includes('7881000000000000001'), false, 'uncurated UGC comic must not inflate today bucket');
+  assert.equal(ids.includes('7881000000000000002'), true, 'official curated comic stays');
+  assert.equal(ids.includes('7881000000000000003'), true, 'today upcoming drama stays');
+  assert.equal(today.count, 2);
+});

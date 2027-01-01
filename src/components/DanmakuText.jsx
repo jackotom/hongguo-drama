@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import * as i18n from '../i18n';
+const tc = v => (typeof i18n?.tc === 'function' ? i18n.tc(v) : v);
 
 const CDN = 'https://lf3-static.bytednsdoc.com/obj/eden-cn/ukj-slcvu-oadvyn/ljhwZthlaukjlkulzlp/share/emoji/8662';
 
@@ -12,12 +14,12 @@ function DanmakuEmoji({ id, emoji }) {
 }
 
 export default function renderDanmaku({ text, images }) {
-  if (!images?.length) return text;
+  if (!images?.length) return tc(text);
   const parts = [];
   let start = 0;
   for (const { offset, id, emoji } of images) {
-    parts.push(text.slice(start, offset), <DanmakuEmoji key={`${offset}-${id}`} id={id} emoji={emoji} />);
+    parts.push(tc(text.slice(start, offset)), <DanmakuEmoji key={`${offset}-${id}`} id={id} emoji={emoji} />);
     start = offset + emoji.length;
   }
-  return [...parts, text.slice(start)];
+  return [...parts, tc(text.slice(start))];
 }

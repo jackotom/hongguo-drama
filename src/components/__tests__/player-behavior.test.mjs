@@ -162,6 +162,7 @@ function mountPlayer(props, { api, softwareDecode = false, savedSoftwareDecode, 
     module, exports: module.exports,
     require(id) {
       if (id === 'react') return react;
+      if (id === '../moduleContext') return { useModuleEnabled: () => true, isModuleEnabledSync: () => true };
       if (id in modules) return modules[id];
       throw new Error(`Unexpected import: ${id}`);
     },
@@ -306,6 +307,7 @@ function mountSettings() {
       if (id === 'react') return react;
       if (id === '../i18n') return { t: value => value, useLanguage() {} };
       if (id === '../sidebarModules.mjs') return { writePureWatchMode: value => value === true };
+      if (id === '../moduleContext') return { setActiveModuleState() {}, useModuleEnabled: () => true, isModuleEnabledSync: () => true };
       if (id === './danmakuSource.mjs') return { useDanmakuSource: () => 'official', writeDanmakuSource() {} };
       if (id === './qualityModel.mjs') return qualityModel;
       if (id === './useDialogKeyboard') return () => {};

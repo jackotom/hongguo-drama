@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formatMonthDay, t, translateMetric, translateSeasonLabel, useLanguage } from '../i18n';
+import { formatMonthDay, t, tc as rawTc, translateMetric, translateSeasonLabel, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import { Calendar, Film, Play, RefreshCw } from './icons';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import {
   formatRatingText,
   formatHeatText,
@@ -52,6 +55,8 @@ const CALENDAR_DAY_PAGE_STEP = 48;
 
 export default function NewDramas({ active = true, onNavigate }) {
   useLanguage();
+  const accountEnabled = useModuleEnabled('hongguo_account');
+  const newDramasEnabled = useModuleEnabled('new_dramas');
   const [tab, setTab] = useState('recommend');
   const [detailSeries, setDetailSeries] = useState(null);
   const [notice, setNotice] = useState(null); // { text, type: 'info' | 'error', showLogin?: boolean }
@@ -157,14 +162,20 @@ export default function NewDramas({ active = true, onNavigate }) {
 
   // 进入「新剧查询」页即静默预热设备身份（保海外直连且消除上新日历冷启注册等待）
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || !newDramasEnabled) return undefined;
     window.electronAPI?.prewarmNewDramas?.().catch?.(() => {});
     return undefined;
-  }, [active]);
+  }, [active, newDramasEnabled]);
 
   // 同步当前登录态与已预约集合
   useEffect(() => {
-    if (!active || !window.electronAPI?.getAccountReservations) return undefined;
+    if (!active || !accountEnabled || !window.electronAPI?.getAccountReservations) {
+      if (!accountEnabled) {
+        setSignedIn(false);
+        setReservedIds(new Set());
+      }
+      return undefined;
+    }
     let cancelled = false;
     const syncReservations = () => {
       window.electronAPI.getAccountReservations({ online: false, offset: 0, count: 100 }).then((res) => {
@@ -755,13 +766,13 @@ export default function NewDramas({ active = true, onNavigate }) {
         </button>
         <div className="new-drama-row-body">
           <h3 className="new-drama-row-title">
-            <button type="button" onClick={() => setDetailSeries(item)}>{item.series_title}</button>
+            <button type="button" onClick={() => setDetailSeries(item)}>{tc(item.series_title)}</button>
             {isUpcoming ? <span className="badge-preview">{t('待上线')}</span> : <span className="badge">{t('已上线')}</span>}
           </h3>
           {Array.isArray(item.tags) && item.tags.length > 0 && (
             <div className="new-drama-row-tags">{item.tags.map(tag => translateMetric(tag)).join(' · ')}</div>
           )}
-          {item.description && <p className="new-drama-row-desc">{item.description}</p>}
+          {item.description && <p className="new-drama-row-desc">{tc(item.description)}</p>}
           <div className="new-drama-row-meta">
             <span className="new-drama-schedule">{scheduleLabel}</span>
             {item.reservation_text && <span>{translateMetric(item.reservation_text)}</span>}
@@ -837,7 +848,7 @@ export default function NewDramas({ active = true, onNavigate }) {
       {notice && (
         <div className={`new-dramas-notice ${notice.type === 'error' ? 'is-error' : ''}`} role={notice.type === 'error' ? 'alert' : 'status'}>
           <span>{t(notice.text)}</span>
-          {notice.showLogin && onNavigate && (
+          {notice.showLogin && accountEnabled && onNavigate && (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('account')}>{t('去红果账号登录')}</button>
           )}
         </div>
@@ -924,7 +935,7 @@ export default function NewDramas({ active = true, onNavigate }) {
                             <span className="browse-hover-play"><Play size={16} />{t('查看')}</span>
                           </div>
                         </div>
-                        <div className="browse-card-title">{item.series_title}</div>
+                        <div className="browse-card-title">{tc(item.series_title)}</div>
                         {Array.isArray(item.tags) && item.tags.length > 0 && (
                           <div className="browse-card-tags">
                             {item.tags.slice(0, 2).map(tag => <span key={tag} className="browse-tag">{translateMetric(tag)}</span>)}

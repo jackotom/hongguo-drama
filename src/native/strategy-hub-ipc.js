@@ -795,6 +795,13 @@ function createStrategyHubController({
     restoreSavedOverride,
     handleProtocolUrl,
     flushPendingDraft,
+    stopBridge: () => {
+      try { return bridge.stop(); } catch { return undefined; }
+    },
+    cancelDiagnose: () => {
+      try { activeDiagnoseController?.abort?.(); } catch {}
+      activeDiagnoseController = null;
+    },
     dispose: () => {
       try { activeDiagnoseController?.abort?.(); } catch {}
       activeDiagnoseController = null;

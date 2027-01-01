@@ -1,7 +1,10 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary, publicDateKey } from '../localLibrary';
 import SeriesQuickActions from './SeriesQuickActions';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import './CommunityPanel.css';
 
 const count = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value.toLocaleString(getLanguage()) : '暂无数据';
@@ -13,6 +16,7 @@ const reviewDate = value => {
 
 export default function CommunityPanel({ seriesId, episodeId, title, cover, children, trailingAction }) {
   useLanguage();
+  const accountEnabled = useModuleEnabled('hongguo_account');
   const id = String(seriesId || '');
   const panelId = useId();
   const [openedSeries, setOpenedSeries] = useState('');
@@ -325,7 +329,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, chil
       <div className="community-actions">
         {t(children)}
         <button type="button" className="btn btn-outline" onClick={shareOfficial}>{t("复制分享链接")}</button>
-        {window.electronAPI?.setSeriesLike && <button type="button" className={`btn ${officialLiked ? 'community-favorited' : 'btn-outline'}`}
+        {accountEnabled && window.electronAPI?.setSeriesLike && <button type="button" className={`btn ${officialLiked ? 'community-favorited' : 'btn-outline'}`}
           aria-pressed={officialLiked} disabled={officialLikeBusy} onClick={toggleOfficialLike}>
           <span className="community-heart" aria-hidden="true">{officialLiked ? '♥' : '♡'}</span>{t(officialLiked ? '已赞（账号）' : '点赞（账号）')}
         </button>}
@@ -397,7 +401,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, chil
                 : <strong>{authorName}</strong>}
               <span>{t(reviewDate(review.created_at))}</span>
             </div>
-            <p>{review.content}</p>
+            <p>{tc(review.content)}</p>
             <div className="community-review-foot">
               {review.rating != null && <span>{t("评分 ")}{t(count(review.rating))}</span>}
               {review.likes != null && <span>{t("公开点赞 ")}{t(count(likesCount))}</span>}
@@ -425,7 +429,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, chil
         <div className="community-creator-head">
           <div>
             <strong>{creatorModal.profile?.name || creatorModal.name}</strong>
-            {creatorModal.profile?.bio && <p>{creatorModal.profile.bio}</p>}
+            {creatorModal.profile?.bio && <p>{tc(creatorModal.profile.bio)}</p>}
           </div>
           <div className="community-creator-actions">
             {creatorModal.profile && window.electronAPI?.setFollowCreator && (
@@ -447,7 +451,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, chil
         {creatorModal.works.length > 0 && <div className="community-creator-works">
           <h4>{t("相关作品")}</h4>
           <ul>{creatorModal.works.map(work => <li key={work.series_id}>
-            <span>{work.series_title}</span>
+            <span>{tc(work.series_title)}</span>
             <button type="button" className="btn btn-outline btn-sm" onClick={async () => {
               setCreatorModal(null);
               try {

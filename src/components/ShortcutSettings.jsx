@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SHORTCUT_ACTIONS, SHORTCUT_SPEED_STEPS, DEFAULT_SHORTCUTS, formatShortcut, readShortcuts, saveShortcuts, shortcutKey, subscribeShortcuts, validateShortcuts } from '../shortcuts';
 import BossKeySettings from './BossKeySettings';
 
-export default function ShortcutSettings({ active = true }) {
+export default function ShortcutSettings({ active = true, showBossKey = true }) {
   useLanguage();
   const capturedKey = useRef(null);
   const [bindings, setBindings] = useState(readShortcuts);
@@ -61,7 +61,7 @@ export default function ShortcutSettings({ active = true }) {
         </button>
       </div>)}
       <div className="shortcut-footer-grid">
-        <BossKeySettings active={active} />
+        {showBossKey && <BossKeySettings active={active} />}
         <label className="shortcut-settings-row shortcut-rate-step" htmlFor="shortcut-speed-step">
           <span>{rateLabel}</span>
           <select id="shortcut-speed-step" className="input-field select-field" value={bindings.speedStep}

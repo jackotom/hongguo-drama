@@ -1,4 +1,6 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import { t, tc as rawTc, matchesDramaQuery as rawMatches, useLanguage, getLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
+const matchesDramaQuery = (text, q) => (typeof rawMatches === 'function' ? rawMatches(text, q) : (!q?.trim() || String(text || '').includes(q.trim())));
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, Upload, User } from './icons';
 import ReleaseCalendar from './ReleaseCalendar';
@@ -68,6 +70,8 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const sectionRef = useRef('history');
   sectionRef.current = section;
   const [likes, setLikes] = useState({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
+  const [likeQuery, setLikeQuery] = useState('');
+  const [likeBusyId, setLikeBusyId] = useState('');
   const [follows, setFollows] = useState({ items: [], hasMore: false, nextOffset: 0, visibleCount: FOLLOWS_PAGE_SIZE, loading: false, loaded: false });
   const [followQuery, setFollowQuery] = useState('');
   const [followBusyId, setFollowBusyId] = useState('');
@@ -89,10 +93,11 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   const mfaGeneration = useRef(0);
   const mfaPollTimer = useRef(null);
   const cooldownTimer = useRef(null);
-  const visibleRows = rows.filter(row => !query.trim() || row.series_title.includes(query.trim()));
-  const filteredFollows = follows.items.filter(row => !followQuery.trim() || row.series_title.includes(followQuery.trim()));
+  const visibleRows = rows.filter(row => matchesDramaQuery(row.series_title, query));
+  const filteredFollows = follows.items.filter(row => matchesDramaQuery(row.series_title, followQuery));
   const visibleFollows = filteredFollows.slice(0, follows.visibleCount);
   const hasMoreFollows = visibleFollows.length < filteredFollows.length || follows.hasMore;
+  const visibleLikes = likes.items.filter(row => matchesDramaQuery(row.series_title, likeQuery));
   const selectedHistorySet = new Set(selectedHistoryIds);
   const allVisibleSelected = visibleRows.length > 0 && visibleRows.every(row => selectedHistorySet.has(row.series_id));
   const supportsDeleteHistory = Boolean(window.electronAPI?.deleteAccountHistory);
@@ -216,6 +221,24 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
       setError(failure.message || '取消追更失败');
     } finally {
       setFollowBusyId('');
+      setBusy(false);
+    }
+  };
+
+  const cancelLike = async item => {
+    if (!item?.series_id || busy || likeBusyId || !window.electronAPI?.setSeriesLike) return;
+    setLikeBusyId(item.series_id);
+    setBusy(true);
+    setError('');
+    try {
+      const res = await window.electronAPI.setSeriesLike({ seriesId: item.series_id, liked: false });
+      if (!res?.success || res.signedIn === false) throw new Error(res?.error || '取消点赞失败');
+      setLikes(prev => ({ ...prev, items: prev.items.filter(row => row.series_id !== item.series_id) }));
+      setStatus(t('已取消点赞《{0}》', [item.series_title]));
+    } catch (failure) {
+      setError(failure.message || '取消点赞失败');
+    } finally {
+      setLikeBusyId('');
       setBusy(false);
     }
   };
@@ -1034,46 +1057,64 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : historyLoading && !rows.length ? <div className="account-history-empty" role="status">{t("正在读取 APP 观看记录…")}</div>
             : !rows.length ? <div className="account-history-empty">{t("APP 还没有观看记录。")}</div>
             : !visibleRows.length ? <div className="account-history-empty">{t("没有匹配的 APP 记录。")}</div>
-            : <ul className="account-history-list">{visibleRows.map(row => <li key={row.series_id} className="account-history-item">
-              {managingHistory && supportsDeleteHistory && (
-                <label className="account-history-check">
-                  <input type="checkbox" checked={selectedHistorySet.has(row.series_id)} disabled={busy || deletingHistory}
-                    aria-label={t("选择 {0}", [row.series_title])}
-                    onChange={() => toggleHistorySelection(row.series_id)} />
-                </label>
-              )}
-              <button type="button" className="account-history-open" disabled={busy || deletingHistory}
-                onClick={() => (managingHistory && supportsDeleteHistory ? toggleHistorySelection(row.series_id) : open(row))}
-                aria-label={managingHistory && supportsDeleteHistory
-                  ? t("选择 {0}", [row.series_title])
-                  : t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
-                <span className="account-history-cover">
-                  {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
-                  <Play size={18} />
-                </span>
-                <span className="account-history-copy">
-                  <strong>{row.series_title}</strong>
-                  <small>{t("看到第 ")}{row.vid_index || '?'}{t(" 集")}{row.total ? t(' / 共 {0} 集', [row.total]) : ''} · {Math.floor((row.currentTime || 0) / 60)}:{String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}</small>
-                  <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
-                </span>
-                {!managingHistory && <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>}
-              </button>
-              {!managingHistory && supportsDeleteHistory && (
-                <button type="button" className="btn btn-outline btn-sm account-history-delete-btn official-favorite-remove"
-                  disabled={busy || deletingHistory}
-                  onClick={() => deleteHistoryItems([row.series_id], row.series_title)}>
-                  {t("删除记录")}
+            : <ul className="account-drama-grid">{visibleRows.map(row => {
+              const selected = selectedHistorySet.has(row.series_id);
+              const progressText = `${t("看到第 ")}${row.vid_index || '?'}${t(" 集")}${row.total ? t(' / 共 {0} 集', [row.total]) : ''}`;
+              const timeText = `${Math.floor((row.currentTime || 0) / 60)}:${String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}`;
+              const updatedText = row.updatedAt
+                ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : t('时间未知');
+              return <li key={row.series_id} className={`account-drama-card${managingHistory && selected ? ' is-selected' : ''}`}>
+                <button type="button" className="account-drama-card-open" disabled={busy || deletingHistory}
+                  onClick={() => (managingHistory && supportsDeleteHistory ? toggleHistorySelection(row.series_id) : open(row))}
+                  aria-label={managingHistory && supportsDeleteHistory
+                    ? t("选择 {0}", [row.series_title])
+                    : t(`继续观看 ${row.series_title} 第${row.vid_index}集`)}>
+                  <span className="account-drama-card-cover">
+                    {managingHistory && supportsDeleteHistory && (
+                      <span className={`account-drama-card-check${selected ? ' is-checked' : ''}`} aria-hidden="true">{selected ? '✓' : ''}</span>
+                    )}
+                    {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
+                    <Play size={18} />
+                  </span>
+                  <span className="account-drama-card-body">
+                    <strong className="account-drama-card-title" title={tc(row.series_title)}>{tc(row.series_title)}</strong>
+                    <span className="account-drama-card-meta">
+                      <span className="account-drama-badge">{progressText}</span>
+                      <span className="account-drama-date">{timeText}</span>
+                    </span>
+                    <span className="account-drama-card-intro">{updatedText}</span>
+                  </span>
                 </button>
-              )}
-              {!managingHistory && (
-                <button type="button" className="btn btn-outline btn-sm account-history-delete-btn"
-                  disabled={busy || deletingHistory}
-                  aria-label={t(`查看《${row.series_title}》详情`)}
-                  onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '' })}>
-                  {t("详情")}
-                </button>
-              )}
-            </li>)}</ul>}
+                {managingHistory && supportsDeleteHistory ? (
+                  <div className="account-drama-card-actions">
+                    <label className="account-drama-select-label">
+                      <input type="checkbox" checked={selected} disabled={busy || deletingHistory}
+                        aria-label={t("选择 {0}", [row.series_title])}
+                        onChange={() => toggleHistorySelection(row.series_id)} />
+                      <span>{t(selected ? '已选中' : '点击选中')}</span>
+                    </label>
+                  </div>
+                ) : (
+                  <div className="account-drama-card-actions">
+                    <button type="button" className="btn btn-sm account-drama-btn-play" disabled={busy || deletingHistory} onClick={() => open(row)}>
+                      <Play size={13} />{t("播放")}
+                    </button>
+                    <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={busy || deletingHistory}
+                      aria-label={t(`查看《${row.series_title}》详情`)}
+                      onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '' })}>
+                      {t("详情")}
+                    </button>
+                    {supportsDeleteHistory && (
+                      <button type="button" className="btn btn-outline btn-sm account-drama-btn-danger" disabled={busy || deletingHistory}
+                        onClick={() => deleteHistoryItems([row.series_id], row.series_title)}>
+                        {t("删除记录")}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>;
+            })}</ul>}
         </section>
 
         <section id="account-favorites-panel" role="tabpanel" hidden={section !== 'favorites'} className="account-panel account-favorites-panel">
@@ -1102,12 +1143,12 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                     <Play size={18} />
                   </span>
                   <span className="account-drama-card-body">
-                    <strong className="account-drama-card-title" title={row.series_title}>{row.series_title}</strong>
+                    <strong className="account-drama-card-title" title={tc(row.series_title)}>{tc(row.series_title)}</strong>
                     <span className="account-drama-card-meta">
                       <span className="account-drama-badge">{row.total ? t('共 {0} 集', [row.total]) : t('集数未知')}</span>
                       {row.collectedAt ? <span className="account-drama-date" title={t('追更时间：{0}', [new Date(row.collectedAt).toLocaleDateString(getLanguage())])}>{new Date(row.collectedAt).toLocaleDateString(getLanguage())}</span> : null}
                     </span>
-                    {row.intro && <span className="account-drama-card-intro" title={row.intro}>{row.intro}</span>}
+                    {row.intro && <span className="account-drama-card-intro" title={tc(row.intro)}>{tc(row.intro)}</span>}
                   </span>
                 </button>
                 <div className="account-drama-card-actions">
@@ -1133,32 +1174,46 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
         <section id="account-likes-panel" role="tabpanel" hidden={section !== 'likes'} className="account-panel">
           <div className="account-history-heading">
             <h3>{t("我的点赞")}</h3>
-            <button className="btn btn-outline btn-sm" type="button" disabled={!account || likes.loading} onClick={() => loadLikes(false)}>
-              <RefreshCw size={14} />{t("刷新")}
-            </button>
+            <div className="account-history-tools">
+              <label>{t("搜索")}<input className="input-field" type="search" value={likeQuery} onChange={event => setLikeQuery(event.target.value)} placeholder={t("输入剧名")} /></label>
+              <button className="btn btn-outline btn-sm" type="button" disabled={!account || likes.loading} onClick={() => loadLikes(false)}>
+                <RefreshCw size={14} />{t("刷新")}
+              </button>
+            </div>
           </div>
           {!account ? <div className="account-history-empty">{t("请先登录红果账号查看点赞记录。")}</div>
             : likes.loading && !likes.items.length ? <div className="account-history-empty" role="status">{t("正在读取点赞列表…")}</div>
             : !likes.items.length ? <div className="account-history-empty">{t("还没有点赞的短剧。")}</div>
+            : !visibleLikes.length ? <div className="account-history-empty">{t("没有匹配的点赞短剧。")}</div>
             : <>
-              <ul className="account-history-list">{likes.items.map(row => <li key={row.series_id} className="official-favorite-item">
-                <button type="button" className="official-favorite-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
-                  <span className="account-history-cover">
+              <ul className="account-drama-grid">{visibleLikes.map(row => <li key={row.series_id} className="account-drama-card">
+                <button type="button" className="account-drama-card-open" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                  <span className="account-drama-card-cover">
                     {row.cover && <img src={row.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
                     <Play size={18} />
                   </span>
-                  <span className="account-history-copy">
-                    <strong>{row.series_title}</strong>
-                    <small>{row.total ? t('共 {0} 集', [row.total]) : t('集数未知')}{row.intro ? ` · ${row.intro.slice(0, 48)}` : ''}</small>
+                  <span className="account-drama-card-body">
+                    <strong className="account-drama-card-title" title={tc(row.series_title)}>{tc(row.series_title)}</strong>
+                    <span className="account-drama-card-meta">
+                      <span className="account-drama-badge">{row.total ? t('共 {0} 集', [row.total]) : t('集数未知')}</span>
+                    </span>
+                    {row.intro && <span className="account-drama-card-intro" title={tc(row.intro)}>{tc(row.intro)}</span>}
                   </span>
-                  <span className="account-history-action"><Play size={14} />{t("播放")}</span>
                 </button>
-                <div className="official-favorite-actions">
-                  <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                <div className="account-drama-card-actions">
+                  <button type="button" className="btn btn-sm account-drama-btn-play" disabled={busy} onClick={() => openCloudSeries(row.series_id)}>
+                    <Play size={13} />{t("播放")}
+                  </button>
+                  <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={busy}
                     aria-label={t(`查看《${row.series_title}》详情`)}
                     onClick={() => setDetailSeries({ series_id: row.series_id, series_title: row.series_title, cover: row.cover || '', description: row.intro || '' })}>
                     {t("详情")}
                   </button>
+                  {window.electronAPI?.setSeriesLike && (
+                    <button type="button" className="btn btn-outline btn-sm account-drama-btn-danger" disabled={busy || likeBusyId === row.series_id} onClick={() => cancelLike(row)}>
+                      {t(likeBusyId === row.series_id ? '处理中…' : '取消点赞')}
+                    </button>
+                  )}
                 </div>
               </li>)}</ul>
               {likes.hasMore && <div className="account-load-more">
@@ -1202,14 +1257,14 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
                       <Play size={18} />
                     </span>
                     <span className="account-drama-card-body">
-                      <strong className="account-drama-card-title" title={row.series_title}>{row.series_title}</strong>
+                      <strong className="account-drama-card-title" title={tc(row.series_title)}>{tc(row.series_title)}</strong>
                       <span className="account-drama-card-meta">
                         <span className={`account-drama-badge ${reservations.online ? 'is-online' : 'is-upcoming'}`}>
                           {t(reservations.online ? '已上线' : '待上线')}
                         </span>
                         <span className="account-drama-date" title={statusNote}>{statusNote}</span>
                       </span>
-                      {row.intro && <span className="account-drama-card-intro" title={row.intro}>{row.intro}</span>}
+                      {row.intro && <span className="account-drama-card-intro" title={tc(row.intro)}>{tc(row.intro)}</span>}
                     </span>
                   </button>
                   <div className="account-drama-card-actions">
@@ -1249,15 +1304,26 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
             : messages.loading && !messages.items.length ? <div className="account-history-empty" role="status">{t("正在读取互动消息…")}</div>
             : !messages.items.length ? <div className="account-history-empty">{t("暂时没有新的互动消息。")}</div>
             : <>
-              <ul className="account-message-list">{messages.items.map(msg => <li key={msg.id || `${msg.createdAt}:${msg.content}`} className="account-message-item">
-                <div className="account-message-head">
-                  <strong>{msg.senderName || t('红果用户')}</strong>
-                  <small>{msg.createdAt ? new Date(msg.createdAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small>
+              <ul className="account-message-grid">{messages.items.map(msg => <li key={msg.id || `${msg.createdAt}:${msg.content}`} className="account-message-card">
+                <div className="account-message-card-main">
+                  <div className="account-message-head">
+                    <strong>{msg.senderName || t('红果用户')}</strong>
+                    <small>{msg.createdAt ? new Date(msg.createdAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small>
+                  </div>
+                  {msg.content && <p className="account-message-body">{tc(msg.content)}</p>}
+                  {msg.quote && <p className="account-message-quote">{tc(msg.quote)}</p>}
                 </div>
-                {msg.content && <p className="account-message-body">{msg.content}</p>}
-                {msg.quote && <p className="account-message-quote">{msg.quote}</p>}
-                {msg.seriesId && <button type="button" className="btn btn-outline btn-sm" disabled={busy}
-                  onClick={() => openCloudSeries(msg.seriesId)}>{t("打开对应短剧")}</button>}
+                {msg.seriesId && (
+                  <div className="account-drama-card-actions">
+                    <button type="button" className="btn btn-sm account-drama-btn-play" disabled={busy} onClick={() => openCloudSeries(msg.seriesId)}>
+                      <Play size={13} />{t("播放")}
+                    </button>
+                    <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={busy}
+                      onClick={() => setDetailSeries({ series_id: msg.seriesId, series_title: msg.seriesTitle || msg.quote || t('短剧详情'), cover: msg.cover || '' })}>
+                      {t("详情")}
+                    </button>
+                  </div>
+                )}
               </li>)}</ul>
               {messages.hasMore && <div className="account-load-more">
                 <button type="button" className="btn btn-outline btn-sm" disabled={messages.loading} onClick={() => loadMessages(messages.groupType, true)}>{t(messages.loading ? '加载中…' : '加载更多')}</button>

@@ -59,6 +59,7 @@ function mount(file, props, api) {
   react.useLayoutEffect = react.useEffect;
   const modules = {
     '../i18n': i18n,
+    '../moduleContext': { useModuleEnabled: () => true, isModuleEnabledSync: () => true },
     react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel', './SeasonSwitcher': 'SeasonSwitcher',
     './SeriesQuickActions': 'SeriesQuickActions',
     './Browse.css': {}, './useDialogKeyboard': () => {},

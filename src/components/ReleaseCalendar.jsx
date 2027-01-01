@@ -1,6 +1,8 @@
-import { t, translateMetric, useLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useEffect, useMemo, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
+import { Play } from './icons';
 import OfficialFavorites from './OfficialFavorites';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
 import { formatEpisodeText, formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
@@ -84,28 +86,56 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
   };
 
   const row = item => {
-    const metaBits = [
-      t(item.date ? `首次公开 ${item.date}` : '暂无首次公开时间'),
-      formatEpisodeText(item) ? t(formatEpisodeText(item)) : '',
+    const epLabel = formatEpisodeText(item) ? t(formatEpisodeText(item)) : '';
+    const dateLabel = t(item.date ? `首次公开 ${item.date}` : '暂无首次公开时间');
+    const metricsBits = [
       formatRatingText(item.rating) ? `★ ${translateMetric(formatRatingText(item.rating))}` : '',
       formatHeatText(item) ? translateMetric(formatHeatText(item)) : '',
       formatFavoriteText(item.favorite_count) ? translateMetric(formatFavoriteText(item.favorite_count)) : '',
       formatPlayCountText(item.play_count) ? translateMetric(formatPlayCountText(item.play_count)) : '',
-    ].filter(Boolean);
-    return <li key={item.id} className="release-row">
-    <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
-    <div className="release-title"><strong>{item.title}</strong><span>{metaBits.join(' · ')}</span></div>
-    <div className="release-row-actions">
-      {/^\d{6,30}$/.test(String(item.id)) && window.electronAPI?.setSeriesReservation && (
-        <button type="button" className="btn btn-sm btn-outline" disabled={reserveBusyId === String(item.id)} aria-pressed={reservedIds.has(String(item.id))}
-          onClick={() => toggleReserve(item)}>{t(reservedIds.has(String(item.id)) ? '已预约' : '预约')}</button>
-      )}
-      <button type="button" className="btn btn-sm btn-outline" aria-label={t(`${item.favorite ? '取消收藏' : '收藏'}《${item.title}》`)} aria-pressed={item.favorite} onClick={() => setLibrary(saveLocalSeries({ id: item.id, title: item.title, favorite: !item.favorite }))}>{t(item.favorite ? '已收藏' : '收藏')}</button>
-      <button type="button" className="btn btn-sm btn-outline" aria-label={t(`移除《${item.title}》`)} title={t("仅移除本机收藏与日历记录，不删除视频文件")} onClick={() => setLibrary(removeLocalSeries(item.id))}>{t("移除")}</button>
-      <button type="button" className="btn btn-sm" disabled={!onPlay || !!opening || !active} aria-label={t(`播放《${item.title}》`)} onClick={() => onPlay?.({ seriesId: item.id, title: item.title })}>{t(opening === item.id ? '打开中…' : '播放')}</button>
-      <button type="button" className="btn btn-sm btn-outline" disabled={!active} aria-label={t(`查看《${item.title}》详情`)} onClick={() => openDetail({ series_id: item.id, series_title: item.title, cover: item.cover || '' })}>{t("详情")}</button>
-    </div>
-  </li>;
+    ].filter(Boolean).join(' · ');
+    const isReserved = reservedIds.has(String(item.id));
+    return <li key={item.id} className="account-drama-card release-drama-card">
+      <button type="button" className="account-drama-card-open" disabled={!onPlay || !!opening || !active}
+        aria-label={t(`播放《${item.title}》`)}
+        onClick={() => onPlay?.({ seriesId: item.id, title: item.title })}>
+        <span className="account-drama-card-cover">
+          {item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}
+          <Play size={18} />
+        </span>
+        <span className="account-drama-card-body">
+          <strong className="account-drama-card-title" title={tc(item.title)}>{tc(item.title)}</strong>
+          <span className="account-drama-card-meta">
+            {epLabel && <span className="account-drama-badge">{epLabel}</span>}
+            <span className="account-drama-date" title={dateLabel}>{dateLabel}</span>
+          </span>
+          {metricsBits && <span className="account-drama-card-intro" title={metricsBits}>{metricsBits}</span>}
+        </span>
+      </button>
+      <div className="account-drama-card-actions release-card-actions">
+        <button type="button" className="btn btn-sm account-drama-btn-play" disabled={!onPlay || !!opening || !active}
+          aria-label={t(`播放《${item.title}》`)} onClick={() => onPlay?.({ seriesId: item.id, title: item.title })}>
+          <Play size={13} />{t(opening === item.id ? '打开中…' : '播放')}
+        </button>
+        <button type="button" className="btn btn-outline btn-sm account-drama-btn" disabled={!active}
+          aria-label={t(`查看《${item.title}》详情`)} onClick={() => openDetail({ series_id: item.id, series_title: item.title, cover: item.cover || '' })}>
+          {t("详情")}
+        </button>
+        <button type="button" className={`btn btn-outline btn-sm account-drama-btn${item.favorite ? ' is-favorited' : ''}`}
+          aria-label={t(`${item.favorite ? '取消收藏' : '收藏'}《${item.title}》`)} aria-pressed={item.favorite}
+          onClick={() => setLibrary(saveLocalSeries({ id: item.id, title: item.title, favorite: !item.favorite }))}>
+          {t(item.favorite ? '已收藏' : '收藏')}
+        </button>
+        {/^\d{6,30}$/.test(String(item.id)) && window.electronAPI?.setSeriesReservation && (
+          <button type="button" className={`btn btn-outline btn-sm account-drama-btn${isReserved ? ' is-favorited' : ''}`}
+            disabled={reserveBusyId === String(item.id)} aria-pressed={isReserved}
+            onClick={() => toggleReserve(item)}>{t(isReserved ? '已预约' : '预约')}</button>
+        )}
+        <button type="button" className="btn btn-outline btn-sm account-drama-btn-danger"
+          aria-label={t(`移除《${item.title}》`)} title={t("仅移除本机收藏与日历记录，不删除视频文件")}
+          onClick={() => setLibrary(removeLocalSeries(item.id))}>{t("移除")}</button>
+      </div>
+    </li>;
   };
 
   return <section className={`release-calendar${embedded ? ' is-embedded' : ''}`}>
@@ -127,8 +157,8 @@ export default function ReleaseCalendar({ onPlay, onNavigate, onOpenDetail, open
         {reserveNotice && <p className="release-coverage" role="status">{t(reserveNotice)}</p>}
         {library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
         {!library.error && !filtered.length && <div className="release-empty"><h3>{t(filter === 'favorite' ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t("前往「发现短剧」打开官方短剧，展开「公开剧评」读取首次公开日期；也可以点「收藏到本机」，留待下次观看。")}</p></div>}
-        {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul>{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}
-        {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><p>{t("这些剧集已保存在本机，但服务尚未返回首次公开日期。")}</p><ul>{undated.map(row)}</ul></section>}
+        {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3 className="release-day-heading"><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul className="account-drama-grid">{monthItems.filter(item => item.date === day).map(row)}</ul></section>)}
+        {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><p>{t("这些剧集已保存在本机，但服务尚未返回首次公开日期。")}</p><ul className="account-drama-grid">{undated.map(row)}</ul></section>}
       </>}
     {!onOpenDetail && (
       <SeriesDetailDrawer

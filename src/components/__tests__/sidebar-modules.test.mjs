@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  APP_MODULES,
+  CORE_BASE_MODULES,
+  MODULE_GROUPS,
+  MODULE_PRESETS,
   SIDEBAR_MODULE_ITEMS,
   SIDEBAR_VISIBILITY_STORAGE_KEY,
   PURE_WATCH_HIDDEN_IDS,
+  normalizeDisabledModules,
+  resolvePresetFromDisabled,
+  getPresetDisabledModules,
+  disabledModulesToHiddenSidebarItems,
+  isPageBlockedByModules,
+  migrateLegacyToDisabledModules,
+  readDisabledModulesMirror,
+  writeDisabledModulesMirror,
   readHiddenSidebarItems,
   writeHiddenSidebarItems,
   toggleSidebarItemVisibility,
@@ -72,4 +84,59 @@ test('pure watch mode hides feed, immersive and account without mutating custom 
   assert.equal(writePureWatchMode(false, storage), false);
   const restored = getEffectiveHiddenSidebarItems(readHiddenSidebarItems(storage), false);
   assert.deepEqual([...restored], ['manager']);
+});
+
+test('DIY module registry defines 5 core base modules, 17 optional modules in 4 groups, and 4 scene presets', () => {
+  assert.equal(CORE_BASE_MODULES.length, 5);
+  assert.equal(MODULE_GROUPS.length, 4);
+  assert.equal(APP_MODULES.length, 17);
+  assert.equal(MODULE_PRESETS.length, 4);
+  assert.deepEqual(MODULE_PRESETS.map((p) => p.id), ['full', 'minimal_watch', 'downloader', 'desk_stealth']);
+
+  for (const preset of MODULE_PRESETS) {
+    assert.equal(resolvePresetFromDisabled(preset.disabled), preset.id);
+    assert.deepEqual(normalizeDisabledModules(getPresetDisabledModules(preset.id)), [...preset.disabled]);
+  }
+  assert.equal(resolvePresetFromDisabled(['dlna_cast']), 'custom');
+  assert.deepEqual(normalizeDisabledModules(['dlna_cast', 'core_settings', 'unknown', 'dlna_cast']), ['dlna_cast']);
+});
+
+test('module route guard blocks disabled pages but never locks out settings or core player playback', () => {
+  const minimal = getPresetDisabledModules('minimal_watch');
+  assert.equal(isPageBlockedByModules('account', minimal), true);
+  assert.equal(isPageBlockedByModules('manager', minimal), true);
+  assert.equal(isPageBlockedByModules('immersive', minimal), true);
+  assert.equal(isPageBlockedByModules('browse', minimal), false);
+  assert.equal(isPageBlockedByModules('settings', minimal), false);
+
+  // Even if my_library_nav is disabled (hides sidebar link), core player page remains reachable for on-demand playback
+  const allDisabled = APP_MODULES.map((m) => m.id);
+  assert.equal(isPageBlockedByModules('player', allDisabled), false);
+  assert.equal(isPageBlockedByModules('settings', allDisabled), false);
+  const hidden = disabledModulesToHiddenSidebarItems(allDisabled);
+  assert.equal(hidden.has('player'), true);
+  assert.equal(resolveInitialPage(hidden), 'settings');
+});
+
+test('legacy localStorage hidden items and pure_watch_mode migrate cleanly to disabled_modules mirror', () => {
+  const storage = memoryStorage();
+  writeHiddenSidebarItems(['feed', 'manager', 'update'], storage);
+  writePureWatchMode(true, storage);
+
+  const migrated = migrateLegacyToDisabledModules({
+    legacyHiddenSidebar: readHiddenSidebarItems(storage),
+    pureWatchMode: readPureWatchMode(storage),
+  });
+  assert.ok(migrated.includes('hot_feed'));
+  assert.ok(migrated.includes('download_suite'));
+  assert.ok(migrated.includes('updates_announcements'));
+  assert.ok(migrated.includes('immersive_feed'));
+  assert.ok(migrated.includes('hongguo_account'));
+  assert.ok(migrated.includes('danmaku_community'));
+
+  // readDisabledModulesMirror reads migrated fallback before explicit write
+  assert.deepEqual(readDisabledModulesMirror(storage), migrated);
+
+  writeDisabledModulesMirror(['dlna_cast'], 'custom', storage);
+  assert.deepEqual(readDisabledModulesMirror(storage), ['dlna_cast']);
 });

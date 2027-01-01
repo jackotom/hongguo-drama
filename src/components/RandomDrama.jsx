@@ -1,4 +1,5 @@
-import { t, translateMetric, useLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Play, RefreshCw } from './icons';
 import useMediaSources from './useMediaSources';
@@ -125,7 +126,7 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
       {selected && <div className="random-drama-result" aria-live="polite">
         <DramaPoster item={selected} />
         <div className="random-drama-result-copy"><p className="drama-source-label">{sourceLabel(selected.source)}{t(" · 随机抽取")}</p>
-          <h3>{selected.series_title}</h3>
+          <h3>{tc(selected.series_title)}</h3>
           {(formatRatingText(selected.rating) || formatHeatText(selected) || formatFavoriteText(selected.favorite_count) || formatPlayCountText(selected.play_count)) && (
             <div className="series-metrics-bar">
               {formatRatingText(selected.rating) && <span className="series-metric-rating"><strong>★ {translateMetric(formatRatingText(selected.rating))}</strong></span>}

@@ -1,11 +1,14 @@
 import { DOWNLOAD_QUALITY_OPTIONS, normalizeSavedDownloadQuality, downloadQualityLabel } from './qualityModel.mjs';
-import { t, translateMetric, useLanguage } from '../i18n';
+import { t, tc as rawTc, translateMetric, useLanguage } from '../i18n';
+const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
 import { Film, Download, CheckSquare, Square, RefreshCw, Folder, Link2, Search, Play, Pause, Check, X } from './icons';
 import SearchPanel from './SearchPanel';
 import SeasonSwitcher from './SeasonSwitcher';
 import SeriesQuickActions from './SeriesQuickActions';
+import * as moduleCtx from '../moduleContext';
+const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
@@ -21,6 +24,9 @@ import {
 
 function HongguoDownload({ onNavigate, active = true }) {
   useLanguage();
+  const downloadSuiteEnabled = useModuleEnabled('download_suite');
+  const danmakuCommunityEnabled = useModuleEnabled('danmaku_community');
+  const playbackEnhanceEnabled = useModuleEnabled('playback_enhance');
   const mobile = window.electronAPI.platform === 'android';
   const { sources: mediaSources, revision: sourceRevision } = useMediaSources();
   const [tab, setTab] = useState('search'); // 'search' | 'input'
@@ -681,7 +687,7 @@ function HongguoDownload({ onNavigate, active = true }) {
                 </div>
               )}
               <div className="series-meta">
-                <h3 className="series-title">《{seriesData.series_title}》</h3>
+                <h3 className="series-title">《{tc(seriesData.series_title)}》</h3>
                 <div className="series-tags">
                   <span className="badge">{t(mediaSourceLabel(seriesData.series_id, mediaSources))}</span>
                   {(seriesData.upcoming || seriesData.total === 0) ? (
@@ -745,30 +751,34 @@ function HongguoDownload({ onNavigate, active = true }) {
                   {openingPlayer ? <RefreshCw size={16} className="spin" /> : <Play size={16} />}
                   <span>{t(openingPlayer ? '正在打开…' : '立即播放')}</span>
                 </button>
-                <label className="batch-quality-control">
-                  <span>{t("下载清晰度")}</span>
-                  <select className="input-field" value={downloadQuality}
-                    aria-describedby="batch-quality-hint" disabled={qualityLoading || submitting}
-                    onChange={(event) => setDownloadQuality(event.target.value)}>
-                    {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
-                  </select>
-                </label>
-                <button
-                  className="btn btn-primary"
-                  onClick={handleBatchDownload}
-                  disabled={qualityLoading || submitting || selectedVids.size === 0}
-                >
-                  <Download size={16} />
-                  <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
-                </button>
-                {onNavigate && (
-                  <button className="btn btn-outline" onClick={() => onNavigate('manager')}>
-                    <Folder size={16} />
-                    <span>{t("查看下载管理")}</span>
-                  </button>
+                {downloadSuiteEnabled && (
+                  <>
+                    <label className="batch-quality-control">
+                      <span>{t("下载清晰度")}</span>
+                      <select className="input-field" value={downloadQuality}
+                        aria-describedby="batch-quality-hint" disabled={qualityLoading || submitting}
+                        onChange={(event) => setDownloadQuality(event.target.value)}>
+                        {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
+                      </select>
+                    </label>
+                    <button
+                      className="btn btn-primary"
+                      onClick={handleBatchDownload}
+                      disabled={qualityLoading || submitting || selectedVids.size === 0}
+                    >
+                      <Download size={16} />
+                      <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
+                    </button>
+                    {onNavigate && (
+                      <button className="btn btn-outline" onClick={() => onNavigate('manager')}>
+                        <Folder size={16} />
+                        <span>{t("查看下载管理")}</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
-              {isHongguoSource && (
+              {isHongguoSource && downloadSuiteEnabled && danmakuCommunityEnabled && (
                 <div className="batch-export-controls" role="group" aria-label={t("随下载导出的文字数据")}>
                   <span className="batch-export-title">{t("随下载导出")}</span>
                   {[['danmaku', '弹幕'], ['comments', '评论'], ['reviews', '剧评']].map(([key, label]) => (
@@ -894,17 +904,19 @@ function HongguoDownload({ onNavigate, active = true }) {
             <p className="settings-hint builtin-source-risk-inline" role="note">{t("风险提示：如已登录个人会员账号，请仅按正常观看需求使用，切勿拼命下载或批量抓取付费视频，高频请求极易触发平台风控导致封号，请勿滥用。")}</p>
           )}
 
-          <SeasonSwitcher
-            seriesId={seriesData.series_id}
-            active={active}
-            switchingId={switchingSeasonId}
-            hintText="共 {0} 季，点击直接切换下载"
-            onSelectSeason={handleSwitchSeason}
-            onBatchDownloadSeasons={handleBatchDownloadSeasons}
-            onCancelBatchDownload={handleCancelBatchDownloadSeasons}
-            batchDownloading={seasonBatchState.running}
-            batchStatusText={seasonBatchState.statusText}
-          />
+          {playbackEnhanceEnabled && (
+            <SeasonSwitcher
+              seriesId={seriesData.series_id}
+              active={active}
+              switchingId={switchingSeasonId}
+              hintText="共 {0} 季，点击直接切换下载"
+              onSelectSeason={handleSwitchSeason}
+              onBatchDownloadSeasons={downloadSuiteEnabled ? handleBatchDownloadSeasons : undefined}
+              onCancelBatchDownload={handleCancelBatchDownloadSeasons}
+              batchDownloading={seasonBatchState.running}
+              batchStatusText={seasonBatchState.statusText}
+            />
+          )}
 
           {/* 筛选与操作栏 */}
           {(seriesData.upcoming || !seriesData.episodes?.length) ? (
