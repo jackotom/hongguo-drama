@@ -62,15 +62,18 @@ let safeStorage = null;
 let runtimeProxyPassword = '';
 let proxyPasswordWarning = '';
 let proxyPasswordHydrated = false;
-let runtimeAiApiKey = '';
-let aiApiKeyWarning = '';
-let aiApiKeyHydrated = false;
+// Decrypted keys by provider: { [provider]: { key, warning } }. Filled on save or first use.
+let runtimeAiKeys = {};
 let maxBytes = 32 * 1024 * 1024;
 let playbackMaxBytes = 16 * 1024 * 1024;
 let seriesMaxBytes = 32 * 1024 * 1024;
 const COMPACT_JSON_THRESHOLD_BYTES = 64 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
-const AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
+// On disk: { [provider]: { ciphertext, baseUrl, model } }
+const AI_API_KEYS = 'ai_api_keys';
+// Up to 10.8.0 one key was shared by all providers.
+const LEGACY_AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
+const DEFAULT_AI_PROVIDER = 'deepseek';
 const SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；代理密码仅在本次运行期间保留，重启后需要重新输入。';
 const PROXY_PASSWORD_DECRYPT_FAILED = '已保存的代理密码无法解密；原密文已保留，可重新输入密码或清除。';
 const AI_SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；AI API Key 仅在本次运行期间保留，重启后需要重新输入。';
@@ -216,58 +219,70 @@ function stripPublicAiSecretFields(config) {
   delete config.api_key_set;
   delete config.api_key_warning;
   delete config.clear_api_key;
+  delete config.saved_keys;
 }
 
-function hydrateAiApiKey(config, { decryptStored = false } = {}) {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    aiApiKeyHydrated = true;
-    return false;
+function loadAiApiKeys(config) {
+  const stored = config[AI_API_KEYS];
+  const keys = {};
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    for (const [provider, entry] of Object.entries(stored)) {
+      if (entry && typeof entry.ciphertext === 'string' && entry.ciphertext) keys[provider] = entry;
+    }
   }
-  let changed = false;
-  if (Object.prototype.hasOwnProperty.call(config, 'api_key')) changed = true;
   const plaintext = typeof config.api_key === 'string' ? config.api_key : '';
-  const storedCipher = typeof config[AI_API_KEY_CIPHER] === 'string' ? config[AI_API_KEY_CIPHER] : '';
+  const legacyCipher = typeof config[LEGACY_AI_API_KEY_CIPHER] === 'string' ? config[LEGACY_AI_API_KEY_CIPHER] : '';
+  const changed = Object.hasOwn(config, 'api_key') || Object.hasOwn(config, LEGACY_AI_API_KEY_CIPHER);
+  runtimeAiKeys = {};
+  if (plaintext || legacyCipher) {
+    const provider = config.provider || DEFAULT_AI_PROVIDER;
+    const ciphertext = plaintext ? encryptProxyPassword(plaintext) || '' : legacyCipher;
+    keys[provider] = {
+      ciphertext,
+      baseUrl: config.baseUrl || '',
+      model: config.mode === 'cloud' ? config.model || '' : '',
+    };
+    if (plaintext) runtimeAiKeys[provider] = { key: plaintext, warning: ciphertext ? '' : AI_SECURE_STORAGE_UNAVAILABLE };
+  }
   stripPublicAiSecretFields(config);
-  delete config[AI_API_KEY_CIPHER];
-  runtimeAiApiKey = '';
-  aiApiKeyWarning = '';
-
-  if (plaintext) {
-    runtimeAiApiKey = plaintext;
-    aiApiKeyHydrated = true;
-    const encrypted = encryptProxyPassword(plaintext);
-    if (encrypted) config[AI_API_KEY_CIPHER] = encrypted;
-    else aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
-    return true;
-  }
-  if (!storedCipher) {
-    aiApiKeyHydrated = true;
-    return changed;
-  }
-  config[AI_API_KEY_CIPHER] = storedCipher;
-  if (!decryptStored) {
-    aiApiKeyHydrated = false;
-    return changed;
-  }
-  aiApiKeyHydrated = true;
-  if (!encryptionAvailable()) {
-    aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
-    return changed;
-  }
-  try {
-    const decrypted = safeStorage.decryptString(Buffer.from(storedCipher, 'base64'));
-    if (typeof decrypted !== 'string') throw new TypeError('Invalid decrypted AI API key');
-    runtimeAiApiKey = decrypted;
-  } catch {
-    aiApiKeyWarning = AI_KEY_DECRYPT_FAILED;
-  }
+  delete config[LEGACY_AI_API_KEY_CIPHER];
+  config[AI_API_KEYS] = keys;
   return changed;
 }
 
-function ensureAiApiKeyHydrated() {
-  if (aiApiKeyHydrated) return;
-  const current = loadCache();
-  hydrateAiApiKey(current.aiConfig, { decryptStored: true });
+function urlOrigin(value) {
+  try { return new URL(value).origin; } catch { return ''; }
+}
+
+function findAiKeyEntry(config, { provider, baseUrl } = {}) {
+  const id = provider || DEFAULT_AI_PROVIDER;
+  const keys = config[AI_API_KEYS];
+  if (!keys || !Object.hasOwn(keys, id)) return null;
+  // "custom" can point to any server, so its key only belongs to the one it was saved for.
+  if (id === 'custom' && urlOrigin(keys[id].baseUrl) !== urlOrigin(baseUrl)) return null;
+  return keys[id];
+}
+
+function getAiApiKey({ provider, baseUrl } = {}) {
+  const id = provider || DEFAULT_AI_PROVIDER;
+  const entry = findAiKeyEntry(loadCache().aiConfig, { provider: id, baseUrl });
+  if (!entry) return '';
+  if (!runtimeAiKeys[id]) {
+    const state = { key: '', warning: '' };
+    if (!encryptionAvailable()) {
+      state.warning = AI_SECURE_STORAGE_UNAVAILABLE;
+    } else {
+      try {
+        const decrypted = safeStorage.decryptString(Buffer.from(entry.ciphertext, 'base64'));
+        if (typeof decrypted !== 'string') throw new TypeError('Invalid decrypted AI API key');
+        state.key = decrypted;
+      } catch {
+        state.warning = AI_KEY_DECRYPT_FAILED;
+      }
+    }
+    runtimeAiKeys[id] = state;
+  }
+  return runtimeAiKeys[id].key;
 }
 
 function hydrateProxyPassword(settings, { decryptStored = false } = {}) {
@@ -331,7 +346,9 @@ function serializableCache() {
   }
   if (copy.aiConfig && typeof copy.aiConfig === 'object' && !Array.isArray(copy.aiConfig)) {
     stripPublicAiSecretFields(copy.aiConfig);
-    if (!copy.aiConfig[AI_API_KEY_CIPHER]) delete copy.aiConfig[AI_API_KEY_CIPHER];
+    const keys = Object.entries(copy.aiConfig[AI_API_KEYS] || {}).filter(([, entry]) => entry.ciphertext);
+    if (keys.length) copy.aiConfig[AI_API_KEYS] = Object.fromEntries(keys);
+    else delete copy.aiConfig[AI_API_KEYS];
   }
   return copy;
 }
@@ -625,11 +642,14 @@ function loadCache() {
   if (!cache.settings || typeof cache.settings !== 'object') cache.settings = {};
   if (!cache.aiConfig || typeof cache.aiConfig !== 'object' || Array.isArray(cache.aiConfig)) cache.aiConfig = {};
   secretsChanged = hydrateProxyPassword(cache.settings);
-  if (hydrateAiApiKey(cache.aiConfig)) secretsChanged = true;
+  if (loadAiApiKeys(cache.aiConfig)) secretsChanged = true;
   const compactSnapshot = JSON.stringify(serializableCache());
   durable = compactSnapshot;
   durableCompact = fileExisted && !oversizedRecovery && !secretsChanged ? compactSnapshot : null;
-  if (secretsChanged && !readError) flush();
+  if (secretsChanged && !readError) {
+    // A full or read-only disk must not stop startup. flush() reports the error, and the next save writes this again.
+    try { flush(); } catch {}
+  }
   return cache;
 }
 
@@ -1076,9 +1096,7 @@ function init(filePath, {
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
   proxyPasswordHydrated = false;
-  runtimeAiApiKey = '';
-  aiApiKeyWarning = '';
-  aiApiKeyHydrated = false;
+  runtimeAiKeys = {};
   loadCache();
   if (!readError) {
     try { loadSeriesCache(); }
@@ -1176,75 +1194,61 @@ function saveAnnouncementState(patch) {
 }
 
 function getAiConfig({ includeSecret = false } = {}) {
-  const current = loadCache();
-  if (includeSecret === true) ensureAiApiKeyHydrated();
-  const raw = current.aiConfig;
-  const config = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
-  const hasStoredKey = Object.prototype.hasOwnProperty.call(config, AI_API_KEY_CIPHER) && Boolean(config[AI_API_KEY_CIPHER]);
-  delete config[AI_API_KEY_CIPHER];
+  const raw = loadCache().aiConfig;
+  const apiKey = includeSecret === true ? getAiApiKey(raw) : '';
+  const config = { ...raw };
+  delete config[AI_API_KEYS];
   stripPublicAiSecretFields(config);
-  config.api_key_set = Boolean(runtimeAiApiKey) || hasStoredKey;
-  if (aiApiKeyWarning) config.api_key_warning = aiApiKeyWarning;
-  if (includeSecret === true) config.api_key = runtimeAiApiKey;
+  config.api_key_set = Boolean(findAiKeyEntry(raw, raw));
+  config.saved_keys = Object.fromEntries(Object.entries(raw[AI_API_KEYS] || {})
+    .map(([provider, { baseUrl, model }]) => [provider, { baseUrl, model }]));
+  const warning = config.api_key_set && runtimeAiKeys[raw.provider || DEFAULT_AI_PROVIDER]?.warning;
+  if (warning) config.api_key_warning = warning;
+  if (includeSecret === true) config.api_key = apiKey;
   return config;
 }
 
-function saveAiConfig(patch, { clearApiKey = false } = {}) {
+function saveAiConfig(patch, { clearApiKey = false, clearProvider = '' } = {}) {
   const current = loadCache();
   const previousCache = structuredClone(current);
-  const previousKey = runtimeAiApiKey;
-  const previousWarning = aiApiKeyWarning;
-  const previousHydrated = aiApiKeyHydrated;
-  const base = current.aiConfig && typeof current.aiConfig === 'object' && !Array.isArray(current.aiConfig)
-    ? structuredClone(current.aiConfig)
-    : {};
+  const previousKeys = structuredClone(runtimeAiKeys);
   const incoming = patch && typeof patch === 'object' && !Array.isArray(patch) ? structuredClone(patch) : {};
   const shouldClear = clearApiKey === true || incoming.clear_api_key === true;
   const requestedKey = typeof incoming.api_key === 'string' ? incoming.api_key.trim() : '';
-  const currentCipher = typeof base[AI_API_KEY_CIPHER] === 'string' ? base[AI_API_KEY_CIPHER] : '';
 
   stripPublicAiSecretFields(incoming);
-  delete incoming[AI_API_KEY_CIPHER];
-  const merged = { ...base, ...incoming };
-  stripPublicAiSecretFields(merged);
-  delete merged[AI_API_KEY_CIPHER];
+  delete incoming[LEGACY_AI_API_KEY_CIPHER];
+  delete incoming[AI_API_KEYS];
+  const merged = { ...structuredClone(current.aiConfig), ...incoming };
+  const keys = merged[AI_API_KEYS] || (merged[AI_API_KEYS] = {});
+  const provider = merged.provider || DEFAULT_AI_PROVIDER;
 
-  let nextKey = runtimeAiApiKey;
-  let nextCipher = currentCipher;
-  let nextWarning = aiApiKeyWarning;
-  let nextHydrated = aiApiKeyHydrated;
   if (shouldClear) {
-    nextKey = '';
-    nextCipher = '';
-    nextWarning = '';
-    nextHydrated = true;
-  } else if (requestedKey) {
-    if (aiApiKeyHydrated && requestedKey === nextKey && nextCipher) {
-      nextWarning = aiApiKeyWarning;
-    } else {
-      nextKey = requestedKey;
-      nextCipher = encryptProxyPassword(requestedKey) || '';
-      nextWarning = nextCipher ? '' : AI_SECURE_STORAGE_UNAVAILABLE;
-      nextHydrated = true;
+    delete keys[clearProvider || provider];
+    delete runtimeAiKeys[clearProvider || provider];
+  } else {
+    const previous = findAiKeyEntry(merged, merged);
+    const runtimeKey = previous ? runtimeAiKeys[provider]?.key || '' : '';
+    const key = requestedKey || (previous && !previous.ciphertext ? runtimeKey : '');
+    if (key) {
+      const ciphertext = encryptProxyPassword(key) || (key === runtimeKey && previous?.ciphertext) || '';
+      keys[provider] = { model: '', ...previous, ciphertext, baseUrl: merged.baseUrl || '' };
+      runtimeAiKeys[provider] = { key, warning: ciphertext ? '' : AI_SECURE_STORAGE_UNAVAILABLE };
     }
-  } else if (nextKey && !nextCipher) {
-    nextCipher = encryptProxyPassword(nextKey) || '';
-    if (nextCipher) nextWarning = '';
-    nextHydrated = true;
+    // Remember the address and model with the key, so switching back restores all three.
+    const entry = findAiKeyEntry(merged, merged);
+    if (entry && merged.mode === 'cloud') {
+      entry.baseUrl = merged.baseUrl || '';
+      entry.model = merged.model || '';
+    }
   }
 
-  if (nextCipher) merged[AI_API_KEY_CIPHER] = nextCipher;
   current.aiConfig = merged;
-  runtimeAiApiKey = nextKey;
-  aiApiKeyWarning = nextWarning;
-  aiApiKeyHydrated = nextHydrated;
   try {
     flush();
   } catch (error) {
     cache = previousCache;
-    runtimeAiApiKey = previousKey;
-    aiApiKeyWarning = previousWarning;
-    aiApiKeyHydrated = previousHydrated;
+    runtimeAiKeys = previousKeys;
     throw error;
   }
   return getAiConfig();
@@ -1527,6 +1531,7 @@ module.exports = {
   getAnnouncementState,
   saveAnnouncementState,
   getAiConfig,
+  getAiApiKey,
   saveAiConfig,
   getLocalStrategyOverride,
   saveLocalStrategyOverride,

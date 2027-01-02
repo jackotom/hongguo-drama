@@ -10,13 +10,17 @@ const FALLBACK_PROVIDERS = [
   { id: 'volcengine', name: '豆包（火山方舟）', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModel: 'doubao-1-5-pro-32k-250115', models: ['doubao-1-5-pro-32k-250115', 'doubao-1-5-lite-32k-250115', 'doubao-seed-1-6-250615'] },
   { id: 'moonshot', name: 'Kimi (Moonshot)', baseUrl: 'https://api.moonshot.cn/v1', defaultModel: 'moonshot-v1-8k', models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'kimi-k2-0711-preview'] },
   { id: 'zhipu', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModel: 'glm-4-flash', models: ['glm-4-flash', 'glm-4-plus', 'glm-4-air', 'glm-4.5'] },
-  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'openai/gpt-4o-mini', models: ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat-v3-0324'] },
+  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'openai/gpt-4o-mini', models: ['openai/gpt-4o-mini', 'google/gemini-3.5-flash-lite', 'anthropic/claude-sonnet-4.6', 'deepseek/deepseek-chat-v3-0324'] },
   { id: 'gemini', name: 'Gemini (OpenAI 兼容)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', defaultModel: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'] },
   { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'] },
   { id: 'custom', name: '自定义兼容接口', baseUrl: '', defaultModel: '', models: [] },
 ];
 
 const CUSTOM_MODEL_SENTINEL = '__custom__';
+
+function sameOrigin(a, b) {
+  try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+}
 
 function getProviderById(list, id) {
   return list.find(item => item.id === id) || list[0];
@@ -36,6 +40,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     strategyHubUrl: 'https://jaoktom.cv',
     api_key_set: false,
     api_key_warning: '',
+    saved_keys: {},
   });
   const [activeTab, setActiveTab] = useState('primary');
   const [activeSummary, setActiveSummary] = useState(null);
@@ -132,21 +137,22 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
       if (res.engineSummary) setActiveSummary(res.engineSummary);
       if (res.config) {
         setConfig(prev => ({ ...prev, ...res.config }));
-        if (res.config.provider === 'deepseek') {
-          syncDeepseekFields(providerList, res.config.baseUrl, res.config.model);
-          // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
-          setDeepseekOpen(false);
-        } else {
-          syncDeepseekFields(providerList);
-        }
-        if (res.config.provider && res.config.provider !== 'deepseek') {
-          syncCloudFieldsForProvider(providerList, res.config.provider, res.config.baseUrl, res.config.model);
-          setCloudSettingsOpen(!res.config.api_key_set);
-          if (res.config.mode === 'cloud') setActiveTab('cloud');
-        } else {
-          syncCloudFieldsForProvider(providerList, 'siliconflow');
-          setCloudSettingsOpen(true);
-        }
+        const savedKeys = res.config.saved_keys || {};
+        const savedFields = (id) => {
+          const current = res.config.provider === id;
+          if (current && res.config.mode === 'cloud') return res.config;
+          // A custom server without a key has no saved_keys entry, but its address is still in the config.
+          return savedKeys[id] || (current ? { baseUrl: res.config.baseUrl } : {});
+        };
+        // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
+        syncDeepseekFields(providerList, savedFields('deepseek').baseUrl, savedFields('deepseek').model);
+        setDeepseekOpen(false);
+        const cloudId = res.config.provider && res.config.provider !== 'deepseek'
+          ? res.config.provider
+          : Object.keys(savedKeys).find(id => id !== 'deepseek') || 'siliconflow';
+        syncCloudFieldsForProvider(providerList, cloudId, savedFields(cloudId).baseUrl, savedFields(cloudId).model);
+        setCloudSettingsOpen(!savedKeys[cloudId]);
+        if (res.config.mode === 'cloud' && res.config.provider !== 'deepseek') setActiveTab('cloud');
       }
     }).catch(() => {});
     api?.localBridgeStatus?.().then((res) => {
@@ -193,9 +199,13 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     : cloudModel;
 
   const deepseekSelected = config.mode === 'cloud' && config.provider === 'deepseek';
-  const deepseekKeySaved = config.provider === 'deepseek' && config.api_key_set;
-  const otherCloudSelected = config.mode === 'cloud' && config.provider !== 'deepseek';
-  const otherCloudKeySaved = config.provider === cloudProvider && config.provider !== 'deepseek' && config.api_key_set;
+  const savedKeys = config.saved_keys || {};
+  const deepseekKeySaved = Boolean(savedKeys.deepseek);
+  // "custom" can point to any server, so a saved entry only matches the server in the form.
+  const matchesForm = saved => Boolean(saved) && (cloudProvider !== 'custom' || sameOrigin(saved.baseUrl, cloudBaseUrl));
+  const otherCloudSelected = config.mode === 'cloud' && config.provider === cloudProvider
+    && cloudProvider !== 'deepseek' && matchesForm(config);
+  const otherCloudKeySaved = cloudProvider !== 'deepseek' && matchesForm(savedKeys[cloudProvider]);
 
   const selectDeepseekRow = async () => {
     setError('');
@@ -275,20 +285,22 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     }
   };
 
-  const clearSavedApiKey = async () => {
+  const clearSavedApiKey = async (providerId) => {
     if (!api?.aiSaveConfig) return;
     setError('');
     setNotice('');
     try {
       const nextFallbackAgent = agents.find(a => a.status === 'ready')?.id || config.agentId || 'codex';
+      const inUse = config.mode === 'cloud' && config.provider === providerId;
       const saved = await api.aiSaveConfig({
-        mode: config.mode === 'cloud' ? 'local-agent' : config.mode,
-        agentId: nextFallbackAgent,
+        mode: inUse ? 'local-agent' : config.mode,
+        agentId: inUse ? nextFallbackAgent : config.agentId,
         provider: config.provider,
-        baseUrl: '',
-        model: '',
+        baseUrl: inUse ? '' : config.baseUrl,
+        model: inUse ? '' : config.model,
         strategyHubUrl: config.strategyHubUrl,
         clear_api_key: true,
+        clear_api_key_provider: providerId,
       });
       if (!saved?.success) throw new Error(saved?.error || '清除密钥失败');
       setConfig(prev => ({ ...prev, ...saved.config }));
@@ -297,8 +309,8 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
       setApiKeyInput('');
       setDeepseekResult(null);
       setCloudResult(null);
-      setDeepseekOpen(false);
-      setCloudSettingsOpen(true);
+      if (providerId === 'deepseek') setDeepseekOpen(false);
+      else setCloudSettingsOpen(true);
       setNotice('已清除保存的 API Key。');
     } catch (err) {
       setError(err?.message || '清除密钥失败');
@@ -619,7 +631,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                       {t(deepseekTesting ? '测试中…' : '测试并自动保存')}
                     </button>
                     {deepseekKeySaved && (
-                      <button type="button" className="btn btn-outline btn-sm" disabled={deepseekTesting} onClick={clearSavedApiKey}>
+                      <button type="button" className="btn btn-outline btn-sm" disabled={deepseekTesting} onClick={() => clearSavedApiKey('deepseek')}>
                         {t('清除密钥')}
                       </button>
                     )}
@@ -758,7 +770,9 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                     className="input-field"
                     value={cloudProvider}
                     onChange={(e) => {
-                      syncCloudFieldsForProvider(providers, e.target.value);
+                      const saved = savedKeys[e.target.value];
+                      syncCloudFieldsForProvider(providers, e.target.value, saved?.baseUrl, saved?.model);
+                      setApiKeyInput('');
                       setCloudResult(null);
                     }}
                   >
@@ -808,7 +822,10 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                   className="input-field"
                   value={cloudBaseUrl}
                   placeholder="https://api.example.com/v1"
-                  onChange={(e) => setCloudBaseUrl(e.target.value)}
+                  onChange={(e) => {
+                    setCloudBaseUrl(e.target.value);
+                    setCloudSettingsOpen(true); // keep the form open when the address matches a saved key
+                  }}
                 />
               </label>
               <div className="ai-field" style={{ marginTop: 8 }}>
@@ -830,7 +847,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                     {t(cloudTesting ? '测试中…' : '测试并自动保存')}
                   </button>
                   {otherCloudKeySaved && (
-                    <button type="button" className="btn btn-outline btn-sm" disabled={cloudTesting} onClick={clearSavedApiKey}>
+                    <button type="button" className="btn btn-outline btn-sm" disabled={cloudTesting} onClick={() => clearSavedApiKey(cloudProvider)}>
                       {t('清除密钥')}
                     </button>
                   )}

@@ -189,7 +189,7 @@ test('store encrypts AI API key via safeStorage and isolates aiConfig from saveS
 
     const diskRaw = fs.readFileSync(filePath, 'utf8');
     assert.ok(!diskRaw.includes('sk-secret-abc123456'), 'plaintext API key must never be written to disk');
-    assert.ok(diskRaw.includes('ai_api_key_ciphertext'));
+    assert.ok(JSON.parse(diskRaw).aiConfig.ai_api_keys.deepseek.ciphertext);
 
     const publicCfg = store.getAiConfig();
     assert.equal(publicCfg.api_key_set, true);
@@ -212,6 +212,170 @@ test('store encrypts AI API key via safeStorage and isolates aiConfig from saveS
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function fakeStorage({ available = true } = {}) {
+  return {
+    isEncryptionAvailable: () => available,
+    getSelectedStorageBackend: () => 'keychain',
+    encryptString: (text) => Buffer.from(`ENC:${text}`, 'utf8'),
+    decryptString: (buf) => buf.toString('utf8').slice(4),
+  };
+}
+
+function withStoreFile(run) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-keys-'));
+  const done = () => fs.rmSync(dir, { recursive: true, force: true });
+  let result;
+  try { result = run(path.join(dir, 'data.json')); } catch (error) { done(); throw error; }
+  return result?.finally ? result.finally(done) : done();
+}
+
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
+
+test('each cloud provider keeps its own API key, address and model', () => withStoreFile((file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  store.saveAiConfig({ mode: 'cloud', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', api_key: 'key-deepseek' });
+  store.saveAiConfig({ mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', api_key: 'key-openrouter' });
+  store.init(file, { safeStorage: fakeStorage() });
+
+  assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'key-deepseek');
+  assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-openrouter');
+  assert.equal(store.getAiApiKey({ provider: 'moonshot' }), '');
+  assert.deepEqual(store.getAiConfig().saved_keys, {
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    openrouter: { baseUrl: OPENROUTER_URL, model: 'vendor/model' },
+  });
+  assert.ok(!JSON.stringify(store.getAiConfig()).includes('ciphertext'));
+
+  // A provider without a key is not shown as ready because of another provider's key.
+  assert.equal(store.saveAiConfig({ mode: 'cloud', provider: 'moonshot' }).api_key_set, false);
+
+  // Selecting a local engine must not overwrite the saved cloud model.
+  store.saveAiConfig({ mode: 'local-agent', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'local-model' });
+  assert.equal(store.getAiConfig().saved_keys.openrouter.model, 'vendor/model');
+
+  store.saveAiConfig({}, { clearApiKey: true, clearProvider: 'deepseek' });
+  assert.equal(store.getAiApiKey({ provider: 'deepseek' }), '');
+  assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-openrouter');
+}));
+
+test('a custom endpoint key is only used for the server it was saved for', () => withStoreFile((file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  store.saveAiConfig({ mode: 'cloud', provider: 'custom', baseUrl: 'https://one.example/v1', api_key: 'key-one' });
+  assert.equal(store.getAiApiKey({ provider: 'custom', baseUrl: 'https://one.example/other' }), 'key-one');
+  assert.equal(store.getAiApiKey({ provider: 'custom', baseUrl: 'https://two.example/v1' }), '');
+  assert.equal(store.saveAiConfig({ mode: 'cloud', provider: 'custom', baseUrl: 'https://two.example/v1' }).api_key_set, false);
+  assert.equal(store.getAiConfig().saved_keys.custom.baseUrl, 'https://one.example/v1');
+}));
+
+test('the shared key from older versions moves to the provider it was saved for', () => withStoreFile((file) => {
+  const cipher = Buffer.from('ENC:key-old').toString('base64');
+  fs.writeFileSync(file, JSON.stringify({
+    tasks: [], settings: {},
+    aiConfig: { mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', ai_api_key_ciphertext: cipher },
+  }));
+  store.init(file, { safeStorage: fakeStorage() });
+  const { aiConfig } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(Object.hasOwn(aiConfig, 'ai_api_key_ciphertext'), false);
+  assert.deepEqual(aiConfig.ai_api_keys, { openrouter: { ciphertext: cipher, baseUrl: OPENROUTER_URL, model: 'vendor/model' } });
+  assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-old');
+  assert.equal(store.getAiApiKey({ provider: 'deepseek' }), '');
+}));
+
+test('a failed migration write does not stop startup and is repeated by the next save', () => withStoreFile((file) => {
+  const cipher = Buffer.from('ENC:key-old').toString('base64');
+  fs.writeFileSync(file, JSON.stringify({ tasks: [], settings: {}, aiConfig: { mode: 'cloud', provider: 'openai', ai_api_key_ciphertext: cipher } }));
+  const disk = () => JSON.parse(fs.readFileSync(file, 'utf8')).aiConfig;
+  const { renameSync } = fs;
+  fs.renameSync = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  try {
+    store.init(file, { safeStorage: fakeStorage() });
+  } finally {
+    fs.renameSync = renameSync;
+  }
+  assert.equal(store.getAiApiKey({ provider: 'openai' }), 'key-old');
+  assert.equal(disk().ai_api_key_ciphertext, cipher, 'the old key must stay on disk');
+  store.saveAiConfig({ model: 'gpt' });
+  assert.equal(disk().ai_api_keys.openai.ciphertext, cipher);
+  assert.equal(Object.hasOwn(disk(), 'ai_api_key_ciphertext'), false);
+}));
+
+test('a failed save or clear keeps the previous keys', () => withStoreFile((file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  store.saveAiConfig({ mode: 'cloud', provider: 'openai', api_key: 'key-first' });
+  const { renameSync } = fs;
+  fs.renameSync = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  try {
+    assert.throws(() => store.saveAiConfig({ provider: 'openai', api_key: 'key-second' }), /disk full/);
+    assert.throws(() => store.saveAiConfig({}, { clearApiKey: true }), /disk full/);
+  } finally {
+    fs.renameSync = renameSync;
+  }
+  assert.equal(store.getAiApiKey({ provider: 'openai' }), 'key-first');
+}));
+
+test('without secure storage, keys stay in memory only and are saved once it is available', () => withStoreFile((file) => {
+  const safeStorage = fakeStorage({ available: false });
+  store.init(file, { safeStorage });
+  const saved = store.saveAiConfig({ mode: 'cloud', provider: 'deepseek', api_key: 'key-memory' });
+  assert.equal(saved.api_key_set, true);
+  assert.match(saved.api_key_warning, /安全存储不可用/);
+  assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'key-memory');
+  const disk = () => JSON.parse(fs.readFileSync(file, 'utf8')).aiConfig;
+  assert.equal(Object.hasOwn(disk(), 'ai_api_keys'), false);
+
+  safeStorage.isEncryptionAvailable = () => true;
+  assert.equal(store.saveAiConfig({ mode: 'cloud', provider: 'deepseek' }).api_key_warning, undefined);
+  assert.ok(disk().ai_api_keys.deepseek.ciphertext);
+}));
+
+test('AI IPC never sends one provider\'s saved key to another provider', () => withStoreFile(async (file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  const handlers = {};
+  const frame = {};
+  const webContents = { mainFrame: frame };
+  const { createStrategyHubController } = require('./strategy-hub-ipc');
+  const strategyDiagnose = require('./strategy-diagnose');
+  const controller = createStrategyHubController({
+    ipcMain: { handle: (name, handler) => { handlers[name] = handler; } },
+    store,
+    getMainWindow: () => ({ webContents }),
+  });
+  controller.registerIpc();
+  const call = (name, payload) => handlers[name]({ sender: webContents, senderFrame: frame }, payload);
+
+  const sent = [];
+  const original = [aiEngine.testEngineConnection, strategyDiagnose.runAiStrategyDiagnosis];
+  aiEngine.testEngineConnection = async (config, { apiKey }) => { sent.push([config.provider, apiKey]); return { ok: true }; };
+  strategyDiagnose.runAiStrategyDiagnosis = async ({ engineConfig, apiKey }) => { sent.push([engineConfig.provider, apiKey]); return { success: true }; };
+  try {
+    const saved = await call('ai-save-config', { mode: 'cloud', provider: 'deepseek', api_key: 'key-deepseek' });
+    assert.deepEqual(Object.keys(saved.config.saved_keys), ['deepseek']);
+    await call('ai-test-engine', { mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL });
+    await call('ai-diagnose-strategy', { engineConfig: { mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL } });
+    await call('ai-test-engine', { mode: 'cloud', provider: 'openrouter', api_key: ' key-typed ' });
+    await call('ai-test-engine', { mode: 'cloud', provider: 'deepseek' });
+    await call('ai-diagnose-strategy');
+    assert.deepEqual(sent, [
+      ['openrouter', ''], ['openrouter', ''], ['openrouter', 'key-typed'],
+      ['deepseek', 'key-deepseek'], ['deepseek', 'key-deepseek'],
+    ]);
+
+    // Every provider follows the same rules: own key only, and clearing one leaves the others.
+    const ids = aiEngine.CLOUD_PROVIDERS.map(p => p.id);
+    const config = provider => ({ mode: 'cloud', provider, baseUrl: `https://${provider}.example/v1` });
+    for (const id of ids) await call('ai-save-config', { ...config(id), api_key: `key-${id}` });
+    store.init(file, { safeStorage: fakeStorage() });
+    sent.length = 0;
+    for (const id of ids) await call('ai-test-engine', config(id));
+    assert.deepEqual(sent, ids.map(id => [id, `key-${id}`]));
+    const cleared = await call('ai-save-config', { ...config('openai'), clear_api_key: true, clear_api_key_provider: 'zhipu' });
+    assert.deepEqual(Object.keys(cleared.config.saved_keys), ids.filter(id => id !== 'zhipu'));
+  } finally {
+    [aiEngine.testEngineConnection, strategyDiagnose.runAiStrategyDiagnosis] = original;
+    controller.dispose();
+  }
+}));
 
 test('Windows CLI discovery skips bare POSIX shim and resolves npm .cmd shim to node.exe with shell=false', async () => {
   const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-winsb-'));

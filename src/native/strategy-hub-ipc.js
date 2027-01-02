@@ -43,6 +43,21 @@ function createStrategyHubController({
     return Boolean(win && event?.sender === win.webContents && event?.senderFrame === win.webContents.mainFrame);
   }
 
+  function publicAiConfig(stored) {
+    return {
+      ...aiEngine.normalizeAiConfig(stored),
+      api_key_set: Boolean(stored.api_key_set),
+      api_key_warning: stored.api_key_warning || '',
+      saved_keys: stored.saved_keys || {},
+    };
+  }
+
+  // A saved key is only used for the provider it was saved for.
+  function resolveApiKey(payload, config) {
+    const typed = typeof payload?.api_key === 'string' ? payload.api_key.trim() : '';
+    return typed || store?.getAiApiKey?.(config) || '';
+  }
+
   function decorateSourcePackStatus(baseStatus) {
     const override = sourcePolicy.getLocalOverride();
     const effective = sourcePolicy.getPolicy();
@@ -352,11 +367,7 @@ function createStrategyHubController({
     ipcMain.handle('ai-get-config', () => {
       try {
         const stored = store?.getAiConfig?.() || {};
-        const config = {
-          ...aiEngine.normalizeAiConfig(stored),
-          api_key_set: Boolean(stored.api_key_set),
-          api_key_warning: stored.api_key_warning || '',
-        };
+        const config = publicAiConfig(stored);
         return {
           success: true,
           config,
@@ -383,12 +394,11 @@ function createStrategyHubController({
           ...normalized,
           ...(typeof payload?.api_key === 'string' && payload.api_key.trim() ? { api_key: payload.api_key.trim() } : {}),
           ...(payload?.clear_api_key === true ? { clear_api_key: true } : {}),
-        }, { clearApiKey: payload?.clear_api_key === true });
-        const config = {
-          ...aiEngine.normalizeAiConfig(saved),
-          api_key_set: Boolean(saved.api_key_set),
-          api_key_warning: saved.api_key_warning || '',
-        };
+        }, {
+          clearApiKey: payload?.clear_api_key === true,
+          clearProvider: String(payload?.clear_api_key_provider || ''),
+        });
+        const config = publicAiConfig(saved);
         return {
           success: true,
           config,
@@ -402,11 +412,8 @@ function createStrategyHubController({
     ipcMain.handle('ai-test-engine', async (event, draft) => {
       if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
       try {
-        const storedWithSecret = store?.getAiConfig?.({ includeSecret: true }) || {};
-        const config = aiEngine.normalizeAiConfig(draft || storedWithSecret);
-        const apiKey = typeof draft?.api_key === 'string' && draft.api_key.trim()
-          ? draft.api_key.trim()
-          : (storedWithSecret.api_key || '');
+        const config = aiEngine.normalizeAiConfig(draft || store?.getAiConfig?.());
+        const apiKey = resolveApiKey(draft, config);
         const result = await aiEngine.testEngineConnection(config, { apiKey });
         return { success: true, ...result };
       } catch (error) {
@@ -431,11 +438,8 @@ function createStrategyHubController({
       const controller = new AbortController();
       activeDiagnoseController = controller;
       try {
-        const storedWithSecret = store?.getAiConfig?.({ includeSecret: true }) || {};
-        const engineConfig = aiEngine.normalizeAiConfig(options?.engineConfig || storedWithSecret);
-        const apiKey = typeof options?.api_key === 'string' && options.api_key.trim()
-          ? options.api_key.trim()
-          : (storedWithSecret.api_key || '');
+        const engineConfig = aiEngine.normalizeAiConfig(options?.engineConfig || store?.getAiConfig?.());
+        const apiKey = resolveApiKey(options, engineConfig);
         const result = await strategyDiagnose.runAiStrategyDiagnosis({
           engineConfig,
           apiKey,
