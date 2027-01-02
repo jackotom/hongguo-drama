@@ -231,9 +231,14 @@ export default function AiEngineModels({ agent, value, onChange }) {
   };
 
   if (agent.status !== 'ready') {
-    return isServer
-      ? <p className="ai-model-hint">{t('{0} 未启动。请先启动它，再点击「重新检测引擎」。', [agent.name])}</p>
-      : null;
+    if (!isServer) return null;
+    return (
+      <p className="ai-model-hint">
+        {agent.status === 'not_installed'
+          ? t('未在这台电脑上找到 {0}。请先安装并启动它，再点击「重新检测引擎」。', [agent.name])
+          : t('{0} 未启动。请先启动它，再点击「重新检测引擎」。', [agent.name])}
+      </p>
+    );
   }
 
   let hint = '';

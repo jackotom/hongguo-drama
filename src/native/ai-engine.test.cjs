@@ -70,8 +70,7 @@ test('detectLocalAgents finds installed CLI and probes local Ollama/LM Studio en
     assert.deepEqual(ollama.models, ['qwen2.5:7b']);
 
     const lmstudio = agents.find(a => a.id === 'lmstudio');
-    assert.equal(lmstudio.installed, false);
-    assert.equal(lmstudio.status, 'offline');
+    assert.notEqual(lmstudio.status, 'ready');
   } finally {
     fs.rmSync(binDir, { recursive: true, force: true });
     fs.rmSync(sandboxDir, { recursive: true, force: true });
@@ -310,6 +309,36 @@ test('listAgentModels reads CLI lists and drops names the CLI call would reject'
     await assert.rejects(list('unknown'), /不支持/);
   } finally {
     fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('a local server that is not installed is not reported as stopped', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-servers-'));
+  const sandboxDir = path.join(home, 'sandbox');
+  const local = path.join(home, 'AppData', 'Local');
+  const request = async () => { throw new Error('ECONNREFUSED'); };
+  // Hides what is really installed on the computer that runs the test.
+  const fsModule = {
+    ...fs,
+    statSync: (file, ...rest) => fs.statSync(String(file).startsWith(home) ? file : path.join(home, 'nothing'), ...rest),
+    existsSync: file => String(file).startsWith(home) && fs.existsSync(file),
+  };
+  const deps = platform => ({ env: { PATH: '', LOCALAPPDATA: local }, platform, homeDir: home, fsModule, request, sandboxDir });
+  const status = async (platform, id) => (await aiEngine.detectLocalAgents(deps(platform))).find(a => a.id === id).status;
+  try {
+    for (const id of ['ollama', 'lmstudio']) assert.equal(await status('darwin', id), 'not_installed');
+    const config = { mode: 'local-agent', agentId: 'ollama' };
+    assert.match((await aiEngine.testEngineConnection(config, { deps: deps('darwin') })).error, /未检测到本机 Ollama，请先安装/);
+
+    fs.mkdirSync(path.join(home, 'Applications', 'Ollama.app'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.lmstudio', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.lmstudio', 'bin', 'lms'), '', { mode: 0o755 });
+    for (const id of ['ollama', 'lmstudio']) assert.equal(await status('darwin', id), 'offline');
+    assert.equal(await status('linux', 'lmstudio'), 'offline');
+    assert.equal(await status('linux', 'ollama'), 'not_installed');
+    assert.match((await aiEngine.testEngineConnection(config, { deps: deps('darwin') })).error, /Ollama 本地服务未启动/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 

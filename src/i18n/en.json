@@ -4195,5 +4195,6 @@
   "适合最困难的问题": "For your toughest challenges",
   "最快，适合简短回答": "Fastest for quick answers",
   "无法读取模型列表。可以在「更多模型」中输入名称。": "Could not read the model list. Type a name under \"More models\".",
+  "未在这台电脑上找到 {0}。请先安装并启动它，再点击「重新检测引擎」。": "{0} was not found on this computer. Install and start it, then click \"Re-scan Engines\".",
   "开启推理": "On"
 }

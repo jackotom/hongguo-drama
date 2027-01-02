@@ -14,8 +14,8 @@ const LOCAL_AGENTS = Object.freeze([
   Object.freeze({ id: 'agy', name: 'Antigravity CLI', kind: 'cli', binary: 'agy', versionArgs: ['--version'] }),
   Object.freeze({ id: 'gemini', name: 'Gemini CLI', kind: 'cli', binary: 'gemini', versionArgs: ['--version'] }),
   Object.freeze({ id: 'opencode', name: 'OpenCode', kind: 'cli', binary: 'opencode', versionArgs: ['--version'] }),
-  Object.freeze({ id: 'ollama', name: 'Ollama', kind: 'local-api', endpoint: 'http://127.0.0.1:11434', defaultModel: 'qwen2.5:7b' }),
-  Object.freeze({ id: 'lmstudio', name: 'LM Studio', kind: 'local-api', endpoint: 'http://127.0.0.1:1234', defaultModel: 'local-model' }),
+  Object.freeze({ id: 'ollama', name: 'Ollama', kind: 'local-api', binary: 'ollama', appName: 'Ollama', endpoint: 'http://127.0.0.1:11434', defaultModel: 'qwen2.5:7b' }),
+  Object.freeze({ id: 'lmstudio', name: 'LM Studio', kind: 'local-api', binary: 'lms', appName: 'LM Studio', endpoint: 'http://127.0.0.1:1234', defaultModel: 'local-model' }),
 ]);
 
 // `efforts` lists only levels that the provider's own documentation gives for a model.
@@ -479,7 +479,21 @@ async function loadLocalModel(agentId, model, { request = axios.get, post = axio
   }
 }
 
-async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+// Tells a stopped server from one that is not installed.
+function isLocalServerInstalled(agent, { augmentedPath, env, platform, homeDir, fsModule }) {
+  const pathLib = platform === 'win32' ? path.win32 : path.posix;
+  const sep = platform === 'win32' ? ';' : ':';
+  // LM Studio puts its command here, which is not always on PATH.
+  const searchPath = [augmentedPath, pathLib.join(homeDir, '.lmstudio', 'bin')].join(sep);
+  if (findExecutableInPath(agent.binary, searchPath, { platform, fsModule })) return true;
+  const apps = {
+    darwin: ['/Applications', pathLib.join(homeDir, 'Applications')].map(dir => pathLib.join(dir, `${agent.appName}.app`)),
+    win32: [pathLib.join(env.LOCALAPPDATA || pathLib.join(homeDir, 'AppData', 'Local'), 'Programs', agent.appName)],
+  }[platform] || [];
+  return apps.some(app => fsModule.existsSync(app));
+}
+
+async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800, ...system } = {}) {
   const base = { id: agent.id, name: agent.name, kind: agent.kind, executablePath: '', endpoint: agent.endpoint };
   try {
     const models = (await listLocalApiModels(agent, { request, timeoutMs })).map(m => m.id);
@@ -491,7 +505,8 @@ async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800
       models,
     };
   } catch {
-    return { ...base, installed: false, status: 'offline', version: '', models: [] };
+    const installed = isLocalServerInstalled(agent, system);
+    return { ...base, installed, status: installed ? 'offline' : 'not_installed', version: '', models: [] };
   }
 }
 
@@ -1012,7 +1027,9 @@ async function testEngineConnection(engineConfig, { apiKey = '', deps = {} } = {
           ok: false,
           elapsedMs: Date.now() - startedAt,
           error: found?.kind === 'local-api'
-            ? `${found.name} 本地服务未启动（${found.endpoint}）`
+            ? (found.installed
+              ? `${found.name} 本地服务未启动（${found.endpoint}）`
+              : `未检测到本机 ${found.name}，请先安装或在「AI 与 Agent 引擎」中选择其他引擎`)
             : `未检测到本机 ${getLocalAgentMeta(config.agentId).name} 可执行文件`,
         };
       }

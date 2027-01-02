@@ -4195,5 +4195,6 @@
   "适合最困难的问题": "Cho những bài toán khó nhất",
   "最快，适合简短回答": "Nhanh nhất cho câu trả lời ngắn",
   "无法读取模型列表。可以在「更多模型」中输入名称。": "Không đọc được danh sách mô hình. Hãy nhập tên trong \"Mô hình khác\".",
+  "未在这台电脑上找到 {0}。请先安装并启动它，再点击「重新检测引擎」。": "Không tìm thấy {0} trên máy này. Hãy cài đặt và khởi động nó, rồi bấm \"Tìm lại công cụ\".",
   "开启推理": "Bật"
 }
