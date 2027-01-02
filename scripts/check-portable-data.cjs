@@ -16,6 +16,7 @@ fs.writeFileSync(path.join(appData, 'data.series.json'), '[{"series_id":"s1"}]')
 fs.writeFileSync(path.join(appData, 'danmaku-client.json'), '{"id":"device-1"}');
 fs.writeFileSync(path.join(appData, 'account-session.bin'), 'encrypted-session');
 fs.writeFileSync(path.join(appData, 'source-packs.json'), '{"version":1}');
+fs.writeFileSync(path.join(appData, 'synopsis-translations.json'), '{}');
 fs.writeFileSync(path.join(appData, 'hongguo.db'), 'sqlite-placeholder');
 fs.writeFileSync(path.join(appData, 'compat-cache'), 'not migrated');
 

@@ -385,6 +385,7 @@
 .proxy-modal-body .settings-group { padding: 0; }
 .proxy-mode-item { padding: 13px; }
 .proxy-switch-row { padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.proxy-switch-row.synopsis-auto { margin-top: 16px; padding-bottom: 0; border-bottom: 0; }
 .proxy-fields-disabled { opacity: .5; }
 
 .appearance-error { color: var(--danger); font-size: 12px; }

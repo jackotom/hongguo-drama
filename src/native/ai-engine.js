@@ -680,7 +680,7 @@ async function detectLocalAgents({
   }));
 }
 
-function buildCliInvocation(agentId, promptText, { model = '', effort = '' } = {}) {
+function buildCliInvocation(agentId, promptText, { model = '', effort = '', plainText = false } = {}) {
   const cleanPrompt = String(promptText || '');
   const cleanModel = String(model || '').trim();
   if (cleanModel && !CLI_MODEL_NAME.test(cleanModel)) {
@@ -729,7 +729,9 @@ function buildCliInvocation(agentId, promptText, { model = '', effort = '' } = {
         args: [
           ...(cleanModel ? ['-m', cleanModel] : []),
           '-p',
-          '请严格仅输出符合上述要求的纯 JSON，不要执行任何文件或命令操作。',
+          plainText
+            ? '请仅输出上述要求的文本，不要执行任何文件或命令操作。'
+            : '请严格仅输出符合上述要求的纯 JSON，不要执行任何文件或命令操作。',
         ],
         stdin: cleanPrompt,
       };
@@ -755,6 +757,7 @@ function runCliAgent({
   promptText,
   model = '',
   effort = '',
+  plainText = false,
   timeoutMs = 60000,
   signal,
   onOutputBytes,
@@ -771,7 +774,7 @@ function runCliAgent({
     return Promise.reject(new Error(`未检测到本机 ${getLocalAgentMeta(agentId).name}，请先安装或在「AI 与 Agent 引擎」中选择其他引擎`));
   }
   const cwd = ensureSandboxCwd(sandboxDir, fsModule);
-  const invocation = buildCliInvocation(agentId, promptText, { model, effort });
+  const invocation = buildCliInvocation(agentId, promptText, { model, effort, plainText });
   const childEnv = { ...env, ...invocation.env, PATH: augmentedPath };
   if (platform === 'win32') childEnv.Path = augmentedPath;
   const resolvedCommand = resolveCliCommand(resolvedPath, invocation.args, {
@@ -930,6 +933,7 @@ async function runDiagnosticsPrompt({
   userPrompt = '',
   messages = null,
   promptPayload = null,
+  plainText = false,
   signal,
   timeoutMs = 60000,
   onOutputBytes,
@@ -964,6 +968,8 @@ async function runDiagnosticsPrompt({
         timeoutMs,
         signal,
         request: deps.post || axios.post,
+      }).catch((error) => {
+        throw /ECONNREFUSED/.test(error?.message) ? new Error(`${meta.name} 本地服务未启动（${meta.endpoint}）`) : error;
       });
     }
     const startedAt = Date.now();
@@ -973,6 +979,7 @@ async function runDiagnosticsPrompt({
       promptText: combinedPrompt,
       model: config.model,
       effort: config.effort,
+      plainText,
       timeoutMs,
       signal,
       onOutputBytes,

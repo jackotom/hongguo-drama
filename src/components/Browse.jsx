@@ -10,6 +10,7 @@ import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { applyTasteFilter } from './tasteFilter.mjs';
 import SeriesQuickActions from './SeriesQuickActions';
+import Synopsis from './SynopsisTranslation';
 import * as moduleCtx from '../moduleContext';
 const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import {
@@ -952,7 +953,7 @@ function Browse({ onNavigate, active = true }) {
                         onFeedback={(text, type) => showToast(text, type)}
                       />
                       {!mobile && detail.description && (
-                        <p className="browse-drawer-desc">{tc(detail.description)}</p>
+                        <Synopsis className="browse-drawer-desc" text={detail.description} />
                       )}
                       {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
@@ -987,7 +988,7 @@ function Browse({ onNavigate, active = true }) {
                     </div>
                   </div>
 
-                  {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><p>{tc(detail.description)}</p></details>}
+                  {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><Synopsis text={detail.description} /></details>}
                   {mobile && <p className="browse-drawer-sub">{t(selectingDownloads ? '点选需要下载的集数' : '点选集数直接播放，已下载视频优先从本机播放')}</p>}
 
                   <div className="browse-eps">

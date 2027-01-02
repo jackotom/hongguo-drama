@@ -372,7 +372,7 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     const { fixture, rankPayload } = require('../../scripts/check-app-catalog.cjs');
     const h = fixture(() => rankPayload('hot-drama'));
     const ui = await mount('DramaFeed', { browseList: h.browse }); await ui.flush();
-    assert.ok(ui.text().includes('完整简介')); ui.unmount();
+    assert.ok(ui.find(n => n.props.className === 'drama-feed-intro').props.text.includes('完整简介')); ui.unmount();
   });
   await test('catalog integration hema and xifan keep hasMore pagination without totalPages', async () => {
     for (const source of ['hema', 'xifan']) {

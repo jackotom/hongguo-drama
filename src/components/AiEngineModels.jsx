@@ -260,7 +260,7 @@ export default function AiEngineModels({ agent, value, onChange }) {
         renderAction={loadButton}
       />
       {hint && <p className="ai-model-hint" role="status" title={list.error}>{hint}</p>}
-      <p className="ai-model-hint">{t('翻译模型用于剧情简介翻译，该功能上线后生效。')}</p>
+      <p className="ai-model-hint">{t('翻译模型用于剧情简介翻译。')}</p>
     </div>
   );
 }

@@ -8227,6 +8227,7 @@ strategyHub = createStrategyHubController({
   getSourcePackService: () => appSourcePacks,
   getProxyStartupFallback: () => proxyStartupFallback,
   clearHongguoSourceBackoff,
+  synopsisCacheFile: path.join(app.getPath('userData'), 'synopsis-translations.json'),
 });
 strategyHub.registerIpc();
 

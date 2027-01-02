@@ -2,6 +2,7 @@ import { getLanguage, t, tc as rawTc, useLanguage, formatCompactCount } from '..
 const tc = v => (typeof rawTc === 'function' ? rawTc(v) : v);
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Player from './Player';
+import Synopsis from './SynopsisTranslation';
 import useMediaSources from './useMediaSources';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
@@ -1168,7 +1169,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
               )}
             </div>
           </div>
-          {selectedIntro && <p className="immersive-detail-intro">{tc(selectedIntro)}</p>}
+          {selectedIntro && <Synopsis className="immersive-detail-intro" text={selectedIntro} />}
           <div className="immersive-detail-section-head">
             <strong>{t('剧评')}{seriesReviewTotal > 0 ? ` · ${formatCount(seriesReviewTotal)}` : ''}</strong>
           </div>

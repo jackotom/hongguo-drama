@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   aiSaveConfig: payload => ipcRenderer.invoke('ai-save-config', payload),
   aiTestEngine: draft => ipcRenderer.invoke('ai-test-engine', draft),
   aiDiagnoseStrategy: options => ipcRenderer.invoke('ai-diagnose-strategy', options),
+  getSynopsisTranslationInfo: () => ipcRenderer.invoke('synopsis-translation-info'),
+  translateSynopsis: payload => ipcRenderer.invoke('translate-synopsis', payload),
   aiCancelDiagnose: () => ipcRenderer.invoke('ai-diagnose-cancel'),
   onAiDiagnoseProgress: cb => {
     const listener = (_event, progress) => cb(progress);
