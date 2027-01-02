@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // AI 与本机 Agent 播放诊断自愈、本地受控桥接、策略导入与去重上传
   aiDetectEngines: () => ipcRenderer.invoke('ai-detect-engines'),
+  aiListModels: agentId => ipcRenderer.invoke('ai-list-models', agentId),
   aiGetConfig: () => ipcRenderer.invoke('ai-get-config'),
   aiSaveConfig: payload => ipcRenderer.invoke('ai-save-config', payload),
   aiTestEngine: draft => ipcRenderer.invoke('ai-test-engine', draft),

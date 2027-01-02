@@ -234,15 +234,15 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 test('each cloud provider keeps its own API key, address and model', () => withStoreFile((file) => {
   store.init(file, { safeStorage: fakeStorage() });
   store.saveAiConfig({ mode: 'cloud', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', api_key: 'key-deepseek' });
-  store.saveAiConfig({ mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', api_key: 'key-openrouter' });
+  store.saveAiConfig({ mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', translationModel: 'vendor/small', api_key: 'key-openrouter' });
   store.init(file, { safeStorage: fakeStorage() });
 
   assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'key-deepseek');
   assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-openrouter');
   assert.equal(store.getAiApiKey({ provider: 'moonshot' }), '');
   assert.deepEqual(store.getAiConfig().saved_keys, {
-    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    openrouter: { baseUrl: OPENROUTER_URL, model: 'vendor/model' },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', translationModel: '' },
+    openrouter: { baseUrl: OPENROUTER_URL, model: 'vendor/model', translationModel: 'vendor/small' },
   });
   assert.ok(!JSON.stringify(store.getAiConfig()).includes('ciphertext'));
 
@@ -257,6 +257,74 @@ test('each cloud provider keeps its own API key, address and model', () => withS
   assert.equal(store.getAiApiKey({ provider: 'deepseek' }), '');
   assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-openrouter');
 }));
+
+test('each local engine keeps its own diagnosis and translation model', () => withStoreFile((file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  const save = config => store.saveAiConfig(aiEngine.normalizeAiConfig({ mode: 'local-agent', ...config }));
+  save({ agentId: 'claude', model: 'sonnet', translationModel: 'haiku' });
+  save({ agentId: 'lmstudio', model: 'big-model' });
+  store.init(file, { safeStorage: fakeStorage() });
+  const config = store.getAiConfig();
+  assert.equal(config.model, 'big-model');
+  assert.equal(config.translationModel, '', 'the previous engine\'s translation model must not carry over');
+  assert.deepEqual(config.agent_models, {
+    claude: { model: 'sonnet', translationModel: 'haiku' },
+    lmstudio: { model: 'big-model', translationModel: '' },
+  });
+}));
+
+test('listAgentModels reads CLI lists and drops names the CLI call would reject', async () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-models-'));
+  const output = {
+    codex: JSON.stringify({ models: [
+      { slug: 'model-a', display_name: 'Model A', visibility: 'list' },
+      { slug: 'internal', display_name: 'Internal', visibility: 'hide' },
+    ] }),
+    agy: 'Fetching available models...\nmodel-low\tModel (Low)\nbad;name\tBad\n',
+    opencode: 'vendor/one\nvendor/two\n\n',
+  };
+  const list = (agentId, execFile) => aiEngine.listAgentModels(agentId, {
+    env: { PATH: binDir }, platform: 'darwin', homeDir: binDir, sandboxDir: path.join(binDir, 'cwd'),
+    execFile: execFile || ((exe, args, opts, cb) => {
+      assert.equal(opts.shell, false);
+      cb(null, output[path.basename(exe)], '');
+    }),
+  });
+  try {
+    for (const name of Object.keys(output)) fs.writeFileSync(path.join(binDir, name), '', { mode: 0o755 });
+    assert.deepEqual(await list('codex'), [{ id: 'model-a', label: 'Model A' }]);
+    assert.deepEqual(await list('agy'), [{ id: 'model-low', label: 'Model (Low)' }]);
+    assert.deepEqual((await list('opencode')).map(m => m.id), ['vendor/one', 'vendor/two']);
+    assert.ok((await list('claude')).some(m => m.id === 'haiku'));
+    assert.deepEqual(await list('gemini'), []);
+    await assert.rejects(list('codex', (exe, args, opts, cb) => cb(new Error('not logged in'), '', '')), /not logged in/);
+    await assert.rejects(list('unknown'), /不支持/);
+  } finally {
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('listAgentModels marks loaded models and leaves out LM Studio embedding models', async () => {
+  const list = (agentId, routes) => aiEngine.listAgentModels(agentId, {
+    request: async (url) => {
+      const route = new URL(url).pathname;
+      if (!Object.hasOwn(routes, route)) throw new Error('404');
+      return { data: routes[route] };
+    },
+  });
+  assert.deepEqual(await list('ollama', {
+    '/api/tags': { models: [{ name: 'a:7b' }, { name: 'b:7b' }] },
+    '/api/ps': { models: [{ name: 'b:7b' }] },
+  }), [{ id: 'a:7b', label: 'a:7b', loaded: false }, { id: 'b:7b', label: 'b:7b', loaded: true }]);
+  assert.deepEqual(await list('lmstudio', { '/api/v1/models': { models: [
+    { type: 'embedding', key: 'embed', loaded_instances: [] },
+    { type: 'llm', key: 'vendor/chat', display_name: 'Chat', loaded_instances: [{ id: 'vendor/chat' }] },
+  ] } }), [{ id: 'vendor/chat', label: 'Chat', loaded: true }]);
+  // Older LM Studio versions only have the OpenAI-compatible list.
+  assert.deepEqual(await list('lmstudio', { '/v1/models': { data: [{ id: 'text-embedding-x' }, { id: 'chat' }] } }),
+    [{ id: 'chat', label: 'chat', loaded: false }]);
+  await assert.rejects(list('ollama', {}), /404/);
+});
 
 test('a custom endpoint key is only used for the server it was saved for', () => withStoreFile((file) => {
   store.init(file, { safeStorage: fakeStorage() });

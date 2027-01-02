@@ -4166,5 +4166,18 @@
   "官网 R2 镜像": "Máy chủ R2 chính thức",
   "GitHub 备用源": "Nguồn dự phòng GitHub",
   "R2 暂不可用，已切换备用源": "R2 tạm không khả dụng, đã chuyển sang nguồn dự phòng",
-  "测速中…": "Đang đo tốc độ…"
+  "测速中…": "Đang đo tốc độ…",
+  "已载入内存": "Đã nạp",
+  "输入模型名称，按回车保存": "Nhập tên mô hình rồi nhấn Enter",
+  "{0} 未启动。请先启动它，再点击「重新检测引擎」。": "{0} chưa chạy. Hãy mở nó rồi bấm \"Tìm lại công cụ\".",
+  "正在读取模型列表…": "Đang đọc danh sách mô hình…",
+  "无法读取模型列表。可以选择「自定义模型…」并输入名称。": "Không đọc được danh sách mô hình. Hãy chọn \"Mô hình tùy chỉnh…\" rồi nhập tên.",
+  "还没有安装模型。请在终端运行 ollama pull <模型名>，再点击「重新检测引擎」。": "Chưa cài mô hình nào. Chạy ollama pull <tên mô hình> trong terminal rồi bấm \"Tìm lại công cụ\".",
+  "还没有下载模型。请在 {0} 中下载一个模型，再点击「重新检测引擎」。": "Chưa tải mô hình nào. Hãy tải một mô hình trong {0} rồi bấm \"Tìm lại công cụ\".",
+  "诊断模型": "Mô hình chẩn đoán",
+  "翻译模型": "Mô hình dịch",
+  "请选择模型": "Chọn mô hình",
+  "引擎默认": "Mặc định của công cụ",
+  "与诊断模型相同": "Giống mô hình chẩn đoán",
+  "翻译模型用于剧情简介翻译，该功能上线后生效。": "Mô hình dịch dùng để dịch phần giới thiệu phim và sẽ có tác dụng khi tính năng đó ra mắt."
 }

@@ -4166,5 +4166,18 @@
   "官网 R2 镜像": "Official R2 Mirror",
   "GitHub 备用源": "GitHub Fallback",
   "R2 暂不可用，已切换备用源": "R2 unavailable; switched to fallback source",
-  "测速中…": "Measuring…"
+  "测速中…": "Measuring…",
+  "已载入内存": "In memory",
+  "输入模型名称，按回车保存": "Type a model name and press Enter",
+  "{0} 未启动。请先启动它，再点击「重新检测引擎」。": "{0} is not running. Start it, then click \"Re-scan Engines\".",
+  "正在读取模型列表…": "Loading the model list…",
+  "无法读取模型列表。可以选择「自定义模型…」并输入名称。": "Could not read the model list. Choose \"Custom model…\" and type a name.",
+  "还没有安装模型。请在终端运行 ollama pull <模型名>，再点击「重新检测引擎」。": "No models installed. Run ollama pull <model> in a terminal, then click \"Re-scan Engines\".",
+  "还没有下载模型。请在 {0} 中下载一个模型，再点击「重新检测引擎」。": "No models downloaded. Download one in {0}, then click \"Re-scan Engines\".",
+  "诊断模型": "Diagnosis model",
+  "翻译模型": "Translation model",
+  "请选择模型": "Choose a model",
+  "引擎默认": "Engine default",
+  "与诊断模型相同": "Same as diagnosis model",
+  "翻译模型用于剧情简介翻译，该功能上线后生效。": "The translation model is for synopsis translation. It takes effect when that feature is released."
 }

@@ -69,7 +69,7 @@ let playbackMaxBytes = 16 * 1024 * 1024;
 let seriesMaxBytes = 32 * 1024 * 1024;
 const COMPACT_JSON_THRESHOLD_BYTES = 64 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
-// On disk: { [provider]: { ciphertext, baseUrl, model } }
+// On disk: { [provider]: { ciphertext, baseUrl, model, translationModel } }
 const AI_API_KEYS = 'ai_api_keys';
 // Up to 10.8.0 one key was shared by all providers.
 const LEGACY_AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
@@ -1201,7 +1201,7 @@ function getAiConfig({ includeSecret = false } = {}) {
   stripPublicAiSecretFields(config);
   config.api_key_set = Boolean(findAiKeyEntry(raw, raw));
   config.saved_keys = Object.fromEntries(Object.entries(raw[AI_API_KEYS] || {})
-    .map(([provider, { baseUrl, model }]) => [provider, { baseUrl, model }]));
+    .map(([provider, { ciphertext, ...fields }]) => [provider, fields]));
   const warning = config.api_key_set && runtimeAiKeys[raw.provider || DEFAULT_AI_PROVIDER]?.warning;
   if (warning) config.api_key_warning = warning;
   if (includeSecret === true) config.api_key = apiKey;
@@ -1235,11 +1235,18 @@ function saveAiConfig(patch, { clearApiKey = false, clearProvider = '' } = {}) {
       keys[provider] = { model: '', ...previous, ciphertext, baseUrl: merged.baseUrl || '' };
       runtimeAiKeys[provider] = { key, warning: ciphertext ? '' : AI_SECURE_STORAGE_UNAVAILABLE };
     }
-    // Remember the address and model with the key, so switching back restores all three.
+    // Remember the address and models with the key, so switching back restores them.
     const entry = findAiKeyEntry(merged, merged);
     if (entry && merged.mode === 'cloud') {
       entry.baseUrl = merged.baseUrl || '';
       entry.model = merged.model || '';
+      entry.translationModel = merged.translationModel || '';
+    }
+    if (merged.mode === 'local-agent' && merged.agentId) {
+      merged.agent_models = {
+        ...merged.agent_models,
+        [merged.agentId]: { model: merged.model || '', translationModel: merged.translationModel || '' },
+      };
     }
   }
 

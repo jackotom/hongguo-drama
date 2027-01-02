@@ -97,11 +97,14 @@ const DEFAULT_AI_CONFIG = Object.freeze({
   provider: 'deepseek',
   baseUrl: '',
   model: '',
+  translationModel: '',
   strategyHubUrl: 'https://jaoktom.cv',
 });
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_CLI_STDOUT_BYTES = 512 * 1024;
+const MAX_LISTED_MODELS = 300;
+const CLI_MODEL_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
 const DEFAULT_SANDBOX_DIR = path.join(os.tmpdir(), 'hongguo-ai-sandbox');
 
 function redactSecrets(text, extraSecrets = []) {
@@ -176,9 +179,11 @@ function normalizeAiConfig(raw = {}) {
   const provider = CLOUD_PROVIDERS.some(p => p.id === input.provider) ? input.provider : DEFAULT_AI_CONFIG.provider;
   const baseUrl = String(input.baseUrl || '').trim().slice(0, 300);
   const model = String(input.model || '').trim().slice(0, 160);
+  // Empty means the same model as `model`.
+  const translationModel = String(input.translationModel || '').trim().slice(0, 160);
   const strategyHubUrl = String(input.strategyHubUrl || DEFAULT_AI_CONFIG.strategyHubUrl).trim().slice(0, 300)
     || DEFAULT_AI_CONFIG.strategyHubUrl;
-  return { mode, agentId, provider, baseUrl, model, strategyHubUrl };
+  return { mode, agentId, provider, baseUrl, model, translationModel, strategyHubUrl };
 }
 
 function isLoopbackHost(hostname) {
@@ -347,7 +352,7 @@ function resolveCliCommand(executablePath, args, {
   return { command: comspec, args: ['/d', '/c', executablePath, ...safeArgs] };
 }
 
-function probeCliVersion(executablePath, versionArgs, {
+function execCli(executablePath, args, {
   execFile = childProcess.execFile,
   env,
   cwd,
@@ -355,92 +360,140 @@ function probeCliVersion(executablePath, versionArgs, {
   augmentedPath = '',
   fsModule = fs,
   timeoutMs = 2500,
+  maxBuffer = 64 * 1024,
 } = {}) {
-  return new Promise((resolve) => {
-    try {
-      const resolved = resolveCliCommand(executablePath, versionArgs || ['--version'], {
-        platform,
-        augmentedPath,
-        env,
-        fsModule,
-      });
-      execFile(resolved.command, resolved.args, {
-        cwd,
-        env,
-        timeout: timeoutMs,
-        maxBuffer: 64 * 1024,
-        windowsHide: true,
-        shell: false,
-      }, (error, stdout, stderr) => {
-        if (error) {
-          resolve('');
-          return;
-        }
-        const raw = String(stdout || stderr || '').trim();
-        const firstLine = raw.split(/\r?\n/).find(line => line.trim()) || '';
-        resolve(firstLine.trim().slice(0, 80));
-      });
-    } catch {
-      resolve('');
-    }
+  return new Promise((resolve, reject) => {
+    const resolved = resolveCliCommand(executablePath, args, { platform, augmentedPath, env, fsModule });
+    execFile(resolved.command, resolved.args, {
+      cwd,
+      env,
+      timeout: timeoutMs,
+      maxBuffer,
+      windowsHide: true,
+      shell: false,
+    }, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve(String(stdout || stderr || ''));
+    });
   });
 }
 
-async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+async function probeCliVersion(executablePath, versionArgs, options) {
   try {
-    if (agent.id === 'ollama') {
-      const res = await request(`${agent.endpoint}/api/tags`, {
-        timeout: timeoutMs,
-        maxContentLength: MAX_RESPONSE_BYTES,
-        proxy: false,
-      });
-      const models = Array.isArray(res?.data?.models)
-        ? res.data.models.map(m => String(m?.name || '').trim()).filter(Boolean).slice(0, 20)
-        : [];
-      return {
-        id: agent.id,
-        name: agent.name,
-        kind: agent.kind,
-        installed: true,
-        status: 'ready',
-        version: models.length ? `${models.length} 个模型` : '运行中',
-        executablePath: '',
-        endpoint: agent.endpoint,
-        models,
-      };
-    }
-    const res = await request(`${agent.endpoint}/v1/models`, {
+    const raw = await execCli(executablePath, versionArgs || ['--version'], options);
+    const firstLine = raw.split(/\r?\n/).find(line => line.trim()) || '';
+    return firstLine.trim().slice(0, 80);
+  } catch {
+    return '';
+  }
+}
+
+// Returns [{ id, label, loaded }]. Throws if the server does not answer.
+async function listLocalApiModels(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+  const get = async (route) => {
+    const res = await request(`${agent.endpoint}${route}`, {
       timeout: timeoutMs,
       maxContentLength: MAX_RESPONSE_BYTES,
       proxy: false,
     });
-    const models = Array.isArray(res?.data?.data)
-      ? res.data.data.map(m => String(m?.id || '').trim()).filter(Boolean).slice(0, 20)
-      : [];
+    return res?.data;
+  };
+  const clean = list => list.filter(item => item.id).slice(0, MAX_LISTED_MODELS);
+
+  if (agent.id === 'ollama') {
+    const [tags, running] = await Promise.all([get('/api/tags'), get('/api/ps').catch(() => null)]);
+    const names = data => (Array.isArray(data?.models) ? data.models.map(m => String(m?.name || '').trim()) : []);
+    const loaded = new Set(names(running));
+    return clean(names(tags).map(id => ({ id, label: id, loaded: loaded.has(id) })));
+  }
+
+  // LM Studio 0.4 and later reports the model type and load state. Older versions only have /v1/models.
+  const native = await get('/api/v1/models').catch(() => null);
+  if (Array.isArray(native?.models)) {
+    return clean(native.models.filter(m => m?.type === 'llm').map(m => ({
+      id: String(m.key || '').trim(),
+      label: String(m.display_name || m.key || '').trim(),
+      loaded: Array.isArray(m.loaded_instances) && m.loaded_instances.length > 0,
+    })));
+  }
+  const compatible = await get('/v1/models');
+  return clean((Array.isArray(compatible?.data) ? compatible.data : [])
+    .map(m => String(m?.id || '').trim())
+    .filter(id => !id.startsWith('text-embedding-'))
+    .map(id => ({ id, label: id, loaded: false })));
+}
+
+async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+  const base = { id: agent.id, name: agent.name, kind: agent.kind, executablePath: '', endpoint: agent.endpoint };
+  try {
+    const models = (await listLocalApiModels(agent, { request, timeoutMs })).map(m => m.id);
     return {
-      id: agent.id,
-      name: agent.name,
-      kind: agent.kind,
+      ...base,
       installed: true,
       status: 'ready',
       version: models.length ? `${models.length} 个模型` : '运行中',
-      executablePath: '',
-      endpoint: agent.endpoint,
       models,
     };
   } catch {
-    return {
-      id: agent.id,
-      name: agent.name,
-      kind: agent.kind,
-      installed: false,
-      status: 'offline',
-      version: '',
-      executablePath: '',
-      endpoint: agent.endpoint,
-      models: [],
-    };
+    return { ...base, installed: false, status: 'offline', version: '', models: [] };
   }
+}
+
+const CLI_MODEL_LISTS = Object.freeze({
+  codex: {
+    args: ['debug', 'models'],
+    parse: text => (JSON.parse(text).models || [])
+      .filter(m => m?.visibility === 'list')
+      .map(m => ({ id: String(m.slug || ''), label: String(m.display_name || m.slug || '') })),
+  },
+  agy: {
+    args: ['models'],
+    parse: text => text.split(/\r?\n/).filter(line => line.includes('\t')).map((line) => {
+      const [id, label] = line.split('\t').map(part => part.trim());
+      return { id, label: label || id };
+    }),
+  },
+  opencode: {
+    args: ['models'],
+    parse: text => text.split(/\r?\n/).map(line => line.trim())
+      .filter(line => line.includes('/')).map(id => ({ id, label: id })),
+  },
+});
+// These names always point to the latest version of each model.
+const CLAUDE_MODEL_ALIASES = Object.freeze(['haiku', 'sonnet', 'opus', 'fable']);
+
+async function listAgentModels(agentId, {
+  env = process.env,
+  platform = process.platform,
+  homeDir = os.homedir(),
+  fsModule = fs,
+  execFile = childProcess.execFile,
+  request = axios.get,
+  sandboxDir = DEFAULT_SANDBOX_DIR,
+} = {}) {
+  const agent = LOCAL_AGENTS.find(item => item.id === agentId);
+  if (!agent) throw new Error(`不支持的本机 Agent: ${agentId}`);
+  if (agent.kind === 'local-api') return listLocalApiModels(agent, { request, timeoutMs: 5000 });
+  if (agentId === 'claude') return CLAUDE_MODEL_ALIASES.map(id => ({ id, label: id }));
+  const source = CLI_MODEL_LISTS[agentId];
+  if (!source) return [];
+
+  const augmentedPath = buildAugmentedPath({ env, platform, homeDir, fsModule });
+  const executablePath = findExecutableInPath(agent.binary, augmentedPath, { platform, fsModule });
+  if (!executablePath) throw new Error(`未检测到本机 ${agent.name} 可执行文件`);
+  const childEnv = { ...env, PATH: augmentedPath };
+  if (platform === 'win32') childEnv.Path = augmentedPath;
+  const text = await execCli(executablePath, source.args, {
+    execFile,
+    env: childEnv,
+    cwd: ensureSandboxCwd(sandboxDir, fsModule),
+    platform,
+    augmentedPath,
+    fsModule,
+    timeoutMs: 20000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return source.parse(text).filter(m => CLI_MODEL_NAME.test(m.id)).slice(0, MAX_LISTED_MODELS);
 }
 
 async function detectLocalAgents({
@@ -500,7 +553,7 @@ async function detectLocalAgents({
 function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
   const cleanPrompt = String(promptText || '');
   const cleanModel = String(model || '').trim();
-  if (cleanModel && !/^[A-Za-z0-9._:/-]{1,120}$/.test(cleanModel)) {
+  if (cleanModel && !CLI_MODEL_NAME.test(cleanModel)) {
     throw new Error('模型名称包含不受支持的字符');
   }
   switch (agentId) {
@@ -890,6 +943,7 @@ module.exports = {
   findExecutableInPath,
   ensureSandboxCwd,
   detectLocalAgents,
+  listAgentModels,
   buildCliInvocation,
   runCliAgent,
   callOpenAiCompatible,

@@ -231,6 +231,8 @@
 .ai-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .ai-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 .ai-field > span { color: var(--text-secondary); font-weight: 500; }
+.ai-model-hint { margin: 8px 0 0; font-size: 11px; color: var(--text-secondary); }
+.ai-agent-row-wrap + .ai-model-hint { padding: 0 12px 10px; }
 .ai-key-label { display: inline-flex; align-items: center; gap: 5px; }
 .ai-key-saved { font-style: normal; padding: 1px 6px; border-radius: 999px; background: var(--success-bg, rgba(22, 163, 74, .12)); color: var(--success, #16a34a); font-size: 10px; font-weight: 600; }
 .ai-key-row { display: flex; gap: 8px; align-items: center; }

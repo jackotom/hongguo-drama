@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { t, useLanguage } from '../i18n';
 import { Sparkles, RefreshCw, Check, AlertCircle, Copy, Link2, Lock, Eye, Settings } from './icons';
+import AiEngineModels, { ModelSelect } from './AiEngineModels';
 import './SourcePackSettings.css';
 
 const FALLBACK_PROVIDERS = [
@@ -37,10 +38,12 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     provider: 'deepseek',
     baseUrl: '',
     model: '',
+    translationModel: '',
     strategyHubUrl: 'https://jaoktom.cv',
     api_key_set: false,
     api_key_warning: '',
     saved_keys: {},
+    agent_models: {},
   });
   const [activeTab, setActiveTab] = useState('primary');
   const [activeSummary, setActiveSummary] = useState(null);
@@ -49,6 +52,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
   const [deepseekOpen, setDeepseekOpen] = useState(false);
   const [deepseekModel, setDeepseekModel] = useState('deepseek-chat');
   const [deepseekCustomModel, setDeepseekCustomModel] = useState('');
+  const [deepseekTranslationModel, setDeepseekTranslationModel] = useState('');
   const [deepseekBaseUrl, setDeepseekBaseUrl] = useState('https://api.deepseek.com/v1');
   const [deepseekKeyInput, setDeepseekKeyInput] = useState('');
   const [deepseekTesting, setDeepseekTesting] = useState(false);
@@ -59,6 +63,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
   const [cloudBaseUrl, setCloudBaseUrl] = useState('https://api.siliconflow.cn/v1');
   const [cloudModel, setCloudModel] = useState('deepseek-ai/DeepSeek-V3');
   const [cloudCustomModel, setCloudCustomModel] = useState('');
+  const [cloudTranslationModel, setCloudTranslationModel] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [cloudSettingsOpen, setCloudSettingsOpen] = useState(true);
   const [cloudTesting, setCloudTesting] = useState(false);
@@ -76,10 +81,13 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [showToken, setShowToken] = useState(false);
 
-  const syncCloudFieldsForProvider = (providerList, providerId, savedBaseUrl = '', savedModel = '') => {
+  const syncCloudFieldsForProvider = (providerList, providerId, {
+    baseUrl: savedBaseUrl = '', model: savedModel = '', translationModel = '',
+  } = {}) => {
     const preset = getProviderById(providerList, providerId);
     const models = Array.isArray(preset.models) ? preset.models : [];
     setCloudProvider(preset.id);
+    setCloudTranslationModel(translationModel);
     setCloudBaseUrl(savedBaseUrl || preset.baseUrl || '');
     if (!models.length) {
       setCloudModel(CUSTOM_MODEL_SENTINEL);
@@ -93,7 +101,10 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     }
   };
 
-  const syncDeepseekFields = (providerList, savedBaseUrl = '', savedModel = '') => {
+  const syncDeepseekFields = (providerList, {
+    baseUrl: savedBaseUrl = '', model: savedModel = '', translationModel = '',
+  } = {}) => {
+    setDeepseekTranslationModel(translationModel);
     const preset = getProviderById(providerList, 'deepseek');
     const models = Array.isArray(preset.models) ? preset.models : ['deepseek-chat', 'deepseek-reasoner'];
     setDeepseekBaseUrl(savedBaseUrl || preset.baseUrl || 'https://api.deepseek.com/v1');
@@ -145,12 +156,12 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
           return savedKeys[id] || (current ? { baseUrl: res.config.baseUrl } : {});
         };
         // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
-        syncDeepseekFields(providerList, savedFields('deepseek').baseUrl, savedFields('deepseek').model);
+        syncDeepseekFields(providerList, savedFields('deepseek'));
         setDeepseekOpen(false);
         const cloudId = res.config.provider && res.config.provider !== 'deepseek'
           ? res.config.provider
           : Object.keys(savedKeys).find(id => id !== 'deepseek') || 'siliconflow';
-        syncCloudFieldsForProvider(providerList, cloudId, savedFields(cloudId).baseUrl, savedFields(cloudId).model);
+        syncCloudFieldsForProvider(providerList, cloudId, savedFields(cloudId));
         setCloudSettingsOpen(!savedKeys[cloudId]);
         if (res.config.mode === 'cloud' && res.config.provider !== 'deepseek') setActiveTab('cloud');
       }
@@ -225,6 +236,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
           provider: 'deepseek',
           baseUrl: deepseekBaseUrl.trim() || deepseekPreset.baseUrl,
           model: effectiveDeepseekModel || deepseekPreset.defaultModel,
+          translationModel: deepseekTranslationModel,
           strategyHubUrl: config.strategyHubUrl,
         });
         if (res?.success) {
@@ -260,6 +272,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
         provider: 'deepseek',
         baseUrl: resolvedUrl,
         model: resolvedModel,
+        translationModel: deepseekTranslationModel,
         strategyHubUrl: config.strategyHubUrl,
         ...(typedKey ? { api_key: typedKey } : {}),
       };
@@ -285,6 +298,16 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     }
   };
 
+  // A local server has no default model, so use the first one it reports.
+  const modelsForAgent = (agentId) => {
+    const inUse = config.mode === 'local-agent' && config.agentId === agentId;
+    const saved = config.agent_models?.[agentId] || (inUse ? config : {});
+    return {
+      model: saved.model || agents.find(a => a.id === agentId)?.models?.[0] || '',
+      translationModel: saved.translationModel || '',
+    };
+  };
+
   const clearSavedApiKey = async (providerId) => {
     if (!api?.aiSaveConfig) return;
     setError('');
@@ -297,7 +320,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
         agentId: inUse ? nextFallbackAgent : config.agentId,
         provider: config.provider,
         baseUrl: inUse ? '' : config.baseUrl,
-        model: inUse ? '' : config.model,
+        ...(inUse ? modelsForAgent(nextFallbackAgent) : { model: config.model, translationModel: config.translationModel }),
         strategyHubUrl: config.strategyHubUrl,
         clear_api_key: true,
         clear_api_key_provider: providerId,
@@ -341,6 +364,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
         provider: cloudProvider,
         baseUrl: resolvedUrl,
         model: resolvedModel,
+        translationModel: cloudTranslationModel,
         strategyHubUrl: config.strategyHubUrl,
         ...(typedKey ? { api_key: typedKey } : {}),
       };
@@ -375,6 +399,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
         provider: cloudProvider,
         baseUrl: cloudBaseUrl.trim() || currentProvider?.baseUrl || '',
         model: effectiveCloudModel || currentProvider?.defaultModel || '',
+        translationModel: cloudTranslationModel,
         strategyHubUrl: config.strategyHubUrl,
       });
       if (res?.success) {
@@ -427,13 +452,12 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     }
   };
 
-  const selectLocalEngine = async (agent) => {
-    const modelForAgent = agent.kind === 'local-api' ? (agent.models?.[0] || '') : '';
+  const selectLocalEngine = async (agent, models = modelsForAgent(agent.id)) => {
     const nextConfig = {
       ...config,
       mode: 'local-agent',
       agentId: agent.id,
-      model: modelForAgent,
+      ...models,
     };
     setConfig(nextConfig);
     setDeepseekOpen(false);
@@ -446,6 +470,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
         provider: nextConfig.provider,
         baseUrl: nextConfig.baseUrl,
         model: nextConfig.model,
+        translationModel: nextConfig.translationModel,
         strategyHubUrl: nextConfig.strategyHubUrl,
       });
       if (res?.success) {
@@ -613,6 +638,15 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                       />
                     </label>
                   )}
+                  <div style={{ marginBottom: 8 }}>
+                    <ModelSelect
+                      label={t('翻译模型')}
+                      value={deepseekTranslationModel}
+                      models={deepseekModels.map(id => ({ id, label: id }))}
+                      emptyLabel={t('与诊断模型相同')}
+                      onChange={setDeepseekTranslationModel}
+                    />
+                  </div>
                   <div className="ai-key-row">
                     <input
                       type="password"
@@ -705,6 +739,14 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                       <span className={`ai-agent-badge is-${agent.status}`}>{statusText(agent)}</span>
                     </div>
                   </div>
+                  {selected && (
+                    <AiEngineModels
+                      agent={agent}
+                      model={config.model}
+                      translationModel={config.translationModel}
+                      onChange={models => selectLocalEngine(agent, models)}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -770,8 +812,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                     className="input-field"
                     value={cloudProvider}
                     onChange={(e) => {
-                      const saved = savedKeys[e.target.value];
-                      syncCloudFieldsForProvider(providers, e.target.value, saved?.baseUrl, saved?.model);
+                      syncCloudFieldsForProvider(providers, e.target.value, savedKeys[e.target.value]);
                       setApiKeyInput('');
                       setCloudResult(null);
                     }}
@@ -815,6 +856,16 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                   />
                 </label>
               )}
+              <div style={{ marginTop: 8 }}>
+                <ModelSelect
+                  key={cloudProvider}
+                  label={t('翻译模型')}
+                  value={cloudTranslationModel}
+                  models={currentCloudModels.map(id => ({ id, label: id }))}
+                  emptyLabel={t('与诊断模型相同')}
+                  onChange={setCloudTranslationModel}
+                />
+              </div>
               <label className="ai-field" style={{ marginTop: 8 }}>
                 <span>{t('接口地址 (Base URL)')}</span>
                 <input
