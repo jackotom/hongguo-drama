@@ -112,5 +112,6 @@ test('main.js saveDownloadTasks, stop-download, pauseAllTasks, and deleteTaskRec
   assert.match(main, /ipcMain\.handle\('stop-download'[\s\S]*?saveDownloadTasks\(\{ manualPause: true \}\)/);
   assert.match(main, /function dropTaskRecords\(ids, keepFiles = false, options = \{\}\)[\s\S]*?saveDownloadTasks\(\{ manualPause: Boolean\(options\?\.manualPause\) \}\)/);
   assert.match(main, /const manualPause = stoppedActive \|\| cancelledRetries;/);
+  assert.match(main, /function removeFinishedRecords[\s\S]*?dropTaskRecords\(ids, false, \{ manualPause: Boolean\(saveChanges\) \}\);/);
   assert.match(main, /getWindow: \(\) => \(stealth\?\.enabled \? undefined : mainWindow\)/);
 });

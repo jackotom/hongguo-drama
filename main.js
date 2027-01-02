@@ -7448,7 +7448,7 @@ function removeFinishedRecords(seriesId, saveChanges = false) {
   const ids = downloadTasks.filter(task => (seriesId == null || String(task.hongguoInfo?.series_id) === String(seriesId)) && !isTaskInFlight(task) && !hasPendingTemporaries(task)
     && (task.status === 'completed' || Array.isArray(task.temporaryDownloads) && task.temporaryDownloads.length === 0)
     && task.savePath && episodeFilePaths(task.savePath).every(file => !fs.existsSync(file))).map(task => task.id);
-  if (ids.length || saveChanges) dropTaskRecords(ids);
+  if (ids.length || saveChanges) dropTaskRecords(ids, false, { manualPause: Boolean(saveChanges) });
 }
 
 /** 删掉一组任务记录（从内存与队列中移除） */
