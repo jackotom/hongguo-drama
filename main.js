@@ -113,7 +113,13 @@ const convertBytevc2 = lazyFn('./src/native/bytevc2', 'convertBytevc2');
 const { createCompatQueue } = require('./src/native/compat-queue');
 const hardwareEncoding = lazyModule('./src/native/hardware-encoder');
 const { createDownloadTemporary, downloadTemporaryOwner, inspectDownloadTemporary, cleanupDownloadTemporary } = require('./src/native/download-temporary');
-const { readFileIdentity, readFileIdentityAsync, sameFileObject } = require('./src/native/file-identity');
+const { readFileIdentity, readFileIdentityAsync, sameFileObject, sameFileVolume } = require('./src/native/file-identity');
+const {
+  resolvePersistentFsId,
+  volumeMatchesIdentity,
+  reconcileLinuxTaskIdentitySync,
+  reconcileLinuxTaskIdentityAsync,
+} = require('./src/native/fs-identity');
 const { localMediaEnv } = require('./src/native/child-env');
 const { safeErrorText, sanitizeLogValue, sanitizeIpcValue } = require('./src/native/error-text');
 const { createIpcBoundary } = require('./src/native/ipc-boundary');
@@ -616,12 +622,50 @@ function loadDownloadTasks() {
   });
 }
 
+let identityMigrationSaveTimer = null;
+
+function scheduleIdentityMigrationSave() {
+  if (identityMigrationSaveTimer) return;
+  identityMigrationSaveTimer = setTimeout(() => {
+    identityMigrationSaveTimer = null;
+    try { saveDownloadTasks({ notify: false }); } catch (_) { /* The next user-approved save will retry the migration. */ }
+  }, 150);
+  identityMigrationSaveTimer.unref?.();
+}
+
+function reconcileTaskIdentitySync(task) {
+  if (!task || task.nasDestination) return false;
+  const result = reconcileLinuxTaskIdentitySync(task, {
+    readFileIdentity,
+    legacyFileMatches,
+  });
+  if (result.changed && downloadTasks.includes(task)) scheduleIdentityMigrationSave();
+  return result.changed;
+}
+
+async function reconcileTaskIdentityAsync(task) {
+  if (!task || task.nasDestination) return false;
+  const result = await reconcileLinuxTaskIdentityAsync(task, {
+    readFileIdentityAsync,
+    legacyFileMatchesAsync,
+  });
+  if (result.changed && downloadTasks.includes(task)) scheduleIdentityMigrationSave();
+  return result.changed;
+}
+
 async function migrateDownloadTaskIdentitiesDeferred() {
   if (deferredIdentityMigrationStarted) return;
   deferredIdentityMigrationStarted = true;
   let migrated = false;
   const snapshot = [...downloadTasks];
   for (const task of snapshot) {
+    try {
+      const linuxResult = await reconcileLinuxTaskIdentityAsync(task, {
+        readFileIdentityAsync,
+        legacyFileMatchesAsync,
+      });
+      if (linuxResult.changed) migrated = true;
+    } catch (_) {}
     if (task.status !== 'completed' || !task.savePath) continue;
     if (task.fileIdentity && task.fileIdentity.contentHash) continue;
     try {
@@ -635,7 +679,11 @@ async function migrateDownloadTaskIdentitiesDeferred() {
       } else if (!task.fileIdentity.contentHash) {
         const current = await readFileIdentityAsync(task.savePath);
         if (!sameFileObject(task.fileIdentity, current)) continue;
-        task.fileIdentity = { ...task.fileIdentity, contentHash: current.contentHash };
+        task.fileIdentity = {
+          ...task.fileIdentity,
+          contentHash: current.contentHash,
+          ...(current.fsId && !task.fileIdentity.fsId ? { fsId: current.fsId } : {}),
+        };
         migrated = true;
       }
     } catch (_) {}
@@ -1403,7 +1451,10 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       await checkNasDirectory(task.nasDestination);
     }
     else {
-      if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath || path.join(downloadDir, filename));
+      if (task.directoryIdentity) {
+        reconcileTaskIdentitySync(task);
+        validateDirectoryIdentity(task.directoryIdentity, task.savePath || path.join(downloadDir, filename));
+      }
       fs.mkdirSync(downloadDir, { recursive: true });
       if (!task.directoryIdentity) {
         task.directoryIdentity = readDirectoryIdentity(downloadDir);
@@ -3188,13 +3239,17 @@ function readDirectoryIdentity(directory) {
   directory = fs.realpathSync(directory);
   const stat = fs.statSync(directory);
   if (!stat.isDirectory()) throw new Error('下载目录不可用');
-  return { directory, device: stat.dev, ino: stat.ino };
+  const fsId = resolvePersistentFsId(directory, stat.dev);
+  return fsId
+    ? { directory, device: stat.dev, ino: stat.ino, fsId }
+    : { directory, device: stat.dev, ino: stat.ino };
 }
 
 function fileIdentityMatches(identity, file) {
   try {
     const current = readFileIdentity(file);
-    return ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs', 'contentHash']
+    if (typeof sameFileVolume === 'function' ? !sameFileVolume(identity, current) : identity?.dev !== current.dev) return false;
+    return ['ino', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs', 'contentHash']
       .every(key => identity?.[key] === current[key]);
   } catch (_) { return false; }
 }
@@ -3226,9 +3281,11 @@ function legacyFileMatches(task, file) {
 function validateDirectoryIdentity(identity, file) {
   try {
     const stat = fs.lstatSync(identity.directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== identity.device
+    if (!stat.isDirectory() || stat.isSymbolicLink()
       || fs.realpathSync(identity.directory) !== identity.directory
       || fs.realpathSync(path.dirname(file)) !== identity.directory) throw new Error();
+    const currentFsId = resolvePersistentFsId(identity.directory, stat.dev);
+    if (!volumeMatchesIdentity(identity, stat.dev, currentFsId)) throw new Error();
     // shortcut: same path+device can be a fresh replacement; the inode disambiguates on stable-ID filesystems.
     if (Number.isSafeInteger(identity.ino) && identity.ino > 0
       && Number.isSafeInteger(stat.ino) && stat.ino > 0
@@ -3281,6 +3338,7 @@ function fileOwnedByRecord(record, file, recordedPath) {
     // The final file may already be gone while an exact teammate temporary remains.
     return error.code === 'ENOENT';
   }
+  if (record && !record.nasDestination && record.savePath && typeof reconcileTaskIdentitySync === 'function') reconcileTaskIdentitySync(record);
   return record.fileIdentity ? fileIdentityMatches(record.fileIdentity, file) : legacyFileMatches(record, file);
 }
 
@@ -3347,6 +3405,7 @@ function isRecordedMediaFile(target, episode) {
     const taskMatches = task => {
       if (!matches(task.savePath, task.customDir)) return false;
       if (!task.nasDestination && !task.nasTargets?.length && task.directoryIdentity) {
+        if (typeof reconcileTaskIdentitySync === 'function') reconcileTaskIdentitySync(task);
         try { validateDirectoryIdentity(task.directoryIdentity, task.savePath); } catch (_) { return false; }
       }
       return true;
@@ -3454,8 +3513,9 @@ function hasCompleteTaskFile(task, conflicts = null) {
   try {
     if (task.nasDestination) {
       if (!nasDestinationCurrent(task.nasDestination, task.savePath)) return false;
-    } else if (task.directoryIdentity) {
-      validateDirectoryIdentity(task.directoryIdentity, task.savePath);
+    } else if (task.directoryIdentity || task.fileIdentity) {
+      if (typeof reconcileTaskIdentitySync === 'function') reconcileTaskIdentitySync(task);
+      if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath);
     }
     if (!isRegularFile(task.savePath) || fs.statSync(task.savePath).size <= 1024 * 100) return false;
     return task.fileIdentity ? fileIdentityStillSameObject(task.fileIdentity, task.savePath) : legacyFileMatches(task, task.savePath);
@@ -3595,17 +3655,21 @@ async function readDirectoryIdentityAsync(directory) {
   const real = await fsp.realpath(directory);
   const stat = await fsp.stat(real, { bigint: true });
   if (!stat.isDirectory()) throw new Error('下载目录不可用');
-  return { directory: real, device: Number(stat.dev), ino: Number(stat.ino) };
+  const fsId = resolvePersistentFsId(real, stat.dev);
+  return fsId
+    ? { directory: real, device: Number(stat.dev), ino: Number(stat.ino), fsId }
+    : { directory: real, device: Number(stat.dev), ino: Number(stat.ino) };
 }
 
 async function directoryIdentityMismatch(identity, file) {
   try {
     const stat = await fsp.lstat(identity.directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) return 'type';
-    if (stat.dev !== identity.device) return 'device';
     const identityPath = await fsp.realpath(identity.directory);
     const parentPath = await fsp.realpath(path.dirname(file));
     if (path.relative(identityPath, parentPath) !== '') return 'path';
+    const currentFsId = resolvePersistentFsId(identityPath, stat.dev);
+    if (!volumeMatchesIdentity(identity, stat.dev, currentFsId)) return 'device';
     if (Number.isSafeInteger(identity.ino) && identity.ino > 0
       && Number.isSafeInteger(stat.ino) && stat.ino > 0
       && stat.ino !== identity.ino) return 'inode';
@@ -3648,6 +3712,9 @@ async function completeTaskFileForList(task, conflicts) {
   if (task.pathConflict) return failed('path-conflict');
   if (conflicts.get(task.savePath)?.has(task)) return failed('task-conflict');
   if (task.nasDestination && !await nasDestinationCurrentAsync(task.nasDestination, task.savePath)) return failed('nas-identity');
+  if (!task.nasDestination && (task.directoryIdentity || task.fileIdentity)) {
+    await reconcileTaskIdentityAsync(task);
+  }
   if (!task.nasDestination && task.directoryIdentity) {
     const mismatch = await directoryIdentityMismatch(task.directoryIdentity, task.savePath);
     if (mismatch) return failed(`directory-${mismatch}`);
@@ -6457,6 +6524,7 @@ function scheduleSeriesTextExport({ seriesId, seriesTitle, episodes, kinds, requ
       const task = downloadTasks.find(item => String(item.hongguoInfo?.series_id) === sid
         && String(item.hongguoInfo?.vid) === String(ep.vid));
       if (task?.savePath) {
+        if (!task.nasDestination) reconcileTaskIdentitySync(task);
         return {
           id: task.id,
           vid: String(task.hongguoInfo.vid),
@@ -7324,8 +7392,11 @@ function isDeletedLocalSubdirectory(identity, savePath) {
   }
   try {
     const parentStat = fs.lstatSync(parent);
-    if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || parentStat.dev !== identity.device) return false;
-    if (fs.realpathSync(saveParent) !== fs.realpathSync(parent)) return false;
+    if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) return false;
+    const realParent = fs.realpathSync(parent);
+    if (fs.realpathSync(saveParent) !== realParent) return false;
+    const parentFsId = resolvePersistentFsId(realParent, parentStat.dev);
+    if (!volumeMatchesIdentity(identity, parentStat.dev, parentFsId)) return false;
     if (path.basename(saveDir) !== path.basename(identity.directory)) return false;
   } catch (_) {
     return false;
@@ -7335,6 +7406,9 @@ function isDeletedLocalSubdirectory(identity, savePath) {
 
 /** 单任务与单集共用：文件及其临时产物必须归目标记录独占。 */
 async function validateNasDeletion(tasks, paths = []) {
+  for (const task of tasks) {
+    if (!task.nasDestination) reconcileTaskIdentitySync(task);
+  }
   const expected = tasks.map(task => ({ task, savePath: task.savePath, destination: task.nasDestination, directoryIdentity: task.directoryIdentity }));
   const directories = [...new Map([...paths, ...tasks.map(task => task.savePath)].filter(Boolean)
     .map(file => [path.dirname(file), file])).values()].map(file => {
@@ -7914,6 +7988,7 @@ ipcMain.handle('open-folder', async (event, taskId) => {
 
   if (task.customDir && fs.existsSync(task.customDir)) {
     try {
+      reconcileTaskIdentitySync(task);
       if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath || path.join(task.customDir, 'directory-check'));
       const stat = fs.lstatSync(task.customDir);
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error();
@@ -7922,7 +7997,10 @@ ipcMain.handle('open-folder', async (event, taskId) => {
     return { success: true };
   }
   if (task.savePath && fs.existsSync(task.savePath)) {
-    try { if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath); }
+    try {
+      reconcileTaskIdentitySync(task);
+      if (task.directoryIdentity) validateDirectoryIdentity(task.directoryIdentity, task.savePath);
+    }
     catch (_) { return { success: false, error: '下载目录不可用或挂载已变化，已保留文件和任务记录；请确认原目录后重试' }; }
     const stat = fs.lstatSync(task.savePath);
     if (stat.isSymbolicLink()) return { success: false, error: '路径不存在' };
@@ -8863,7 +8941,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     });
 
     if (process.platform === 'darwin') {
-      app.setAboutPanelOptions?.({ applicationVersion: APP_VERSION.replace(/^(\d+\.\d+)\.0$/, '$1'), version: '' });
+      app.setAboutPanelOptions?.({ applicationVersion: APP_VERSION, version: '' });
       const systemLanguage = app.getPreferredSystemLanguages?.()[0] || app.getLocale();
       applyInterfaceLanguage(/^zh(?:[-_.@]|$)/i.test(systemLanguage) ? 'zh-CN' : /^vi(?:[-_.@]|$)/i.test(systemLanguage) ? 'vi' : 'en');
     }

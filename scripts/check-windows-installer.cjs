@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const pkg = require('../package.json');
 const root = path.resolve(__dirname, '..');
-const releaseVersion = pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
+const releaseVersion = pkg.version;
 const setupName = `hongguo-downloader-${releaseVersion}-win-x64-setup.exe`;
 const previousRelease = {
   version: '1.80.0',

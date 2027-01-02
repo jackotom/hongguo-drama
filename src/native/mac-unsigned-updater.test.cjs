@@ -27,10 +27,12 @@ test('hasValidTeamSignature distinguishes Developer ID from adhoc/unsigned bundl
   assert.equal(hasValidTeamSignature('Authority=Developer ID Application: Example\nTeamIdentifier=ABCD123456\n'), true);
 });
 
-test('normalizeVersion strips leading v and trailing .0 for two-part versions', () => {
-  assert.equal(normalizeVersion('v8.8.0'), '8.8');
-  assert.equal(normalizeVersion('8.8.0'), '8.8');
-  assert.equal(normalizeVersion('8.8'), '8.8');
+test('normalizeVersion preserves three-part semver and canonicalizes legacy two-part versions', () => {
+  assert.equal(normalizeVersion('v10.8.0'), '10.8.0');
+  assert.equal(normalizeVersion('10.8.0'), '10.8.0');
+  assert.equal(normalizeVersion('v8.8.0'), '8.8.0');
+  assert.equal(normalizeVersion('8.8.0'), '8.8.0');
+  assert.equal(normalizeVersion('8.8'), '8.8.0');
 });
 
 test('bundle executable must be one direct child of Contents/MacOS', () => {

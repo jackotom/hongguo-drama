@@ -164,7 +164,7 @@ function makePortableZip({
 } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const product = (pkg.build && pkg.build.productName) || pkg.name;
-  const version = pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
+  const version = pkg.version;
   const distDir = path.join(root, 'dist');
   const src = path.resolve(srcDir || path.join(distDir, 'win-unpacked'));
   const parentDir = path.dirname(src);

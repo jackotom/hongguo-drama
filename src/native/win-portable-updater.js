@@ -15,6 +15,7 @@ const { once } = require('node:events');
 const { spawn } = require('node:child_process');
 const {
   availableRelease,
+  sameReleaseVersion,
   normalizeReleaseVersion,
   r2ReleaseBaseUrl,
   R2_MIRROR_HOST,
@@ -1677,7 +1678,7 @@ function createWinPortableUpdater({
       }
     }
     const release = availableRelease(releaseData, currentVersion);
-    if (!release || release.version !== expectedVersion) {
+    if (!release || !sameReleaseVersion(release.version, expectedVersion)) {
       throw safeError('新版信息已变化，请重新检查更新。');
     }
     const { asset: selectedAsset, checksumAsset } = selectPortableAsset(releaseData?.assets, mode);
@@ -1743,7 +1744,7 @@ function createWinPortableUpdater({
           { tag_name: `v${String(expectedVersion || '').replace(/^v/i, '')}` },
           currentVersion,
         );
-        if (!expectedRelease || expectedRelease.version !== expectedVersion) {
+        if (!expectedRelease || !sameReleaseVersion(expectedRelease.version, expectedVersion)) {
           throw safeError('新版信息已变化，请重新检查更新。');
         }
 

@@ -1543,11 +1543,16 @@ async function crashedTemporary(overrides = {}) {
     assert.equal(removed.success, true, removed.error);
     assert.equal(removed.count, 2);
     assert.equal(h.run('downloadTasks.length'), 0);
-    // Wrong device on parent must still reject (e.g. unmounted external drive).
+    // Wrong device/filesystem on parent must still reject (e.g. unmounted external drive).
     const h2 = load(); h2.set('seriesRegistry', series());
     const sub2 = path.join(h2.dir, 'unmounted-sub'); fs.mkdirSync(sub2);
     const orphan = task('orphan', sub2, 'completed', 'Short 001.mp4', 1);
-    orphan.directoryIdentity = { ...h2.context.readDirectoryIdentity(sub2), device: fs.statSync(h2.dir).dev + 1 };
+    const sub2Identity = h2.context.readDirectoryIdentity(sub2);
+    orphan.directoryIdentity = {
+      ...sub2Identity,
+      device: fs.statSync(h2.dir).dev + 1,
+      ...(sub2Identity.fsId ? { fsId: 'uuid:foreign-unmounted-volume' } : {}),
+    };
     h2.set('downloadTasks', [orphan]);
     fs.rmSync(sub2, { recursive: true, force: true });
     const rejected = await h2.handlers['delete-tasks']({}, ['orphan'], { deleteFiles: true });

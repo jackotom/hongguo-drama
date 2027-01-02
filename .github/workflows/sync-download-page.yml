@@ -181,6 +181,7 @@ jobs:
 
           rules = [
               (r"var VERSION='[0-9]+(?:\.[0-9]+)+';", f"var VERSION='{new_ver}';", 1),
+              (r'id="nav-ver">v[0-9]+(?:\.[0-9]+)+<', f'id="nav-ver">{new_tag}<', 0),
               (r"最新版本 v[0-9]+(?:\.[0-9]+)+", f"最新版本 {new_tag}", 1),
               (r"hongguo-downloader-[0-9]+(?:\.[0-9]+)+-linux-x64\.AppImage", f"hongguo-downloader-{new_ver}-linux-x64.AppImage", 1),
               (r"/v[0-9]+(?:\.[0-9]+)+/SHA256SUMS\.txt", f"/{new_tag}/SHA256SUMS.txt", 2),

@@ -9,7 +9,6 @@ import { Film, RefreshCw, ExternalLink, Download, Play, Check, X, Search } from 
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { applyTasteFilter } from './tasteFilter.mjs';
-import { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize } from './browseGridColumns.mjs';
 import SeriesQuickActions from './SeriesQuickActions';
 import * as moduleCtx from '../moduleContext';
 const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
@@ -137,8 +136,6 @@ function Browse({ onNavigate, active = true }) {
   const viewRef = useRef({ source: '', category: '', channel: '', genre: '', page: 0 });
   const resultsRef = useRef(results);
   const listTimer = useRef(null);
-  const gridRef = useRef(null);
-  const [naturalCols, setNaturalCols] = useState(0);
   const toastTimer = useRef(null);
   resultsRef.current = results;
 
@@ -667,33 +664,6 @@ function Browse({ onNavigate, active = true }) {
     return out.sort((a, b) => a - b);
   }, [totalPages, displayedPage]);
 
-  useEffect(() => {
-    if (mobile || !active || typeof window === 'undefined') return undefined;
-    const node = gridRef.current;
-    if (!node) return undefined;
-    const measure = () => {
-      const width = node.clientWidth || node.getBoundingClientRect?.().width || 0;
-      const gap = width && window.innerWidth <= 960 ? 16 : 20;
-      const scale = posterScaleForSize(document.documentElement?.getAttribute?.('data-poster-size'));
-      setNaturalCols(computeNaturalBrowseColumns(width, window.innerWidth, scale, gap));
-    };
-    measure();
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    ro?.observe(node);
-    const mo = typeof MutationObserver === 'function' && document.documentElement
-      ? new MutationObserver(measure)
-      : null;
-    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-poster-size'] });
-    window.addEventListener?.('resize', measure);
-    return () => {
-      ro?.disconnect();
-      mo?.disconnect();
-      window.removeEventListener?.('resize', measure);
-    };
-  }, [active, mobile, loading, visibleResults.length]);
-
-  const balancedCols = mobile ? null : chooseBalancedBrowseColumns(naturalCols, visibleResults.length);
-
   return (
     <div className="browse-container">
       <div className="browse-header">
@@ -812,11 +782,7 @@ function Browse({ onNavigate, active = true }) {
       {loading && results.length === 0 ? (
         <div className="browse-loading-state" role="status"><div className="browse-loading"><RefreshCw size={18} className="spin" /><span>{t("正在加载")}{t(categories.find((item) => item.slug === category)?.label || '短剧')}…</span><button className="btn btn-outline btn-sm" onClick={cancelList}>{t("取消加载")}</button></div><div className="poster-skeletons" aria-hidden="true">{t(Array.from({ length: 5 }, (_, i) => <div className="poster-skeleton" key={i}><div /><span /><span /></div>))}</div></div>
       ) : (
-        <div
-          className="browse-grid"
-          ref={gridRef}
-          style={balancedCols ? { gridTemplateColumns: `repeat(${balancedCols}, minmax(0, 1fr))` } : undefined}
-        >
+        <div className="browse-grid">
           {visibleResults.map((item) => {
             const dl = downloadedMap[String(item.series_id)];
             const heatText = formatHeatText(item);

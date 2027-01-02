@@ -21,7 +21,9 @@ function resolveAppBundlePath(execPath) {
 }
 
 function normalizeVersion(value) {
-  return String(value || '').trim().replace(/^v/i, '').replace(/^(\d+\.\d+)\.0$/, '$1');
+  const cleaned = String(value || '').trim().replace(/^v/i, '');
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  return match ? `${match[1]}.${match[2]}.${match[3] ?? '0'}` : cleaned;
 }
 
 function isDeveloperIdSigned(appPath, runSpawnSync = spawnSync) {

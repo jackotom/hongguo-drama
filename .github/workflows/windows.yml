@@ -222,7 +222,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/windows-release | Out-Null
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $version = $pkg.version -replace '^(\d+\.\d+)\.0$', '$1'
+          $version = $pkg.version
           $productName = if ($pkg.build.productName) { $pkg.build.productName } else { $pkg.name }
           $expectedFolder = "$productName-$version"
           $expectedExe = "$productName.exe"

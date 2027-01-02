@@ -66,7 +66,7 @@ jobs:
       - name: Build the exact server image
         run: |
           version=$(node -p "require('./package.json').version")
-          public_version=$(node -p "require('./package.json').version.replace(/\.0$/, '')")
+          public_version=$(node -p "require('./package.json').version")
           docker build --platform linux/amd64 --label org.opencontainers.image.version="$version" --label org.opencontainers.image.revision="$GITHUB_SHA" -t "hongguo-drama:$public_version" .
       - name: Run Docker functional acceptance
         if: ${{ !inputs.build_only }}
@@ -74,7 +74,7 @@ jobs:
       - name: Save the image and corresponding media sources
         run: |
           mkdir -p dist/docker
-          version=$(node -p "require('./package.json').version.replace(/\.0$/, '')")
+          version=$(node -p "require('./package.json').version")
           docker save "hongguo-drama:$version" | gzip > "dist/docker/hongguo-drama-$version-docker-amd64.tar.gz"
           cp "$RUNNER_TEMP/linux-media/ffmpeg/artifacts/"*source.tar.gz "$RUNNER_TEMP/linux-media/librempeg/artifacts/"*source.tar.gz dist/docker/
           sed "s|^    image: hongguo-drama:.*|    image: hongguo-drama:$version|" compose.yaml > dist/docker/compose.yaml

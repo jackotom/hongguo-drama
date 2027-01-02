@@ -769,7 +769,7 @@ export default function App({ platformPages = {} }) {
             aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>
             <Settings size={19} /><span>{t("软件设置")}</span>
           </button>
-          <div className="footer-note"><span className="footer-brand">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span><span>{t(appInfo?.version ? `v${appInfo.version.replace(/^(\d+\.\d+)\.0$/, '$1')}` : '')}</span></div>
+          <div className="footer-note"><span className="footer-brand">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span><span>{t(appInfo?.version ? `v${appInfo.version}` : '')}</span></div>
         </div>
       </aside>
       <div className="main-wrapper">

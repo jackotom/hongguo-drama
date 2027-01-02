@@ -98,15 +98,19 @@ test('resolvePortableExePath only accepts win32 .exe paths', () => {
   );
 });
 
-test('buildR2PortablePlan builds official R2 URLs for exe and dir modes', () => {
-  const dirPlan = buildR2PortablePlan('10.5.0', 'dir');
-  assert.equal(dirPlan?.assetName, 'hongguo-downloader-10.5-win-x64.zip');
-  assert.equal(dirPlan?.assetUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.5/hongguo-downloader-10.5-win-x64.zip');
-  assert.equal(dirPlan?.checksumUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.5/SHA256SUMS.txt');
+test('buildR2PortablePlan builds official R2 URLs for exe and dir modes preserving three-part versions', () => {
+  const dirPlan = buildR2PortablePlan('10.8.0', 'dir');
+  assert.equal(dirPlan?.assetName, 'hongguo-downloader-10.8.0-win-x64.zip');
+  assert.equal(dirPlan?.assetUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.8.0/hongguo-downloader-10.8.0-win-x64.zip');
+  assert.equal(dirPlan?.checksumUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.8.0/SHA256SUMS.txt');
 
-  const exePlan = buildR2PortablePlan('10.4.9', 'exe');
-  assert.equal(exePlan?.assetName, 'hongguo-downloader-10.4.9-win-x64.exe');
-  assert.equal(exePlan?.assetUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.4.9/hongguo-downloader-10.4.9-win-x64.exe');
+  const exePlan = buildR2PortablePlan('10.8.0', 'exe');
+  assert.equal(exePlan?.assetName, 'hongguo-downloader-10.8.0-win-x64.exe');
+  assert.equal(exePlan?.assetUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.8.0/hongguo-downloader-10.8.0-win-x64.exe');
+
+  const legacyDirPlan = buildR2PortablePlan('10.5', 'dir');
+  assert.equal(legacyDirPlan?.assetName, 'hongguo-downloader-10.5-win-x64.zip');
+  assert.equal(legacyDirPlan?.assetUrl, 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.5/hongguo-downloader-10.5-win-x64.zip');
 });
 
 test('selectPortableAsset picks release win-x64.exe or Chinese portable exe and SHA256SUMS.txt', () => {

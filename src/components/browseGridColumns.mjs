@@ -19,11 +19,8 @@ export function computeNaturalBrowseColumns(containerWidth, viewportWidth, poste
   return Math.max(1, Math.floor((containerWidth + spacing) / (minTrack + spacing)));
 }
 
-export function chooseBalancedBrowseColumns(naturalCols, itemCount) {
-  if (!Number.isInteger(naturalCols) || naturalCols < 4) return null;
-  if (!Number.isInteger(itemCount) || itemCount <= naturalCols) return null;
-  if (itemCount % naturalCols === 0) return null;
-  if (naturalCols - 1 >= 3 && itemCount % (naturalCols - 1) === 0) return naturalCols - 1;
-  if (naturalCols >= 6 && itemCount % (naturalCols - 2) === 0) return naturalCols - 2;
+export function chooseBalancedBrowseColumns() {
+  // Keep consistent natural CSS columns across all categories (including 20-item pages like new-drama)
+  // so poster cards never jump in size when switching categories.
   return null;
 }

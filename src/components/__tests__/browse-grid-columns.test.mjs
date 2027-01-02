@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize } from '../browseGridColumns.mjs';
 
-test('chooseBalancedBrowseColumns eliminates partial trailing rows for fixed-size pages', () => {
-  assert.equal(chooseBalancedBrowseColumns(6, 20), 5); // 6x3+2 -> 5x4
-  assert.equal(chooseBalancedBrowseColumns(6, 15), 5); // 6x2+3 -> 5x3
-  assert.equal(chooseBalancedBrowseColumns(5, 24), 4); // 5x4+4 -> 4x6
-  assert.equal(chooseBalancedBrowseColumns(7, 20), 5); // 7x2+6 -> 5x4
-  assert.equal(chooseBalancedBrowseColumns(6, 24), null); // already full
-  assert.equal(chooseBalancedBrowseColumns(6, 4), null); // fewer items than one row
-  assert.equal(chooseBalancedBrowseColumns(3, 20), null); // narrow screen keeps natural cols
-  assert.equal(chooseBalancedBrowseColumns(6, 19), null); // prime count cannot divide cleanly
+test('chooseBalancedBrowseColumns keeps consistent natural column count across all page sizes', () => {
+  // 20-item pages (e.g. 新剧) must NOT drop from 6 columns to 5 and enlarge cards
+  assert.equal(chooseBalancedBrowseColumns(6, 20), null);
+  assert.equal(chooseBalancedBrowseColumns(6, 15), null);
+  assert.equal(chooseBalancedBrowseColumns(5, 24), null);
+  assert.equal(chooseBalancedBrowseColumns(7, 20), null);
+  assert.equal(chooseBalancedBrowseColumns(6, 24), null);
+  assert.equal(chooseBalancedBrowseColumns(6, 4), null);
+  assert.equal(chooseBalancedBrowseColumns(3, 20), null);
+  assert.equal(chooseBalancedBrowseColumns(6, 19), null);
+});
+
+test('Browse.jsx does not override browse-grid gridTemplateColumns per page item count', () => {
+  const source = fs.readFileSync(new URL('../Browse.jsx', import.meta.url), 'utf8');
+  assert.equal(source.includes('gridTemplateColumns'), false, 'Browse grid must keep consistent natural CSS columns across categories');
+  assert.equal(source.includes('chooseBalancedBrowseColumns'), false, 'Browse.jsx must not shrink column counts based on page length');
 });
 
 test('computeNaturalBrowseColumns mirrors CSS auto-fill poster sizing', () => {

@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const pkg = require('../package.json');
-const publicVersion = pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
+const publicVersion = pkg.version;
 const [arm64App, x64App, output] = process.argv.slice(2);
 assert.equal(process.platform, 'darwin', 'Mac update packages require macOS');
 assert(arm64App && x64App && output, 'Usage: node scripts/prepare-mac-update.cjs ARM64.app X64.app OUTPUT');

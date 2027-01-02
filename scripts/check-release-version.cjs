@@ -1,7 +1,14 @@
 const assert = require('node:assert/strict');
-const { availableRelease } = require('../src/native/app-update');
+const {
+  availableRelease,
+  sameReleaseVersion,
+  normalizeReleaseVersion,
+  r2ReleaseTag,
+  r2ReleaseBaseUrl,
+  extractDownloadPageVersion,
+} = require('../src/native/app-update');
 
-const ordered = ['1.7', '1.8', '1.9', '1.71', '1.74', '1.75', '1.75.1', '1.76', '1.99', '1.100', '2.0', '2.9', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '4.0', '4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '4.7', '4.8', '4.9', '5.0', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '6.0', '6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8', '6.9', '7.0', '7.1', '7.2', '7.3', '7.4', '7.5', '7.6', '7.7', '7.8', '7.9', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.8', '8.9', '9.0', '9.1', '9.2', '9.3', '9.4', '9.5', '9.6', '9.7', '9.8', '9.9', '9.9.1', '9.9.2', '9.9.3', '9.9.4', '9.9.5', '9.9.6', '9.9.7', '9.9.8', '9.9.9', '10.0', '10.0.1', '10.0.2', '10.0.3', '10.0.4', '10.0.5', '10.0.6', '10.0.7', '10.0.8', '10.0.9', '10.1', '10.2', '10.2.1', '10.2.2', '10.2.3', '10.2.4', '10.2.5', '10.2.6', '10.2.7', '10.2.8', '10.2.9', '10.3', '10.4', '10.4.1', '10.4.2', '10.4.3', '10.4.4', '10.4.5', '10.4.6', '10.4.7', '10.4.8', '10.4.9', '10.5', '10.5.1', '10.5.2', '10.5.3', '10.5.4', '10.5.5', '10.5.6', '10.5.7', '10.5.8', '10.5.9', '10.6', '10.6.1', '10.6.2', '10.6.3', '10.6.4', '10.6.5', '10.6.6', '10.6.7', '10.6.8', '10.6.9', '10.7', '10.7.1', '10.7.2', '10.7.3', '10.7.4', '10.7.5', '10.7.6', '10.7.7', '10.7.8', '10.7.9'];
+const ordered = ['1.7', '1.8', '1.9', '1.71', '1.74', '1.75', '1.75.1', '1.76', '1.99', '1.100', '2.0', '2.9', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '4.0', '4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '4.7', '4.8', '4.9', '5.0', '5.1', '5.2', '5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '6.0', '6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8', '6.9', '7.0', '7.1', '7.2', '7.3', '7.4', '7.5', '7.6', '7.7', '7.8', '7.9', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7', '8.8', '8.9', '9.0', '9.1', '9.2', '9.3', '9.4', '9.5', '9.6', '9.7', '9.8', '9.9', '9.9.1', '9.9.2', '9.9.3', '9.9.4', '9.9.5', '9.9.6', '9.9.7', '9.9.8', '9.9.9', '10.0', '10.0.1', '10.0.2', '10.0.3', '10.0.4', '10.0.5', '10.0.6', '10.0.7', '10.0.8', '10.0.9', '10.1', '10.2', '10.2.1', '10.2.2', '10.2.3', '10.2.4', '10.2.5', '10.2.6', '10.2.7', '10.2.8', '10.2.9', '10.3', '10.4', '10.4.1', '10.4.2', '10.4.3', '10.4.4', '10.4.5', '10.4.6', '10.4.7', '10.4.8', '10.4.9', '10.5', '10.5.1', '10.5.2', '10.5.3', '10.5.4', '10.5.5', '10.5.6', '10.5.7', '10.5.8', '10.5.9', '10.6', '10.6.1', '10.6.2', '10.6.3', '10.6.4', '10.6.5', '10.6.6', '10.6.7', '10.6.8', '10.6.9', '10.7', '10.7.1', '10.7.2', '10.7.3', '10.7.4', '10.7.5', '10.7.6', '10.7.7', '10.7.8', '10.7.9', '10.8.0'];
 let checks = 0;
 for (let current = 0; current < ordered.length; current++) {
   for (let next = 0; next < ordered.length; next++) {
@@ -22,7 +29,7 @@ for (const flags of [{ prerelease: true }, { draft: true }]) {
 }
 const pkg = require('../package.json');
 const lock = require('../package-lock.json');
-assert.equal(pkg.version, '10.7.9', 'Current source release target must be 10.7.9');
+assert.equal(pkg.version, '10.8.0', 'Current source release target must be 10.8.0');
 const effectiveBuildVersion = pkg.build.buildVersion ?? pkg.version;
 assert.equal(
   effectiveBuildVersion,
@@ -32,7 +39,7 @@ assert.equal(
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
 assert.match(pkg.version, /^\d+\.\d+\.\d+$/, 'Release versions must be valid three-part semver');
-const publicVersion = pkg.version.replace(/\.0$/, '');
+const publicVersion = pkg.version;
 assert.equal(availableRelease({ tag_name: 'v2.0' }, '1.80.0').version, '2.0');
 assert.equal(availableRelease({ tag_name: 'v2.0' }, '2.0.0'), null);
 assert.equal(availableRelease({ tag_name: 'v3.1' }, '3.0.0').version, '3.1');
@@ -88,8 +95,8 @@ for (const current of ['5.0', '5.0.0']) {
   }
 }
 for (const artifact of [pkg.build.artifactName, pkg.build.portable.artifactName, pkg.build.nsis.artifactName, pkg.build.linux.artifactName]) {
-  assert(artifact.includes(`-${publicVersion}-`), 'Download filenames must contain the two-part release version');
-  assert(!artifact.includes('${version}'), 'Raw internal versions must not leak into download filenames');
+  assert(artifact.includes(`-${publicVersion}-`), 'Download filenames must contain the full three-part release version');
+  assert(!artifact.includes('${version}'), 'Raw template placeholders must not leak into download filenames');
 }
 
 assert.equal(availableRelease({ tag_name: 'v5.4' }, '5.3.0').version, '5.4');
@@ -350,5 +357,26 @@ for (const tag of ['v10.7.8', '10.7.8']) assert.equal(availableRelease({ tag_nam
 assert.equal(availableRelease({ tag_name: 'v10.7.9' }, '10.7.8').version, '10.7.9');
 for (const tag of ['v10.7.9', '10.7.9']) assert.equal(availableRelease({ tag_name: tag }, '10.7.9'), null);
 
-console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (10.7.9 target)`);
+// Permanent three-segment version rule (from v10.8.0 onward): never strip trailing .0
+assert.equal(availableRelease({ tag_name: 'v10.8.0' }, '10.7.9').version, '10.8.0');
+assert.equal(availableRelease({ tag_name: 'v10.8.0' }, '10.7.9').url, 'https://github.com/jackotom/hongguo-drama/releases/tag/v10.8.0');
+for (const current of ['10.8', '10.8.0']) {
+  for (const tag of ['v10.8', '10.8', 'v10.8.0', '10.8.0']) {
+    assert.equal(availableRelease({ tag_name: tag }, current), null, `${current} equals ${tag}`);
+  }
+}
+assert.equal(availableRelease({ tag_name: 'v10.8.1' }, '10.8.0').version, '10.8.1');
+assert.equal(availableRelease({ tag_name: 'v10.9.0' }, '10.8.9').version, '10.9.0');
+assert.equal(availableRelease({ tag_name: 'v11.0.0' }, '10.9.9').version, '11.0.0');
+assert.equal(normalizeReleaseVersion('v10.8.0'), '10.8.0');
+assert.equal(normalizeReleaseVersion('10.8.0'), '10.8.0');
+assert.equal(normalizeReleaseVersion('11.0.0'), '11.0.0');
+assert.equal(r2ReleaseTag('10.8.0'), 'v10.8.0');
+assert.equal(r2ReleaseBaseUrl('10.8.0'), 'https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.8.0/');
+assert.deepEqual(extractDownloadPageVersion("<script>var VERSION='10.8.0';</script>"), { tag_name: 'v10.8.0' });
+assert.equal(sameReleaseVersion('10.8.0', '10.8.0'), true);
+assert.equal(sameReleaseVersion('10.8.0', '10.8'), true);
+assert.equal(sameReleaseVersion('10.8.0', '10.8.1'), false);
+
+console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (10.8.0 three-part target)`);
 

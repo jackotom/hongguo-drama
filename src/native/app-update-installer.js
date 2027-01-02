@@ -1,4 +1,4 @@
-const { availableRelease, r2ReleaseBaseUrl } = require('./app-update');
+const { availableRelease, sameReleaseVersion, r2ReleaseBaseUrl } = require('./app-update');
 const {
   DEFAULT_UPDATE_CONCURRENCY,
   attachParallelUpdateDownload,
@@ -101,7 +101,7 @@ function createUpdateInstaller({
           const result = await updater.checkForUpdates();
           if (request !== generation || !isEnabled()) { result?.cancellationToken?.cancel(); return fail('更新已取消。'); }
           const release = availableRelease({ tag_name: result?.updateInfo?.version }, currentVersion);
-          if (!release || release.version !== expectedVersion) {
+          if (!release || !sameReleaseVersion(release.version, expectedVersion)) {
             suppressFallbackError = false;
             update({ status: 'error', error: '新版信息已变化，请重新检查更新。' });
             return fail(state.error);

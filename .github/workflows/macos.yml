@@ -103,7 +103,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           LIPO_ARCH: ${{ matrix.lipo_arch }}
         run: |
-          version=$(node -p "require('./package.json').version.replace(/\.0$/, '')")
+          version=$(node -p "require('./package.json').version")
           mkdir -p "dist/stage-$ARCH"
           raw_dmg="dist/hongguo-downloader-$version-mac-$ARCH.dmg"
           final_dmg="dist/stage-$ARCH/Hongguo-$version-mac-$ARCH.dmg"
@@ -176,7 +176,7 @@ jobs:
             const crypto = require("node:crypto");
             const yaml = require("js-yaml");
             const pkg = require("./package.json");
-            const pub = pkg.version.replace(/^(\d+\.\d+)\.0$/, "$1");
+            const pub = pkg.version;
             const files = ["arm64", "x64"].map(arch => {
               const url = `hongguo-downloader-${pub}-mac-${arch}.zip`;
               const buf = fs.readFileSync(path.join("macos-stage", url));
