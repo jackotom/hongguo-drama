@@ -635,5 +635,6 @@
   "已清空 {0} 条合并记录（保留 {1} 个进行中任务，本地视频文件不受影响）": "Đã xóa {0} bản ghi ghép (giữ {1} tác vụ đang chạy; tệp video trên máy được giữ nguyên)",
   "已清空 {0} 条合并记录（本地视频文件已保留）": "Đã xóa {0} bản ghi ghép (tệp video trên máy được giữ nguyên)",
   "{0}（{1} 项进行中）": "{0} ({1} đang chạy)",
-  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "Đã tải xong toàn bộ. Ứng dụng sẽ thoát sau {0} giây"
+  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "Đã tải xong toàn bộ. Ứng dụng sẽ thoát sau {0} giây",
+  "翻译模型测试失败：{0}": "Kiểm tra mô hình dịch thất bại: {0}"
 }

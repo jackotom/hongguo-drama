@@ -634,5 +634,6 @@
   "已清空 {0} 条合并记录（保留 {1} 个进行中任务，本地视频文件不受影响）": "Cleared {0} merge records ({1} active kept; local video files untouched)",
   "已清空 {0} 条合并记录（本地视频文件已保留）": "Cleared {0} merge records (local video files kept)",
   "{0}（{1} 项进行中）": "{0} ({1} active)",
-  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "All downloads finished. App will close in {0}s"
+  "本批次下载已全部完成，程序将在 {0} 秒后自动关闭": "All downloads finished. App will close in {0}s",
+  "翻译模型测试失败：{0}": "Translation model test failed: {0}"
 }

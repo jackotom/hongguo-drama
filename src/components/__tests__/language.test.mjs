@@ -473,3 +473,20 @@ test('DIY module center, presets, account cards and #334 OpenCC S2T/T2S conversi
   assert.equal(convertToTraditional(translateTw('近期上线，敬请期待')), '近期上線，敬請期待');
   assert.equal(convertToTraditional(translateTw('预计1月15日上线')), '預計1月15日上線');
 });
+test('the summary of every AI engine is translated, with and without a chosen model', () => {
+  const { describeEngine, LOCAL_AGENTS, CLOUD_PROVIDERS } = createRequire(import.meta.url)('../../native/ai-engine.js');
+  const read = name => JSON.parse(readFileSync(new URL(`../../i18n/${name}.json`, import.meta.url), 'utf8'));
+  for (const [messages, templates] of [['en', 'templates'], ['vi', 'templates.vi']]) {
+    const translate = createTranslator(read(messages), read(templates), { nested: true });
+    for (const model of ['', 'some-model']) {
+      for (const engine of [
+        ...LOCAL_AGENTS.map(({ id }) => ({ mode: 'local-agent', agentId: id, model })),
+        ...CLOUD_PROVIDERS.map(({ id }) => ({ mode: 'cloud', provider: id, model })),
+      ]) {
+        // Same split as engineSummaryText in DiagnosticsSettings.jsx.
+        const shown = describeEngine(engine).commandSummary.split(' · ').map(part => translate(part)).join(' · ');
+        assert.doesNotMatch(shown, /[\u4e00-\u9fff]/, shown);
+      }
+    }
+  }
+});

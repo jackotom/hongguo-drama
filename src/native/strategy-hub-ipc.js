@@ -49,6 +49,7 @@ function createStrategyHubController({
       api_key_set: Boolean(stored.api_key_set),
       api_key_warning: stored.api_key_warning || '',
       saved_keys: stored.saved_keys || {},
+      agent_models: stored.agent_models || {},
     };
   }
 
@@ -361,6 +362,34 @@ function createStrategyHubController({
         };
       } catch (error) {
         return { success: false, error: safeErrorText(error?.message || '检测本机 AI 引擎失败') };
+      }
+    });
+
+    ipcMain.handle('ai-list-models', async (event, agentId) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        return { success: true, models: await aiEngine.listAgentModels(agentId) };
+      } catch (error) {
+        return { success: false, error: aiEngine.redactSecrets(error?.message || '读取模型列表失败') };
+      }
+    });
+
+    ipcMain.handle('ai-list-openrouter-models', async (event) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        return { success: true, models: await aiEngine.listOpenRouterModels() };
+      } catch (error) {
+        return { success: false, error: aiEngine.redactSecrets(error?.message || '读取模型列表失败') };
+      }
+    });
+
+    ipcMain.handle('ai-load-model', async (event, agentId, model) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        await aiEngine.loadLocalModel(agentId, model);
+        return { success: true };
+      } catch (error) {
+        return { success: false, error: aiEngine.redactSecrets(error?.message || '载入模型失败') };
       }
     });
 

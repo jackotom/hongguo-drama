@@ -14,10 +14,12 @@ const LOCAL_AGENTS = Object.freeze([
   Object.freeze({ id: 'agy', name: 'Antigravity CLI', kind: 'cli', binary: 'agy', versionArgs: ['--version'] }),
   Object.freeze({ id: 'gemini', name: 'Gemini CLI', kind: 'cli', binary: 'gemini', versionArgs: ['--version'] }),
   Object.freeze({ id: 'opencode', name: 'OpenCode', kind: 'cli', binary: 'opencode', versionArgs: ['--version'] }),
-  Object.freeze({ id: 'ollama', name: 'Ollama', kind: 'local-api', endpoint: 'http://127.0.0.1:11434', defaultModel: 'qwen2.5:7b' }),
-  Object.freeze({ id: 'lmstudio', name: 'LM Studio', kind: 'local-api', endpoint: 'http://127.0.0.1:1234', defaultModel: 'local-model' }),
+  Object.freeze({ id: 'ollama', name: 'Ollama', kind: 'local-api', binary: 'ollama', appName: 'Ollama', endpoint: 'http://127.0.0.1:11434', defaultModel: 'qwen2.5:7b' }),
+  Object.freeze({ id: 'lmstudio', name: 'LM Studio', kind: 'local-api', binary: 'lms', appName: 'LM Studio', endpoint: 'http://127.0.0.1:1234', defaultModel: 'local-model' }),
 ]);
 
+// `efforts` lists only levels that the provider's own documentation gives for a model.
+// Models without an entry, such as gpt-4.1 or glm-4.5, get no effort choice.
 const CLOUD_PROVIDERS = Object.freeze([
   Object.freeze({
     id: 'deepseek',
@@ -25,6 +27,7 @@ const CLOUD_PROVIDERS = Object.freeze([
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     models: Object.freeze(['deepseek-chat', 'deepseek-reasoner']),
+    efforts: { 'deepseek-flash': ['none', 'low', 'high', 'max'], 'deepseek-v4-pro': ['none', 'low', 'high', 'max'] },
   }),
   Object.freeze({
     id: 'siliconflow',
@@ -53,6 +56,7 @@ const CLOUD_PROVIDERS = Object.freeze([
     baseUrl: 'https://api.moonshot.cn/v1',
     defaultModel: 'moonshot-v1-8k',
     models: Object.freeze(['moonshot-v1-8k', 'moonshot-v1-32k', 'kimi-k2-0711-preview']),
+    efforts: { 'kimi-k3': ['low', 'high', 'max'], 'kimi-k3.2-flash': ['low', 'medium', 'high', 'xhigh', 'max'] },
   }),
   Object.freeze({
     id: 'zhipu',
@@ -60,6 +64,7 @@ const CLOUD_PROVIDERS = Object.freeze([
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-4-flash',
     models: Object.freeze(['glm-4-flash', 'glm-4-plus', 'glm-4-air', 'glm-4.5']),
+    efforts: { 'glm-5.3': ['low', 'high', 'max'], 'glm-5.4': ['low', 'high', 'max'] },
   }),
   Object.freeze({
     id: 'openrouter',
@@ -74,6 +79,7 @@ const CLOUD_PROVIDERS = Object.freeze([
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
     models: Object.freeze(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']),
+    efforts: { 'gemini-2.5-flash': ['none', 'low', 'medium', 'high'], 'gemini-2.5-pro': ['low', 'medium', 'high'] },
   }),
   Object.freeze({
     id: 'openai',
@@ -97,11 +103,20 @@ const DEFAULT_AI_CONFIG = Object.freeze({
   provider: 'deepseek',
   baseUrl: '',
   model: '',
+  effort: '',
+  translationModel: '',
+  translationEffort: '',
   strategyHubUrl: 'https://jaoktom.cv',
 });
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_CLI_STDOUT_BYTES = 512 * 1024;
+const MAX_LISTED_MODELS = 300;
+const CLI_MODEL_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
+// Lowest to highest. Each model supports some of these, or none.
+// "on" is for local models that can only turn reasoning off or on.
+const EFFORT_LEVELS = Object.freeze(['none', 'on', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const sortEfforts = list => EFFORT_LEVELS.filter(level => list.includes(level));
 const DEFAULT_SANDBOX_DIR = path.join(os.tmpdir(), 'hongguo-ai-sandbox');
 
 function redactSecrets(text, extraSecrets = []) {
@@ -165,7 +180,7 @@ function describeEngine(engineConfig = {}) {
     kind: 'cli',
     kindLabel: `本机 CLI · ${readonlyFlag}`,
     model,
-    commandSummary: `${meta.binary}（${readonlyFlag}${config.model ? ` · ${config.model}` : ''}）`,
+    commandSummary: `${meta.binary}（${readonlyFlag}）${config.model ? ` · ${config.model}` : ''}`,
   };
 }
 
@@ -176,9 +191,14 @@ function normalizeAiConfig(raw = {}) {
   const provider = CLOUD_PROVIDERS.some(p => p.id === input.provider) ? input.provider : DEFAULT_AI_CONFIG.provider;
   const baseUrl = String(input.baseUrl || '').trim().slice(0, 300);
   const model = String(input.model || '').trim().slice(0, 160);
+  // Empty means the same model as `model`.
+  const translationModel = String(input.translationModel || '').trim().slice(0, 160);
+  // Empty means the default of the engine or model.
+  const effort = EFFORT_LEVELS.includes(input.effort) ? input.effort : '';
+  const translationEffort = EFFORT_LEVELS.includes(input.translationEffort) ? input.translationEffort : '';
   const strategyHubUrl = String(input.strategyHubUrl || DEFAULT_AI_CONFIG.strategyHubUrl).trim().slice(0, 300)
     || DEFAULT_AI_CONFIG.strategyHubUrl;
-  return { mode, agentId, provider, baseUrl, model, strategyHubUrl };
+  return { mode, agentId, provider, baseUrl, model, effort, translationModel, translationEffort, strategyHubUrl };
 }
 
 function isLoopbackHost(hostname) {
@@ -347,7 +367,7 @@ function resolveCliCommand(executablePath, args, {
   return { command: comspec, args: ['/d', '/c', executablePath, ...safeArgs] };
 }
 
-function probeCliVersion(executablePath, versionArgs, {
+function execCli(executablePath, args, {
   execFile = childProcess.execFile,
   env,
   cwd,
@@ -355,92 +375,250 @@ function probeCliVersion(executablePath, versionArgs, {
   augmentedPath = '',
   fsModule = fs,
   timeoutMs = 2500,
+  maxBuffer = 64 * 1024,
 } = {}) {
-  return new Promise((resolve) => {
-    try {
-      const resolved = resolveCliCommand(executablePath, versionArgs || ['--version'], {
-        platform,
-        augmentedPath,
-        env,
-        fsModule,
-      });
-      execFile(resolved.command, resolved.args, {
-        cwd,
-        env,
-        timeout: timeoutMs,
-        maxBuffer: 64 * 1024,
-        windowsHide: true,
-        shell: false,
-      }, (error, stdout, stderr) => {
-        if (error) {
-          resolve('');
-          return;
-        }
-        const raw = String(stdout || stderr || '').trim();
-        const firstLine = raw.split(/\r?\n/).find(line => line.trim()) || '';
-        resolve(firstLine.trim().slice(0, 80));
-      });
-    } catch {
-      resolve('');
-    }
+  return new Promise((resolve, reject) => {
+    const resolved = resolveCliCommand(executablePath, args, { platform, augmentedPath, env, fsModule });
+    execFile(resolved.command, resolved.args, {
+      cwd,
+      env,
+      timeout: timeoutMs,
+      maxBuffer,
+      windowsHide: true,
+      shell: false,
+    }, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve(String(stdout || stderr || ''));
+    });
   });
 }
 
-async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+async function probeCliVersion(executablePath, versionArgs, options) {
   try {
-    if (agent.id === 'ollama') {
-      const res = await request(`${agent.endpoint}/api/tags`, {
-        timeout: timeoutMs,
-        maxContentLength: MAX_RESPONSE_BYTES,
-        proxy: false,
-      });
-      const models = Array.isArray(res?.data?.models)
-        ? res.data.models.map(m => String(m?.name || '').trim()).filter(Boolean).slice(0, 20)
-        : [];
-      return {
-        id: agent.id,
-        name: agent.name,
-        kind: agent.kind,
-        installed: true,
-        status: 'ready',
-        version: models.length ? `${models.length} 个模型` : '运行中',
-        executablePath: '',
-        endpoint: agent.endpoint,
-        models,
-      };
-    }
-    const res = await request(`${agent.endpoint}/v1/models`, {
+    const raw = await execCli(executablePath, versionArgs || ['--version'], options);
+    const firstLine = raw.split(/\r?\n/).find(line => line.trim()) || '';
+    return firstLine.trim().slice(0, 80);
+  } catch {
+    return '';
+  }
+}
+
+// Returns [{ id, label, loaded }]. Throws if the server does not answer.
+// Ollama reports off and on as false and true. Both servers call "off" "none" in requests.
+function localEfforts(values) {
+  const names = { false: 'none', off: 'none', true: 'on' };
+  const levels = sortEfforts((Array.isArray(values) ? values : []).map(value => names[value] || value));
+  const named = levels.filter(level => level !== 'on');
+  const efforts = named.some(level => level !== 'none') ? named : levels;
+  return efforts.length > 1 ? efforts : [];
+}
+
+// Ollama gives the levels of one model at a time.
+async function addOllamaEfforts(agent, models, post) {
+  return Promise.all(models.map(async (model) => {
+    const res = await post(`${agent.endpoint}/api/show`, { model: model.id }, {
+      timeout: 5000, maxContentLength: MAX_RESPONSE_BYTES, proxy: false,
+    }).catch(() => null);
+    return { ...model, efforts: localEfforts(res?.data?.thinking?.values) };
+  }));
+}
+
+async function listLocalApiModels(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
+  const get = async (route) => {
+    const res = await request(`${agent.endpoint}${route}`, {
       timeout: timeoutMs,
       maxContentLength: MAX_RESPONSE_BYTES,
       proxy: false,
     });
-    const models = Array.isArray(res?.data?.data)
-      ? res.data.data.map(m => String(m?.id || '').trim()).filter(Boolean).slice(0, 20)
-      : [];
+    return res?.data;
+  };
+  const clean = list => list.filter(item => item.id).slice(0, MAX_LISTED_MODELS);
+
+  if (agent.id === 'ollama') {
+    const [tags, running] = await Promise.all([get('/api/tags'), get('/api/ps').catch(() => null)]);
+    const names = data => (Array.isArray(data?.models) ? data.models.map(m => String(m?.name || '').trim()) : []);
+    const loaded = new Set(names(running));
+    return clean(names(tags).map(id => ({ id, label: id, loaded: loaded.has(id) })));
+  }
+
+  // LM Studio 0.4 and later reports the model type and load state. Older versions only have /v1/models.
+  const native = await get('/api/v1/models').catch(() => null);
+  if (Array.isArray(native?.models)) {
+    return clean(native.models.filter(m => m?.type === 'llm').map(m => ({
+      id: String(m.key || '').trim(),
+      label: String(m.display_name || m.key || '').trim(),
+      loaded: Array.isArray(m.loaded_instances) && m.loaded_instances.length > 0,
+      efforts: localEfforts(m.capabilities?.reasoning?.allowed_options),
+    })));
+  }
+  const compatible = await get('/v1/models');
+  return clean((Array.isArray(compatible?.data) ? compatible.data : [])
+    .map(m => String(m?.id || '').trim())
+    .filter(id => !id.startsWith('text-embedding-'))
+    .map(id => ({ id, label: id, loaded: false })));
+}
+
+// Loads an installed model into memory, so the first request does not have to wait for it.
+async function loadLocalModel(agentId, model, { request = axios.get, post = axios.post, timeoutMs = 300000 } = {}) {
+  const agent = LOCAL_AGENTS.find(item => item.id === agentId && item.kind === 'local-api');
+  if (!agent) throw new Error(`不支持的本机 Agent: ${agentId}`);
+  const installed = (await listLocalApiModels(agent, { request, timeoutMs: 5000 })).find(m => m.id === model);
+  if (!installed) throw new Error('未找到该模型，请重新检测引擎');
+  // LM Studio would start a second copy of a model that is already loaded.
+  if (installed.loaded) return;
+  const route = agent.id === 'ollama' ? '/api/generate' : '/api/v1/models/load';
+  try {
+    await post(`${agent.endpoint}${route}`, { model }, {
+      timeout: timeoutMs,
+      maxContentLength: MAX_RESPONSE_BYTES,
+      proxy: false,
+    });
+  } catch (error) {
+    const detail = error?.response?.data?.error;
+    throw new Error(detail?.message || (typeof detail === 'string' && detail) || error?.message || '载入模型失败');
+  }
+}
+
+// Tells a stopped server from one that is not installed.
+function isLocalServerInstalled(agent, { augmentedPath, env, platform, homeDir, fsModule }) {
+  const pathLib = platform === 'win32' ? path.win32 : path.posix;
+  const sep = platform === 'win32' ? ';' : ':';
+  // LM Studio puts its command here, which is not always on PATH.
+  const searchPath = [augmentedPath, pathLib.join(homeDir, '.lmstudio', 'bin')].join(sep);
+  if (findExecutableInPath(agent.binary, searchPath, { platform, fsModule })) return true;
+  const apps = {
+    darwin: ['/Applications', pathLib.join(homeDir, 'Applications')].map(dir => pathLib.join(dir, `${agent.appName}.app`)),
+    win32: [pathLib.join(env.LOCALAPPDATA || pathLib.join(homeDir, 'AppData', 'Local'), 'Programs', agent.appName)],
+  }[platform] || [];
+  return apps.some(app => fsModule.existsSync(app));
+}
+
+async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800, ...system } = {}) {
+  const base = { id: agent.id, name: agent.name, kind: agent.kind, executablePath: '', endpoint: agent.endpoint };
+  try {
+    const models = (await listLocalApiModels(agent, { request, timeoutMs })).map(m => m.id);
     return {
-      id: agent.id,
-      name: agent.name,
-      kind: agent.kind,
+      ...base,
       installed: true,
       status: 'ready',
       version: models.length ? `${models.length} 个模型` : '运行中',
-      executablePath: '',
-      endpoint: agent.endpoint,
       models,
     };
   } catch {
-    return {
-      id: agent.id,
-      name: agent.name,
-      kind: agent.kind,
-      installed: false,
-      status: 'offline',
-      version: '',
-      executablePath: '',
-      endpoint: agent.endpoint,
-      models: [],
-    };
+    const installed = isLocalServerInstalled(agent, system);
+    return { ...base, installed, status: installed ? 'offline' : 'not_installed', version: '', models: [] };
   }
+}
+
+const CLI_MODEL_LISTS = Object.freeze({
+  codex: {
+    args: ['debug', 'models'],
+    parse: text => (JSON.parse(text).models || [])
+      .filter(m => m?.visibility === 'list')
+      .map(m => ({
+        id: String(m.slug || ''),
+        label: String(m.display_name || m.slug || ''),
+        description: String(m.description || ''),
+        efforts: sortEfforts((m.supported_reasoning_levels || []).map(level => level?.effort)),
+      })),
+  },
+  agy: {
+    args: ['models'],
+    // Each level is its own line: "name-low<tab>Name (Low)". Group them into one model with levels.
+    parse: (text) => {
+      const models = new Map();
+      for (const line of text.split(/\r?\n/).filter(item => item.includes('\t'))) {
+        const [fullId, fullLabel] = line.split('\t').map(part => part.trim());
+        // Both columns must name the level. Models with a fixed budget have no level.
+        const named = fullLabel?.match(/\(([^()]+)\)$/)?.[1].toLowerCase();
+        const level = EFFORT_LEVELS.find(item => item === named && fullId.endsWith(`-${item}`));
+        const id = level ? fullId.slice(0, -level.length - 1) : fullId;
+        const label = level ? fullLabel.replace(/\s*\([^()]*\)$/, '') : fullLabel;
+        const model = models.get(id) || { id, label: label || id, efforts: [] };
+        if (level) model.efforts = sortEfforts([...model.efforts, level]);
+        models.set(id, model);
+      }
+      return [...models.values()];
+    },
+  },
+  opencode: {
+    args: ['models', '--verbose'],
+    // Each "provider/model" line is followed by a JSON object.
+    parse: text => text.split(/^(?=[\w.-]+\/\S+\s*$)/m).filter(block => block.includes('{')).map((block) => {
+      const id = block.slice(0, block.indexOf('\n')).trim();
+      const details = JSON.parse(block.slice(block.indexOf('{')));
+      return { id, label: String(details.name || id), efforts: sortEfforts(Object.keys(details.variants || {})) };
+    }),
+  },
+});
+// These names always point to the latest version of each model.
+const CLAUDE_MODELS = Object.freeze([
+  { id: 'opus', label: 'Opus', description: '适合复杂工作和日常任务' },
+  { id: 'sonnet', label: 'Sonnet', description: '处理较简单的任务最高效' },
+  { id: 'fable', label: 'Fable', description: '适合最困难的问题' },
+  { id: 'haiku', label: 'Haiku', description: '最快，适合简短回答' },
+].map(model => ({ ...model, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] })));
+
+// OpenRouter: null means every level, a missing list means no choice, mandatory means "none" is rejected.
+function openRouterEfforts(reasoning) {
+  if (reasoning?.supported_efforts === undefined) return [];
+  return sortEfforts(reasoning.supported_efforts || EFFORT_LEVELS)
+    .filter(level => level !== 'on' && (level !== 'none' || !reasoning.mandatory));
+}
+
+// OpenRouter publishes the supported levels of every model. The list needs no API key.
+async function listOpenRouterModels({ request = axios.get } = {}) {
+  const preset = getProviderPreset('openrouter');
+  const res = await request(`${preset.baseUrl}/models`, { timeout: 15000, maxContentLength: 8 * 1024 * 1024 });
+  const models = (Array.isArray(res?.data?.data) ? res.data.data : [])
+    .filter(m => m?.id && !m.id.endsWith(':batch') && (m.architecture?.output_modalities || ['text']).includes('text'))
+    .map(m => ({ id: m.id, label: String(m.name || m.id), efforts: openRouterEfforts(m.reasoning) }));
+  const presets = preset.models.map(id => models.find(m => m.id === id)).filter(Boolean);
+  return [...presets, ...models.filter(m => !presets.includes(m))];
+}
+
+async function listAgentModels(agentId, {
+  env = process.env,
+  platform = process.platform,
+  homeDir = os.homedir(),
+  fsModule = fs,
+  execFile = childProcess.execFile,
+  request = axios.get,
+  post = axios.post,
+  sandboxDir = DEFAULT_SANDBOX_DIR,
+} = {}) {
+  const agent = LOCAL_AGENTS.find(item => item.id === agentId);
+  if (!agent) throw new Error(`不支持的本机 Agent: ${agentId}`);
+  if (agent.kind === 'local-api') {
+    const models = await listLocalApiModels(agent, { request, timeoutMs: 5000 });
+    return agentId === 'ollama' ? addOllamaEfforts(agent, models, post) : models;
+  }
+  if (agentId === 'claude') return CLAUDE_MODELS;
+  const source = CLI_MODEL_LISTS[agentId];
+  if (!source) return [];
+
+  const augmentedPath = buildAugmentedPath({ env, platform, homeDir, fsModule });
+  const executablePath = findExecutableInPath(agent.binary, augmentedPath, { platform, fsModule });
+  if (!executablePath) throw new Error(`未检测到本机 ${agent.name} 可执行文件`);
+  const childEnv = { ...env, PATH: augmentedPath };
+  if (platform === 'win32') childEnv.Path = augmentedPath;
+  const run = () => execCli(executablePath, source.args, {
+    execFile,
+    env: childEnv,
+    cwd: ensureSandboxCwd(sandboxDir, fsModule),
+    platform,
+    augmentedPath,
+    fsModule,
+    timeoutMs: 20000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const text = await run().catch(async (error) => {
+    // OpenCode cannot run two commands at the same moment.
+    if (!/database is locked/.test(error?.message)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return run();
+  });
+  return source.parse(text).filter(m => CLI_MODEL_NAME.test(m.id)).slice(0, MAX_LISTED_MODELS);
 }
 
 async function detectLocalAgents({
@@ -459,7 +637,7 @@ async function detectLocalAgents({
 
   return Promise.all(LOCAL_AGENTS.map(async (agent) => {
     if (agent.kind === 'local-api') {
-      return probeLocalApiAgent(agent, { request });
+      return probeLocalApiAgent(agent, { request, augmentedPath, env, platform, homeDir, fsModule });
     }
     const executablePath = findExecutableInPath(agent.binary, augmentedPath, { platform, fsModule });
     if (!executablePath) {
@@ -497,12 +675,13 @@ async function detectLocalAgents({
   }));
 }
 
-function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
+function buildCliInvocation(agentId, promptText, { model = '', effort = '' } = {}) {
   const cleanPrompt = String(promptText || '');
   const cleanModel = String(model || '').trim();
-  if (cleanModel && !/^[A-Za-z0-9._:/-]{1,120}$/.test(cleanModel)) {
+  if (cleanModel && !CLI_MODEL_NAME.test(cleanModel)) {
     throw new Error('模型名称包含不受支持的字符');
   }
+  const level = EFFORT_LEVELS.includes(effort) ? effort : '';
   switch (agentId) {
     case 'codex':
       return {
@@ -511,6 +690,7 @@ function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
           '--sandbox', 'read-only',
           '--skip-git-repo-check',
           ...(cleanModel ? ['-m', cleanModel] : []),
+          ...(level ? ['-c', `model_reasoning_effort=${level}`] : []),
           '-',
         ],
         stdin: cleanPrompt,
@@ -522,18 +702,20 @@ function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
           '--tools', '',
           '--output-format', 'text',
           ...(cleanModel ? ['--model', cleanModel] : []),
+          ...(level ? ['--effort', level] : []),
         ],
         stdin: cleanPrompt,
       };
     case 'agy':
       return {
+        // --print takes the prompt as its value. --disable-slash-commands would turn plan mode off.
         args: [
-          '--print',
           '--mode', 'plan',
-          '--disable-slash-commands',
           '--output-format', 'text',
-          ...(cleanModel ? ['--model', cleanModel] : []),
-          cleanPrompt,
+          // With a model, the level is part of the listed name. Without one, it applies to the default model.
+          ...(cleanModel ? ['--model', level ? `${cleanModel}-${level}` : cleanModel] : []),
+          ...(level && !cleanModel ? ['--effort', level] : []),
+          `--print=${cleanPrompt}`,
         ],
         stdin: null,
       };
@@ -551,6 +733,7 @@ function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
         args: [
           'run',
           ...(cleanModel ? ['-m', cleanModel] : []),
+          ...(level ? ['--variant', level] : []),
           cleanPrompt,
         ],
         stdin: null,
@@ -565,6 +748,7 @@ function runCliAgent({
   executablePath,
   promptText,
   model = '',
+  effort = '',
   timeoutMs = 60000,
   signal,
   onOutputBytes,
@@ -581,7 +765,7 @@ function runCliAgent({
     return Promise.reject(new Error(`未检测到本机 ${getLocalAgentMeta(agentId).name}，请先安装或在「AI 与 Agent 引擎」中选择其他引擎`));
   }
   const cwd = ensureSandboxCwd(sandboxDir, fsModule);
-  const invocation = buildCliInvocation(agentId, promptText, { model });
+  const invocation = buildCliInvocation(agentId, promptText, { model, effort });
   const childEnv = { ...env, PATH: augmentedPath };
   if (platform === 'win32') childEnv.Path = augmentedPath;
   const resolvedCommand = resolveCliCommand(resolvedPath, invocation.args, {
@@ -682,6 +866,7 @@ async function callOpenAiCompatible({
   baseUrl,
   apiKey = '',
   model,
+  effort = '',
   messages,
   timeoutMs = 45000,
   signal,
@@ -703,7 +888,9 @@ async function callOpenAiCompatible({
     const response = await request(endpoint, {
       model: resolvedModel,
       messages,
-      temperature: 0.2,
+      // Models with effort levels often reject a custom temperature.
+      // Local servers do not accept "on", but any level turns reasoning on.
+      ...(effort ? { reasoning_effort: effort === 'on' ? 'medium' : effort } : { temperature: 0.2 }),
     }, {
       headers,
       timeout: Math.max(3000, Number(timeoutMs) || 45000),
@@ -766,6 +953,7 @@ async function runDiagnosticsPrompt({
         baseUrl: endpointBase,
         apiKey: '',
         model,
+        effort: config.effort,
         messages: normalizedMessages,
         timeoutMs,
         signal,
@@ -778,6 +966,7 @@ async function runDiagnosticsPrompt({
       executablePath: engineConfig?.executablePath || '',
       promptText: combinedPrompt,
       model: config.model,
+      effort: config.effort,
       timeoutMs,
       signal,
       onOutputBytes,
@@ -799,6 +988,7 @@ async function runDiagnosticsPrompt({
       baseUrl,
       apiKey: '',
       model,
+      effort: config.effort,
       messages: normalizedMessages,
       timeoutMs,
       signal,
@@ -817,6 +1007,7 @@ async function runDiagnosticsPrompt({
     baseUrl,
     apiKey,
     model,
+    effort: config.effort,
     messages: normalizedMessages,
     timeoutMs,
     signal,
@@ -836,7 +1027,9 @@ async function testEngineConnection(engineConfig, { apiKey = '', deps = {} } = {
           ok: false,
           elapsedMs: Date.now() - startedAt,
           error: found?.kind === 'local-api'
-            ? `${found.name} 本地服务未启动（${found.endpoint}）`
+            ? (found.installed
+              ? `${found.name} 本地服务未启动（${found.endpoint}）`
+              : `未检测到本机 ${found.name}，请先安装或在「AI 与 Agent 引擎」中选择其他引擎`)
             : `未检测到本机 ${getLocalAgentMeta(config.agentId).name} 可执行文件`,
         };
       }
@@ -851,14 +1044,21 @@ async function testEngineConnection(engineConfig, { apiKey = '', deps = {} } = {
       };
     }
 
-    const res = await runDiagnosticsPrompt({
-      engineConfig: config,
+    const ping = engineConfig => runDiagnosticsPrompt({
+      engineConfig,
       apiKey,
       systemPrompt: 'Reply with OK only.',
       userPrompt: 'ping',
-      timeoutMs: 15000,
+      timeoutMs: engineConfig.effort ? 45000 : 15000,
       deps,
     });
+    const res = await ping(config);
+    const { translationModel, translationEffort } = config;
+    if (translationModel && (translationModel !== config.model || translationEffort !== config.effort)) {
+      await ping({ ...config, model: translationModel, effort: translationEffort }).catch((error) => {
+        throw new Error(`翻译模型测试失败：${error?.message || ''}`);
+      });
+    }
     return {
       ok: true,
       elapsedMs: res.elapsedMs || (Date.now() - startedAt),
@@ -891,6 +1091,9 @@ module.exports = {
   findExecutableInPath,
   ensureSandboxCwd,
   detectLocalAgents,
+  listAgentModels,
+  listOpenRouterModels,
+  loadLocalModel,
   buildCliInvocation,
   runCliAgent,
   callOpenAiCompatible,

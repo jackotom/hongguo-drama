@@ -6,6 +6,9 @@ import SourcePackSettings, { StrategyDiffList } from './SourcePackSettings';
 import AiEngineSettings from './AiEngineSettings';
 import './Settings.css';
 
+// "claude（禁工具纯文本） · haiku": each part has its own translation, and the model name has none.
+const engineSummaryText = engine => String(engine?.commandSummary || '').split(' · ').map(part => t(part)).join(' · ');
+
 const BACKEND_LABELS = {
   auto: '自动（WebCodecs 优先，异常回退 WASM）',
   webcodecs: '强制 WebCodecs',
@@ -280,7 +283,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
               <Check size={14} />
               <span>{t('当前已选用于播放诊断：')}</span>
               <strong>{t(activeSummary.name)}</strong>
-              <span className="strategy-engine-chip">{t(activeSummary.commandSummary || activeSummary.kindLabel)}</span>
+              <span className="strategy-engine-chip">{engineSummaryText(activeSummary) || t(activeSummary.kindLabel)}</span>
             </>
           ) : (
             <>
@@ -327,7 +330,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
                 ])}
               </strong>
               <small>
-                {t(aiProgress.engine?.commandSummary || activeSummary?.commandSummary || '')}
+                {engineSummaryText(aiProgress.engine) || engineSummaryText(activeSummary)}
                 {` · ${t('已耗时 {0} 秒', [aiElapsedSec])}`}
               </small>
             </div>
@@ -380,7 +383,7 @@ export default function DiagnosticsSettings({ standalone = false } = {}) {
             <strong>{t('AI 播放诊断结论')}</strong>
             <span className="strategy-engine-chip">
               {t('调用引擎：{0}', [
-                `${t(aiResult.engine?.name || activeSummary?.name || 'AI')}${aiResult.engine?.commandSummary ? ` · ${aiResult.engine.commandSummary}` : (aiResult.engineModel ? ` · ${aiResult.engineModel}` : '')}`,
+                `${t(aiResult.engine?.name || activeSummary?.name || 'AI')}${aiResult.engine?.commandSummary ? ` · ${engineSummaryText(aiResult.engine)}` : (aiResult.engineModel ? ` · ${aiResult.engineModel}` : '')}`,
               ])}
             </span>
             {aiResult.elapsedMs > 0 && (
