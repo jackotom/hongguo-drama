@@ -117,6 +117,11 @@ const CLI_MODEL_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
 // "on" is for local models that can only turn reasoning off or on.
 const EFFORT_LEVELS = Object.freeze(['none', 'on', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const sortEfforts = list => EFFORT_LEVELS.filter(level => list.includes(level));
+// An approval request is refused automatically because nobody can answer it in "opencode run".
+// "deny" would remove the tools, and the free OpenCode models reject requests without tools.
+const OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries(
+  ['*', 'read', 'edit', 'bash', 'webfetch', 'websearch', 'task', 'skill', 'external_directory'].map(tool => [tool, 'ask']),
+));
 const DEFAULT_SANDBOX_DIR = path.join(os.tmpdir(), 'hongguo-ai-sandbox');
 
 function redactSecrets(text, extraSecrets = []) {
@@ -737,6 +742,7 @@ function buildCliInvocation(agentId, promptText, { model = '', effort = '' } = {
           cleanPrompt,
         ],
         stdin: null,
+        env: { OPENCODE_PERMISSION },
       };
     default:
       throw new Error(`不支持的本机 CLI Agent: ${agentId}`);
@@ -766,7 +772,7 @@ function runCliAgent({
   }
   const cwd = ensureSandboxCwd(sandboxDir, fsModule);
   const invocation = buildCliInvocation(agentId, promptText, { model, effort });
-  const childEnv = { ...env, PATH: augmentedPath };
+  const childEnv = { ...env, ...invocation.env, PATH: augmentedPath };
   if (platform === 'win32') childEnv.Path = augmentedPath;
   const resolvedCommand = resolveCliCommand(resolvedPath, invocation.args, {
     platform,

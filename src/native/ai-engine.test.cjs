@@ -642,3 +642,19 @@ test('Windows CLI discovery skips bare POSIX shim and resolves npm .cmd shim to 
     fs.rmSync(sandboxDir, { recursive: true, force: true });
   }
 });
+
+test('OpenCode must ask before it uses a tool, and the setting reaches the process', async () => {
+  const permission = JSON.parse(aiEngine.buildCliInvocation('opencode', 'hi').env.OPENCODE_PERMISSION);
+  for (const tool of ['*', 'read', 'edit', 'bash', 'webfetch', 'external_directory']) assert.equal(permission[tool], 'ask');
+
+  let options;
+  await assert.rejects(aiEngine.runCliAgent({
+    agentId: 'opencode',
+    executablePath: '/opencode',
+    promptText: 'hi',
+    env: { OPENCODE_PERMISSION: '{"*":"allow"}' },
+    platform: 'linux',
+    spawn: (command, args, spawnOptions) => { options = spawnOptions; throw new Error('stop'); },
+  }), /stop/);
+  assert.deepEqual(JSON.parse(options.env.OPENCODE_PERMISSION), permission);
+});
