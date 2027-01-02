@@ -3852,9 +3852,9 @@
   "compat-cache 转码视频缓存": "Bộ nhớ đệm video chuyển mã trong compat-cache",
   "在线播放临时缓存": "Bộ nhớ đệm tạm khi phát trực tuyến",
   "在线播放预缓存与流媒体临时缓存": "Dữ liệu tải sẵn khi xem trực tuyến và bộ nhớ đệm tạm của luồng phát",
-  "简介译文缓存": "Bộ nhớ đệm bản dịch tóm tắt",
-  "已翻译的剧情简介；清理后需要重新翻译": "Các phần tóm tắt đã dịch. Sau khi xóa, cần dịch lại.",
-  "简介译文缓存删除失败，请重试": "Không thể xóa bản dịch tóm tắt đã lưu. Hãy thử lại.",
+  "简介译文缓存": "Bộ nhớ đệm bản dịch phần giới thiệu",
+  "已翻译的剧情简介；清理后需要重新翻译": "Các phần giới thiệu đã dịch. Sau khi xóa, cần dịch lại.",
+  "简介译文缓存删除失败，请重试": "Không thể xóa bản dịch phần giới thiệu đã lưu. Hãy thử lại.",
   "清理缓存不会删除已下载视频、观看记录、账号登录态或软件设置；部分运行中的浏览器缓存文件将在重启后完全释放。": "Xóa bộ nhớ đệm không xóa video đã tải, lịch sử xem, phiên đăng nhập hoặc cài đặt. Một số tệp bộ nhớ đệm trình duyệt đang dùng sẽ được giải phóng hoàn toàn sau khi khởi động lại.",
   "当前缓存正在使用中，重启应用后将完全释放": "Bộ nhớ đệm đang được dùng, sẽ được giải phóng hết sau khi khởi động lại ứng dụng",
   "暂无可清理的缓存": "Không có bộ nhớ đệm nào cần xóa",
@@ -4220,6 +4220,8 @@
   "翻译在本机离线完成，译文可能不够准确。": "Việc dịch diễn ra ngoại tuyến trên máy này và có thể chưa chính xác.",
   "简介会发送到「AI 与 Agent 引擎」中选择的引擎。": "Phần giới thiệu được gửi đến công cụ đã chọn trong \"Công cụ AI và Agent\".",
   "自动翻译简介": "Tự động dịch phần giới thiệu",
-  "打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。": "Phần giới thiệu được dịch khi bạn mở trang chi tiết, không cần nhấp \"Dịch phần giới thiệu\". Bạn vẫn có thể chuyển về bản gốc.",
-  "打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。": "Phần giới thiệu được dịch khi bạn mở trang chi tiết, không cần nhấp \"Dịch phần giới thiệu\". Bạn vẫn có thể chuyển về bản gốc. Mỗi phim mới sẽ gửi một yêu cầu đến công cụ AI và có thể phát sinh chi phí."
+  "打开剧集详情时自动翻译，无需点击「翻译简介」。": "Phần giới thiệu được dịch khi bạn mở trang chi tiết, không cần nhấp \"Dịch phần giới thiệu\".",
+  "打开剧集详情时自动翻译，无需点击「翻译简介」。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。": "Phần giới thiệu được dịch khi bạn mở trang chi tiết, không cần nhấp \"Dịch phần giới thiệu\". Mỗi phim mới sẽ gửi một yêu cầu đến công cụ AI và có thể phát sinh chi phí.",
+  "隐藏翻译按钮": "Ẩn nút dịch",
+  "隐藏所有「翻译简介」按钮。自动翻译不受影响，但无法切换回原文；未开启自动翻译时，简介不会翻译。": "Ẩn mọi nút \"Dịch phần giới thiệu\". Tính năng tự động dịch vẫn hoạt động, nhưng bạn không thể chuyển về bản gốc. Nếu tắt tự động dịch, phần giới thiệu sẽ không được dịch."
 }

@@ -36,7 +36,7 @@ function load({ interfaceLanguage = 'en', stored = {}, api } = {}) {
   const view = (text, auto) => {
     const { control, ...rest } = module.exports.useSynopsisTranslation(text, auto);
     const [button, error] = control?.children || [];
-    return { ...rest, button, label: button?.children[0], error: error ? error.children[0] : '' };
+    return { ...rest, button, label: button ? button.children[0] : '', error: error ? error.children[0] : '' };
   };
   const runTimers = () => { for (const [id, run] of [...timers]) { timers.delete(id); run(); } };
   return { ...module.exports, view, runTimers, timers };
@@ -125,6 +125,21 @@ test('automatic translation waits, skips passed dramas, and keeps the original a
   const off = load({ api: { translateSynopsis() {} } });
   off.view('甲');
   assert.equal(off.timers.size, 0);
+});
+
+test('hiding the button keeps automatic translation and its errors', async () => {
+  const stored = { 'hongguo:synopsis-hide-button': 'on' };
+  const { view, runTimers, timers } = load({ stored, api: { translateSynopsis: async ({ text }) => (text === '坏' ? { success: false, error: 'E' } : { success: true, text: `T ${text}` }) } });
+  assert.deepEqual([Boolean(view('甲').button), timers.size], [false, 0]);
+  stored['hongguo:synopsis-auto'] = 'on';
+  for (const [text, shown, error] of [['甲', 'T 甲', ''], ['坏', '坏', 'E']]) {
+    view(text);
+    runTimers();
+    view(text);
+    await settle();
+    const result = view(text);
+    assert.deepEqual([result.text, result.error, Boolean(result.button)], [shown, error, false]);
+  }
 });
 
 test('a new translation method or language asks again', async () => {

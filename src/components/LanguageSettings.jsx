@@ -3,7 +3,7 @@ import { t, useLanguage, getLanguagePreference, setLanguagePreference } from '..
 import { SYNOPSIS_LANGUAGES, setSynopsisPreference, useSynopsisPreferences } from './SynopsisTranslation';
 
 function SynopsisSettings() {
-  const { language, method, auto } = useSynopsisPreferences();
+  const { language, method, auto, hideButton } = useSynopsisPreferences();
   const [builtin, setBuiltin] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -31,11 +31,15 @@ function SynopsisSettings() {
     <p className="settings-hint" id="synopsis-hint">{t(offline
       ? '翻译在本机离线完成，译文可能不够准确。'
       : '简介会发送到「AI 与 Agent 引擎」中选择的引擎。')}</p>
-    <label className="proxy-switch-row synopsis-auto">
+    <label className="proxy-switch-row synopsis-switch">
       <input type="checkbox" id="synopsis-auto" aria-label={t('自动翻译简介')} checked={auto} onChange={event => save('auto', event.target.checked ? 'on' : '')} />
       <span className="proxy-switch-text">{t('自动翻译简介')}<em>{t(offline
-        ? '打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。'
-        : '打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。')}</em></span>
+        ? '打开剧集详情时自动翻译，无需点击「翻译简介」。'
+        : '打开剧集详情时自动翻译，无需点击「翻译简介」。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。')}</em></span>
+    </label>
+    <label className="proxy-switch-row synopsis-switch">
+      <input type="checkbox" id="synopsis-hide-button" aria-label={t('隐藏翻译按钮')} checked={hideButton} onChange={event => save('hideButton', event.target.checked ? 'on' : '')} />
+      <span className="proxy-switch-text">{t('隐藏翻译按钮')}<em>{t('隐藏所有「翻译简介」按钮。自动翻译不受影响，但无法切换回原文；未开启自动翻译时，简介不会翻译。')}</em></span>
     </label>
     {error && <p role="alert" className="appearance-error">{t(error)}</p>}
   </div>;

@@ -19,6 +19,7 @@ const PREFERENCES = {
   language: { key: 'hongguo:synopsis-language', options: SYNOPSIS_LANGUAGES.map(([code]) => code) },
   method: { key: 'hongguo:synopsis-method', options: ['builtin', 'ai'] },
   auto: { key: 'hongguo:synopsis-auto', options: ['on'] },
+  hideButton: { key: 'hongguo:synopsis-hide-button', options: ['on'] },
 };
 // Skips the dramas that the user only passes while browsing.
 const AUTO_DELAY_MS = 500;
@@ -38,7 +39,12 @@ export function useSynopsisPreferences() {
     listener => { listeners.add(listener); return () => listeners.delete(listener); },
     () => Object.keys(PREFERENCES).map(getSynopsisPreference).join(),
   );
-  return { language: getSynopsisPreference('language'), method: getSynopsisPreference('method'), auto: getSynopsisPreference('auto') === 'on' };
+  return {
+    language: getSynopsisPreference('language'),
+    method: getSynopsisPreference('method'),
+    auto: getSynopsisPreference('auto') === 'on',
+    hideButton: getSynopsisPreference('hideButton') === 'on',
+  };
 }
 
 export function needsTranslation(text, language) {
@@ -57,7 +63,7 @@ export function useSynopsisTranslation(source, auto = true) {
   const [state, setState] = useState({});
   const original = typeof source === 'string' ? source.trim() : '';
   const language = preferences.language || getLanguage();
-  const key = `${language} ${preferences.method} ${preferences.auto}\n${original}`;
+  const key = `${language} ${preferences.method} ${preferences.auto} ${preferences.hideButton}\n${original}`;
   const current = state.key === key ? state : {};
   const translated = current.visible ? current.text : '';
 
@@ -83,11 +89,12 @@ export function useSynopsisTranslation(source, auto = true) {
     return () => clearTimeout(timer);
   }, [pending, key]);
 
-  const control = available ? (
+  // An error is shown without the button too, because automatic translation can fail.
+  const control = available && (!preferences.hideButton || current.error) ? (
     <div className="synopsis-translation">
-      <button type="button" className="btn-chip" disabled={Boolean(current.loading)} onClick={translate}>
+      {!preferences.hideButton && <button type="button" className="btn-chip" disabled={Boolean(current.loading)} onClick={translate}>
         {t(current.loading ? '翻译中…' : current.visible ? '显示原文' : '翻译简介')}
-      </button>
+      </button>}
       {current.error && <span role="alert">{t(current.error)}</span>}
     </div>
   ) : null;

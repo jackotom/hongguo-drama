@@ -4220,6 +4220,8 @@
   "翻译在本机离线完成，译文可能不够准确。": "The translation is done offline on this computer and can be inaccurate.",
   "简介会发送到「AI 与 Agent 引擎」中选择的引擎。": "The synopsis is sent to the engine selected in \"AI & Agent Engines\".",
   "自动翻译简介": "Translate synopses automatically",
-  "打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。": "A synopsis is translated when you open the details, without a click on \"Translate synopsis\". You can still switch back to the original.",
-  "打开剧集详情时自动翻译，无需点击「翻译简介」。仍可随时切换回原文。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。": "A synopsis is translated when you open the details, without a click on \"Translate synopsis\". You can still switch back to the original. Each new drama sends one request to the AI engine, which can cost money."
+  "打开剧集详情时自动翻译，无需点击「翻译简介」。": "A synopsis is translated when you open the details, without a click on \"Translate synopsis\".",
+  "打开剧集详情时自动翻译，无需点击「翻译简介」。每部新剧都会向 AI 引擎发送一次请求，可能产生费用。": "A synopsis is translated when you open the details, without a click on \"Translate synopsis\". Each new drama sends one request to the AI engine, which can cost money.",
+  "隐藏翻译按钮": "Hide the translate button",
+  "隐藏所有「翻译简介」按钮。自动翻译不受影响，但无法切换回原文；未开启自动翻译时，简介不会翻译。": "Hides every \"Translate synopsis\" button. Automatic translation still works, but you cannot switch back to the original. If automatic translation is off, synopses are not translated."
 }
