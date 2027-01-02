@@ -33,8 +33,8 @@ function load({ interfaceLanguage = 'en', stored = {}, api } = {}) {
     clearTimeout: id => timers.delete(id),
     window: { electronAPI: api, localStorage: { getItem: key => stored[key] ?? null } },
   });
-  const view = text => {
-    const { control, ...rest } = module.exports.useSynopsisTranslation(text);
+  const view = (text, auto) => {
+    const { control, ...rest } = module.exports.useSynopsisTranslation(text, auto);
     const [button, error] = control?.children || [];
     return { ...rest, button, label: button?.children[0], error: error ? error.children[0] : '' };
   };
@@ -107,6 +107,19 @@ test('automatic translation waits, skips passed dramas, and keeps the original a
   await settle();
   assert.deepEqual([view('坏').text, view('坏').error, timers.size], ['坏', 'E', 0]);
   view('She returns');
+  assert.equal(timers.size, 0);
+
+  // Turning the setting on starts over, also after a switch back.
+  stored['hongguo:synopsis-auto'] = '';
+  view('乙').button.props.onClick();
+  await settle();
+  view('乙').button.props.onClick();
+  assert.deepEqual([view('乙').text, timers.size], ['乙', 0]);
+  stored['hongguo:synopsis-auto'] = 'on';
+  view('乙');
+  assert.equal(timers.size, 1);
+  // A hidden page sends nothing.
+  view('丙', false);
   assert.equal(timers.size, 0);
 
   const off = load({ api: { translateSynopsis() {} } });

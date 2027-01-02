@@ -136,7 +136,23 @@ function createSynopsisTranslator({
     return running.get(key);
   }
 
-  return { translate, builtinAvailable: Boolean(helperPath), flush: () => saving };
+  async function cacheStatus() {
+    await saving;
+    const stat = await fs.promises.stat(cacheFile).catch(() => null);
+    return { bytes: stat?.size || 0, files: stat ? 1 : 0 };
+  }
+
+  function clearCache() {
+    // Waits for running saves, so that they cannot bring the file back.
+    const clearing = saving.then(async () => {
+      await fs.promises.rm(cacheFile, { force: true });
+      readCache().clear();
+    });
+    saving = clearing.catch(() => {});
+    return clearing;
+  }
+
+  return { translate, builtinAvailable: Boolean(helperPath), cacheStatus, clearCache, flush: () => saving };
 }
 
 module.exports = { LANGUAGES, MAX_CACHE_ENTRIES, findBuiltinHelper, createSynopsisTranslator };

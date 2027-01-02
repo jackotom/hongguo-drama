@@ -50,13 +50,14 @@ export function needsTranslation(text, language) {
 }
 
 // Returns the text to show and the translate button. The original text is never changed.
-export function useSynopsisTranslation(source) {
+// A page that stays loaded while it is hidden passes auto = false, so that it sends no requests.
+export function useSynopsisTranslation(source, auto = true) {
   useLanguage();
   const preferences = useSynopsisPreferences();
   const [state, setState] = useState({});
   const original = typeof source === 'string' ? source.trim() : '';
   const language = preferences.language || getLanguage();
-  const key = `${language} ${preferences.method}\n${original}`;
+  const key = `${language} ${preferences.method} ${preferences.auto}\n${original}`;
   const current = state.key === key ? state : {};
   const translated = current.visible ? current.text : '';
 
@@ -75,7 +76,7 @@ export function useSynopsisTranslation(source) {
   };
 
   const available = Boolean(original && window.electronAPI?.translateSynopsis && needsTranslation(original, language));
-  const pending = available && preferences.auto && state.key !== key;
+  const pending = available && auto && preferences.auto && state.key !== key;
   useEffect(() => {
     if (!pending) return undefined;
     const timer = setTimeout(translate, AUTO_DELAY_MS);
@@ -93,10 +94,10 @@ export function useSynopsisTranslation(source) {
   return { text: translated || tc(original), language: translated ? language : undefined, control };
 }
 
-export default function Synopsis({ text, className }) {
-  const synopsis = useSynopsisTranslation(text);
+export default function Synopsis({ text, className, as: Tag = 'p', auto }) {
+  const synopsis = useSynopsisTranslation(text, auto);
   return <>
-    <p className={className} lang={synopsis.language}>{synopsis.text}</p>
+    <Tag className={className} lang={synopsis.language}>{synopsis.text}</Tag>
     {synopsis.control}
   </>;
 }

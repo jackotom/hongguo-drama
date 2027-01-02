@@ -840,6 +840,8 @@ function createStrategyHubController({
 
   return {
     registerIpc,
+    synopsisCacheStatus: synopsisTranslator.cacheStatus,
+    clearSynopsisCache: synopsisTranslator.clearCache,
     decorateSourcePackStatus,
     restoreSavedOverride,
     handleProtocolUrl,

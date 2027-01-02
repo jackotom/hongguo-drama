@@ -695,6 +695,18 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     await ui.flush(); ui.find(n => n.props.className === 'browse-card').props.onClick(); await ui.flush();
     await ui.button('立即播放').props.onClick(); assert.equal(payload?.vidIndex, 1); ui.unmount();
   });
+  await test('library offers the translation only if every episode title is the synopsis', async () => {
+    for (const [titles, expected] of [[['简介', '简介'], '简介'], [['第一回', '第二回'], undefined]]) {
+      const series = detail('A');
+      series.episodes = series.episodes.map((ep, index) => ({ ...ep, title: titles[index % 2] }));
+      const ui = await mount('Player', { getSeriesList: async () => [{ series_id: 'A' }], getSeriesEpisodes: async () => ok(series), getPlaybackPosition: async () => null });
+      await ui.flush();
+      const shown = ui.find(n => n.props.className === 'player-now-sub');
+      assert.ok(shown, ui.text());
+      assert.equal(shown.props.text, expected);
+      ui.unmount();
+    }
+  });
   await test('late old online prepare cannot replace latest episode, and unmount releases it', async () => {
     const first = deferred(), second = deferred(), released = [], requested = [];
     const ui = await mount('Player', { getSeriesList: async () => [{ series_id: 'A' }], getSeriesEpisodes: async () => ok(detail('A')), getPlaybackPosition: async () => null, prepareOnlinePlay: p => { requested.push(p); return requested.length === 1 ? first.promise : second.promise; }, releaseOnlinePlay: async p => released.push(p) });

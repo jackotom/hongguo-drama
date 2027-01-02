@@ -11,7 +11,7 @@ const BROWSER_CACHE_SUBDIRS = Object.freeze([
   path.join('Service Worker', 'CacheStorage'),
 ]);
 
-const VALID_CLEAR_TARGETS = new Set(['all', 'browser', 'compat', 'online']);
+const VALID_CLEAR_TARGETS = new Set(['all', 'browser', 'compat', 'online', 'translation']);
 const IGNORABLE_FS_CODES = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR']);
 const LOCKED_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
 const SAFE_STORAGE_TYPES = Object.freeze(['cachestorage', 'shadercache']);
@@ -178,6 +178,7 @@ async function getAppCacheStatus({
   compatCacheStatus,
   onlineCacheStatus,
   mediaStreamCacheStats,
+  translationCacheStatus,
 } = {}) {
   const dirs = await listBrowserCacheDirs(userDataDir);
   let browserBytes = 0;
@@ -209,10 +210,14 @@ async function getAppCacheStatus({
   const onlineTotalBytes = onlineBytes + streamBytes;
   const onlineTotalFiles = onlineCount + (streamBytes > 0 ? 1 : 0);
 
+  let translationInfo = null;
+  try { translationInfo = await translationCacheStatus?.(); } catch (_) { translationInfo = null; }
+
   const categories = [
     { id: 'browser', bytes: browserBytes, files: browserFiles, dirs: dirs.length },
     { id: 'compat', bytes: compatBytes, files: compatFiles },
     { id: 'online', bytes: onlineTotalBytes, files: onlineTotalFiles },
+    { id: 'translation', bytes: Number(translationInfo?.bytes) || 0, files: Number(translationInfo?.files) || 0 },
   ];
 
   const totalBytes = categories.reduce((sum, item) => sum + item.bytes, 0);
@@ -233,9 +238,11 @@ async function clearAppCache({
   getSessions,
   clearCompatCache,
   clearOnlineCache,
+  clearTranslationCache,
   compatCacheStatus,
   onlineCacheStatus,
   mediaStreamCacheStats,
+  translationCacheStatus,
 } = {}) {
   const normalizedTarget = String(target || 'all');
   if (!VALID_CLEAR_TARGETS.has(normalizedTarget)) {
@@ -247,13 +254,15 @@ async function clearAppCache({
     compatCacheStatus,
     onlineCacheStatus,
     mediaStreamCacheStats,
+    translationCacheStatus,
   });
   const beforeBytes = bytesForTarget(before, normalizedTarget);
 
-  let compatError = '';
+  let clearError = '';
   const shouldClearBrowser = normalizedTarget === 'all' || normalizedTarget === 'browser';
   const shouldClearCompat = normalizedTarget === 'all' || normalizedTarget === 'compat';
   const shouldClearOnline = normalizedTarget === 'all' || normalizedTarget === 'online';
+  const shouldClearTranslation = normalizedTarget === 'all' || normalizedTarget === 'translation';
 
   if (shouldClearBrowser) {
     const sessions = [...new Set((typeof getSessions === 'function' ? getSessions() : []).filter(Boolean))];
@@ -272,10 +281,10 @@ async function clearAppCache({
     try {
       const res = await clearCompatCache();
       if (res && res.success === false) {
-        compatError = res.error || '部分兼容缓存删除失败，请稍后重试';
+        clearError = res.error || '部分兼容缓存删除失败，请稍后重试';
       }
     } catch (error) {
-      compatError = error?.message || '部分兼容缓存删除失败，请稍后重试';
+      clearError = error?.message || '部分兼容缓存删除失败，请稍后重试';
     }
   }
 
@@ -285,22 +294,31 @@ async function clearAppCache({
     } catch (_) {}
   }
 
+  if (shouldClearTranslation && typeof clearTranslationCache === 'function') {
+    try {
+      await clearTranslationCache();
+    } catch (_) {
+      clearError ||= '简介译文缓存删除失败，请重试';
+    }
+  }
+
   const after = await getAppCacheStatus({
     userDataDir,
     compatCacheStatus,
     onlineCacheStatus,
     mediaStreamCacheStats,
+    translationCacheStatus,
   });
   const afterBytes = bytesForTarget(after, normalizedTarget);
   const freed = Math.max(0, beforeBytes - afterBytes);
 
   return {
-    success: !compatError,
+    success: !clearError,
     target: normalizedTarget,
     freed,
     remainingBytes: afterBytes,
     status: after,
-    ...(compatError ? { error: compatError } : {}),
+    ...(clearError ? { error: clearError } : {}),
   };
 }
 

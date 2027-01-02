@@ -6210,6 +6210,7 @@ ipcMain.handle('app-cache-status', async () => getAppCacheStatus({
   compatCacheStatus,
   onlineCacheStatus: () => ({ count: onlineCache.size, bytes: onlineCacheTotal() }),
   mediaStreamCacheStats: () => mediaStreamCache.getStats(),
+  translationCacheStatus: () => strategyHub.synopsisCacheStatus(),
 }));
 
 ipcMain.handle('clear-app-cache', async (_event, target = 'all') => clearAppCache({
@@ -6218,9 +6219,11 @@ ipcMain.handle('clear-app-cache', async (_event, target = 'all') => clearAppCach
   getSessions: () => [session.defaultSession, appUpdater?.netSession, accountController?.peekWebSession()].filter(Boolean),
   clearCompatCache: clearCompatCacheFiles,
   clearOnlineCache: () => { clearOnlineCache(); return { success: true }; },
+  clearTranslationCache: () => strategyHub.clearSynopsisCache(),
   compatCacheStatus,
   onlineCacheStatus: () => ({ count: onlineCache.size, bytes: onlineCacheTotal() }),
   mediaStreamCacheStats: () => mediaStreamCache.getStats(),
+  translationCacheStatus: () => strategyHub.synopsisCacheStatus(),
 }));
 
 /** 报告本机是否能解码 HEVC（供界面提前提示） */

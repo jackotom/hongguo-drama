@@ -58,6 +58,21 @@ test('a translation is saved, shared while it runs, and separate for each langua
   assert.equal(JSON.stringify(fs.readFileSync(cacheFile, 'utf8')).includes('简介'), false);
 });
 
+test('clearing removes the saved translations, also when a save is still running', async (t) => {
+  const { cacheFile, prompts, create } = setup(t);
+  const service = create();
+  const request = { text: '简介', language: 'en', engineConfig };
+  await service.translate(request);
+  assert.equal((await service.cacheStatus()).files, 1);
+  await service.translate({ ...request, language: 'vi' });
+  await service.clearCache();
+  await service.flush();
+  assert.equal(fs.existsSync(cacheFile), false);
+  assert.deepEqual(await service.cacheStatus(), { bytes: 0, files: 0 });
+  assert.equal(await service.translate(request), 'T3');
+  assert.equal(prompts.length, 3);
+});
+
 test('the cache keeps the newest entries and survives a damaged file', async (t) => {
   const { cacheFile, prompts, create } = setup(t);
   fs.writeFileSync(cacheFile, '{broken');

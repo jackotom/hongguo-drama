@@ -70,6 +70,7 @@ test('getAppCacheStatus measures whitelisted caches and excludes user data and s
     compatCacheStatus: () => ({ dir: fx.compatDir, files: 1, bytes: 2000 }),
     onlineCacheStatus: () => ({ count: 2, bytes: 600 }),
     mediaStreamCacheStats: { cachedBytes: 150, cachedBlocks: 3 },
+    translationCacheStatus: async () => ({ bytes: 40, files: 1 }),
   });
 
   assert.equal(status.success, true);
@@ -80,7 +81,8 @@ test('getAppCacheStatus measures whitelisted caches and excludes user data and s
   assert.equal(byId.compat.files, 1);
   assert.equal(byId.online.bytes, 750);
   assert.equal(byId.online.files, 3);
-  assert.equal(status.totalBytes, 2050 + 2500 + 750);
+  assert.equal(status.totalBytes, 2050 + 2500 + 750 + 40);
+  assert.deepEqual(byId.translation, { id: 'translation', bytes: 40, files: 1 });
 
   // Direct measureDirectory check ensures symlinks never inflate bytes
   const cacheMeasure = await measureDirectory(path.join(fx.userDataDir, 'Cache'));
@@ -104,6 +106,7 @@ test('clearAppCache rejects invalid targets and clears each category safely', as
   let onlineState = { count: 2, bytes: 600 };
   let streamState = { cachedBytes: 150, cachedBlocks: 3 };
   let compatCleared = 0;
+  let translationBytes = 40;
 
   const common = {
     userDataDir: fx.userDataDir,
@@ -125,13 +128,22 @@ test('clearAppCache rejects invalid targets and clears each category safely', as
       return { success: true };
     },
     mediaStreamCacheStats: () => streamState,
+    translationCacheStatus: async () => ({ bytes: translationBytes, files: 1 }),
+    clearTranslationCache: async () => { translationBytes = 0; },
   };
+
+  // Clear translations only
+  const translationRes = await clearAppCache(Object.create(common, { target: { value: 'translation', enumerable: true } }));
+  assert.deepEqual([translationRes.success, translationRes.freed, translationRes.remainingBytes], [true, 40, 0]);
+  assert.equal(compatCleared, 0);
+  translationBytes = 40;
 
   // Clear online only
   const onlineRes = await clearAppCache(Object.create(common, { target: { value: 'online', enumerable: true } }));
   assert.equal(onlineRes.success, true);
   assert.equal(onlineRes.freed, 750);
   assert.equal(onlineRes.remainingBytes, 0);
+  assert.equal(translationBytes, 40);
   assert.equal(compatCleared, 0);
   assert.equal(sessionCalls.length, 0);
 
@@ -180,6 +192,9 @@ test('clearAppCache supports target all and reports compat failure accurately', 
 
   assert.equal(res.success, false);
   assert.equal(res.error, '转码文件被占用');
+
+  const failed = await clearAppCache({ target: 'all', userDataDir: fx.userDataDir, clearTranslationCache: async () => { throw new Error('EBUSY'); } });
+  assert.deepEqual([failed.success, failed.error], [false, '简介译文缓存删除失败，请重试']);
   assert.equal(res.freed, 2050);
   assert.equal(res.remainingBytes, 2500);
 });
@@ -249,7 +264,7 @@ test('Settings UI displays cache usage, clears single and all caches, and surviv
 
     // Click single clear for browser (first category button with exact text '清理')
     const clearButtons = ui.nodes().filter(n => n.type === 'button' && n.children?.join('') === '清理');
-    assert.equal(clearButtons.length, 3);
+    assert.equal(clearButtons.length, 4);
     await clearButtons[0].props.onClick();
     await ui.flush();
     assert.deepEqual(calls, ['browser']);
