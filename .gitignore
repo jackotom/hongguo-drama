@@ -18,6 +18,7 @@ build/ffmpeg/*
 !build/ffmpeg/LIBREMPEG-*
 build/sdk-playback/*
 build/sdk-playback-work/
+build/translate-helper/
 !build/sdk-playback/README.txt
 build/hongguo-sdk-playback/
 /hongguo-sdk-playback.spec
