@@ -180,7 +180,7 @@ function describeEngine(engineConfig = {}) {
     kind: 'cli',
     kindLabel: `本机 CLI · ${readonlyFlag}`,
     model,
-    commandSummary: `${meta.binary}（${readonlyFlag}${config.model ? ` · ${config.model}` : ''}）`,
+    commandSummary: `${meta.binary}（${readonlyFlag}）${config.model ? ` · ${config.model}` : ''}`,
   };
 }
 
