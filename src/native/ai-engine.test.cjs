@@ -282,6 +282,38 @@ test('the shared key from older versions moves to the provider it was saved for'
   assert.equal(store.getAiApiKey({ provider: 'deepseek' }), '');
 }));
 
+test('a failed migration write does not stop startup and is repeated by the next save', () => withStoreFile((file) => {
+  const cipher = Buffer.from('ENC:key-old').toString('base64');
+  fs.writeFileSync(file, JSON.stringify({ tasks: [], settings: {}, aiConfig: { mode: 'cloud', provider: 'openai', ai_api_key_ciphertext: cipher } }));
+  const disk = () => JSON.parse(fs.readFileSync(file, 'utf8')).aiConfig;
+  const { renameSync } = fs;
+  fs.renameSync = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  try {
+    store.init(file, { safeStorage: fakeStorage() });
+  } finally {
+    fs.renameSync = renameSync;
+  }
+  assert.equal(store.getAiApiKey({ provider: 'openai' }), 'key-old');
+  assert.equal(disk().ai_api_key_ciphertext, cipher, 'the old key must stay on disk');
+  store.saveAiConfig({ model: 'gpt' });
+  assert.equal(disk().ai_api_keys.openai.ciphertext, cipher);
+  assert.equal(Object.hasOwn(disk(), 'ai_api_key_ciphertext'), false);
+}));
+
+test('a failed save or clear keeps the previous keys', () => withStoreFile((file) => {
+  store.init(file, { safeStorage: fakeStorage() });
+  store.saveAiConfig({ mode: 'cloud', provider: 'openai', api_key: 'key-first' });
+  const { renameSync } = fs;
+  fs.renameSync = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  try {
+    assert.throws(() => store.saveAiConfig({ provider: 'openai', api_key: 'key-second' }), /disk full/);
+    assert.throws(() => store.saveAiConfig({}, { clearApiKey: true }), /disk full/);
+  } finally {
+    fs.renameSync = renameSync;
+  }
+  assert.equal(store.getAiApiKey({ provider: 'openai' }), 'key-first');
+}));
+
 test('without secure storage, keys stay in memory only and are saved once it is available', () => withStoreFile((file) => {
   const safeStorage = fakeStorage({ available: false });
   store.init(file, { safeStorage });
@@ -328,6 +360,17 @@ test('AI IPC never sends one provider\'s saved key to another provider', () => w
       ['openrouter', ''], ['openrouter', ''], ['openrouter', 'key-typed'],
       ['deepseek', 'key-deepseek'], ['deepseek', 'key-deepseek'],
     ]);
+
+    // Every provider follows the same rules: own key only, and clearing one leaves the others.
+    const ids = aiEngine.CLOUD_PROVIDERS.map(p => p.id);
+    const config = provider => ({ mode: 'cloud', provider, baseUrl: `https://${provider}.example/v1` });
+    for (const id of ids) await call('ai-save-config', { ...config(id), api_key: `key-${id}` });
+    store.init(file, { safeStorage: fakeStorage() });
+    sent.length = 0;
+    for (const id of ids) await call('ai-test-engine', config(id));
+    assert.deepEqual(sent, ids.map(id => [id, `key-${id}`]));
+    const cleared = await call('ai-save-config', { ...config('openai'), clear_api_key: true, clear_api_key_provider: 'zhipu' });
+    assert.deepEqual(Object.keys(cleared.config.saved_keys), ids.filter(id => id !== 'zhipu'));
   } finally {
     [aiEngine.testEngineConnection, strategyDiagnose.runAiStrategyDiagnosis] = original;
     controller.dispose();

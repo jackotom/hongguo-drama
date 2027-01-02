@@ -646,7 +646,10 @@ function loadCache() {
   const compactSnapshot = JSON.stringify(serializableCache());
   durable = compactSnapshot;
   durableCompact = fileExisted && !oversizedRecovery && !secretsChanged ? compactSnapshot : null;
-  if (secretsChanged && !readError) flush();
+  if (secretsChanged && !readError) {
+    // A full or read-only disk must not stop startup. flush() reports the error, and the next save writes this again.
+    try { flush(); } catch {}
+  }
   return cache;
 }
 
