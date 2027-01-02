@@ -138,9 +138,12 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
       if (res.config) {
         setConfig(prev => ({ ...prev, ...res.config }));
         const savedKeys = res.config.saved_keys || {};
-        const savedFields = id => (
-          res.config.mode === 'cloud' && res.config.provider === id ? res.config : savedKeys[id] || {}
-        );
+        const savedFields = (id) => {
+          const current = res.config.provider === id;
+          if (current && res.config.mode === 'cloud') return res.config;
+          // A custom server without a key has no saved_keys entry, but its address is still in the config.
+          return savedKeys[id] || (current ? { baseUrl: res.config.baseUrl } : {});
+        };
         // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
         syncDeepseekFields(providerList, savedFields('deepseek').baseUrl, savedFields('deepseek').model);
         setDeepseekOpen(false);
@@ -198,9 +201,11 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
   const deepseekSelected = config.mode === 'cloud' && config.provider === 'deepseek';
   const savedKeys = config.saved_keys || {};
   const deepseekKeySaved = Boolean(savedKeys.deepseek);
-  const otherCloudSelected = config.mode === 'cloud' && config.provider === cloudProvider && cloudProvider !== 'deepseek';
-  const otherCloudKeySaved = cloudProvider !== 'deepseek' && Boolean(savedKeys[cloudProvider])
-    && (cloudProvider !== 'custom' || sameOrigin(savedKeys.custom.baseUrl, cloudBaseUrl));
+  // "custom" can point to any server, so a saved entry only matches the server in the form.
+  const matchesForm = saved => Boolean(saved) && (cloudProvider !== 'custom' || sameOrigin(saved.baseUrl, cloudBaseUrl));
+  const otherCloudSelected = config.mode === 'cloud' && config.provider === cloudProvider
+    && cloudProvider !== 'deepseek' && matchesForm(config);
+  const otherCloudKeySaved = cloudProvider !== 'deepseek' && matchesForm(savedKeys[cloudProvider]);
 
   const selectDeepseekRow = async () => {
     setError('');
@@ -817,7 +822,10 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                   className="input-field"
                   value={cloudBaseUrl}
                   placeholder="https://api.example.com/v1"
-                  onChange={(e) => setCloudBaseUrl(e.target.value)}
+                  onChange={(e) => {
+                    setCloudBaseUrl(e.target.value);
+                    setCloudSettingsOpen(true); // keep the form open when the address matches a saved key
+                  }}
                 />
               </label>
               <div className="ai-field" style={{ marginTop: 8 }}>
