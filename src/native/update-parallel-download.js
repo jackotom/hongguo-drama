@@ -5,12 +5,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = fs.promises;
 const { once } = require('node:events');
+const { R2_MIRROR_HOST } = require('./app-update');
 
 const DEFAULT_UPDATE_CONCURRENCY = 4;
 const MIN_UPDATE_CONCURRENCY = 1;
 const MAX_UPDATE_CONCURRENCY = 8;
-const DEFAULT_UPDATE_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB
-const DEFAULT_UPDATE_MIN_PARALLEL_BYTES = 4 * 1024 * 1024; // 4 MiB
+const DEFAULT_UPDATE_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB
+const DEFAULT_UPDATE_MIN_PARALLEL_BYTES = 8 * 1024 * 1024; // 8 MiB
 const DEFAULT_UPDATE_PROBE_SIZE = 1024 * 1024; // 1 MiB
 const DEFAULT_UPDATE_MAX_RETRIES = 3;
 const DEFAULT_UPDATE_IDLE_TIMEOUT_MS = 60000;
@@ -44,6 +45,92 @@ function normalizeUpdateConcurrency(value) {
     return parsed;
   }
   return DEFAULT_UPDATE_CONCURRENCY;
+}
+
+function normalizeBytesPerSecond(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num);
+}
+
+/**
+ * Sliding-window + EMA transfer speed tracker.
+ * Avoids early 1ms burst spikes, NaN/Infinity, and overly jittery instant readings.
+ */
+function createSpeedTracker({
+  windowMs = 2500,
+  minElapsedMs = 150,
+  stallDecayMs = 2000,
+  emaAlpha = 0.65,
+  now = () => Date.now(),
+} = {}) {
+  const safeWindowMs = Math.max(250, Number(windowMs) || 2500);
+  const safeMinElapsedMs = Math.max(50, Number(minElapsedMs) || 150);
+  const safeStallDecayMs = Math.max(500, Number(stallDecayMs) || 2000);
+  const alpha = Math.min(1, Math.max(0.1, Number(emaAlpha) || 0.65));
+  const startedAt = now();
+  const samples = [{ t: startedAt, bytes: 0 }];
+  let smoothed = 0;
+  let lastBytes = 0;
+  let lastByteAt = startedAt;
+
+  return {
+    sample(currentBytes, { force = false, timestamp = now() } = {}) {
+      const t = Number.isFinite(timestamp) ? timestamp : now();
+      const bytes = Math.max(lastBytes, Number.isFinite(currentBytes) && currentBytes > 0 ? currentBytes : 0);
+      if (bytes > lastBytes) {
+        lastBytes = bytes;
+        lastByteAt = t;
+      }
+      const lastSample = samples[samples.length - 1];
+      if (t > lastSample.t) {
+        samples.push({ t, bytes });
+      } else {
+        lastSample.bytes = Math.max(lastSample.bytes, bytes);
+      }
+
+      const cutoff = t - safeWindowMs;
+      while (samples.length > 2 && samples[1].t <= cutoff) {
+        samples.shift();
+      }
+      if (samples.length > 64) {
+        samples.splice(1, samples.length - 64);
+      }
+
+      const oldest = samples[0];
+      const windowDtMs = t - oldest.t;
+      const windowDb = bytes - oldest.bytes;
+
+      if (bytes <= 0) {
+        smoothed = 0;
+        return 0;
+      }
+
+      if (!force && t - lastByteAt >= safeStallDecayMs && windowDb <= 0) {
+        smoothed = 0;
+        return 0;
+      }
+
+      if (windowDtMs >= safeMinElapsedMs) {
+        if (windowDb <= 0) {
+          smoothed = smoothed > 0 ? smoothed * (1 - alpha) : 0;
+          return normalizeBytesPerSecond(smoothed);
+        }
+        const instant = (windowDb * 1000) / windowDtMs;
+        smoothed = smoothed > 0 ? smoothed * (1 - alpha) + instant * alpha : instant;
+        return normalizeBytesPerSecond(smoothed);
+      }
+
+      if (force) {
+        const totalDtMs = Math.max(50, t - startedAt);
+        const avg = (bytes * 1000) / totalDtMs;
+        smoothed = smoothed > 0 ? smoothed * (1 - alpha) + avg * alpha : avg;
+        return normalizeBytesPerSecond(smoothed);
+      }
+
+      return normalizeBytesPerSecond(smoothed);
+    },
+  };
 }
 
 function createCancelledError() {
@@ -595,7 +682,7 @@ async function downloadUpdateParallel({
     else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
-  const startedAt = Date.now();
+  const speedTracker = createSpeedTracker();
   let totalBytes = Number(expectedSize) || 0;
   let lastEmitAt = 0;
   let lastEmitPercent = -1;
@@ -612,20 +699,24 @@ async function downloadUpdateParallel({
       : 0;
     const now = Date.now();
     const flooredPercent = Math.floor(percent);
-    if (!force && now - lastEmitAt < 120 && flooredPercent === lastEmitPercent) {
+    const elapsedSinceEmit = now - lastEmitAt;
+    if (!force && elapsedSinceEmit < 120 && flooredPercent === lastEmitPercent) {
+      return;
+    }
+    if (!force && flooredPercent === lastEmitPercent && elapsedSinceEmit < 400) {
       return;
     }
     const delta = Math.max(0, monotonicBytes - lastReportedBytes);
     lastReportedBytes = monotonicBytes;
     lastEmitAt = now;
     lastEmitPercent = flooredPercent;
-    const elapsedSec = Math.max(0.001, (now - startedAt) / 1000);
+    const bytesPerSecond = speedTracker.sample(monotonicBytes, { force, timestamp: now });
     onProgress({
       total: clampedTotal,
       delta,
       transferred: monotonicBytes,
       percent,
-      bytesPerSecond: Math.round(monotonicBytes / elapsedSec),
+      bytesPerSecond,
     });
   };
 
@@ -890,7 +981,9 @@ function buildExecutorRequestOptions(rawUrl, baseHeaders, rangeHeader) {
     }
   }
   if (!getHeader(headers, 'user-agent')) headers['User-Agent'] = 'electron-builder';
-  if (!getHeader(headers, 'cache-control')) headers['Cache-Control'] = 'no-cache';
+  if (!getHeader(headers, 'cache-control') && parsed.hostname.toLowerCase() !== R2_MIRROR_HOST) {
+    headers['Cache-Control'] = 'no-cache';
+  }
   if (rangeHeader) headers.Range = rangeHeader;
   else {
     for (const key of Object.keys(headers)) {
@@ -1139,6 +1232,8 @@ module.exports = {
   DEFAULT_UPDATE_PROBE_SIZE,
   DEFAULT_UPDATE_MAX_RETRIES,
   normalizeUpdateConcurrency,
+  normalizeBytesPerSecond,
+  createSpeedTracker,
   getHeader,
   parseContentRange,
   computeFileHash,

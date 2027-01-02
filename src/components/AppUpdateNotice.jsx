@@ -3,6 +3,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, X } from './icons';
 import './AppUpdateNotice.css';
 
+export function formatUpdateSpeed(bytesPerSecond) {
+  const rate = Number(bytesPerSecond);
+  if (!Number.isFinite(rate) || rate <= 0) return '';
+  if (rate >= 1024 * 1024) return `${(rate / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (rate >= 1024) return `${Math.round(rate / 1024)} KB/s`;
+  return `${Math.round(rate)} B/s`;
+}
+
 export default function AppUpdateNotice({ currentVersion, onStatusChange } = {}) {
   useLanguage();
   const [release, setRelease] = useState(null);
@@ -135,12 +143,21 @@ export default function AppUpdateNotice({ currentVersion, onStatusChange } = {})
   };
 
   const downloading = state.status === 'downloading';
+  const checkingSource = state.status === 'checking';
   const downloaded = state.status === 'downloaded' || state.status === 'error' && state.downloaded === true;
   const installing = state.status === 'installing';
-  const busy = pending || checking || downloading || installing || state.status === 'checking';
-  const version = (downloading || downloaded || installing || state.status === 'error') ? state.version || release?.version : release?.version;
+  const busy = pending || checking || downloading || installing || checkingSource;
+  const version = (downloading || downloaded || installing || state.status === 'error' || checkingSource) ? state.version || release?.version : release?.version;
   const updateError = error || state.error;
   const percent = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+  const source = state.source === 'r2' || state.source === 'github' ? state.source : '';
+  const sourceLabel = source === 'r2' ? '官网 R2 镜像' : source === 'github' ? 'GitHub 备用源' : '';
+  const fellBackToGithub = source === 'github' && state.fallbackFrom === 'r2';
+  const bytesPerSecond = Number.isFinite(Number(state.bytesPerSecond)) && Number(state.bytesPerSecond) > 0
+    ? Math.round(Number(state.bytesPerSecond))
+    : 0;
+  const speedText = downloading ? formatUpdateSpeed(bytesPerSecond) : '';
+  const showTransferMeta = (downloading || checkingSource) && (Boolean(sourceLabel) || downloading);
 
   useEffect(() => {
     onStatusChange?.({
@@ -151,8 +168,10 @@ export default function AppUpdateNotice({ currentVersion, onStatusChange } = {})
       downloaded,
       installing,
       percent,
+      source,
+      bytesPerSecond,
     });
-  }, [onStatusChange, version, checking, downloading, downloaded, installing, percent]);
+  }, [onStatusChange, version, checking, downloading, downloaded, installing, percent, source, bytesPerSecond]);
 
   if (!visible) return null;
   const hasPrimaryAction = Boolean(version || downloaded);
@@ -176,6 +195,13 @@ export default function AppUpdateNotice({ currentVersion, onStatusChange } = {})
     <button type="button" className="icon-btn app-update-close" aria-label={t("关闭更新提醒")} title={t("关闭更新提醒")} onClick={close}><X size={18} /></button>
     <h2 aria-live="polite">{t(title)}</h2>
     <p id="app-update-description">{description}</p>
+    {showTransferMeta && <div className="app-update-transfer-meta">
+      <div className="app-update-transfer-row">
+        {sourceLabel && <span className={`app-update-source-badge is-${source}`}>{t(sourceLabel)}</span>}
+        {downloading && <span className="app-update-speed">{speedText || t('测速中…')}</span>}
+      </div>
+      {fellBackToGithub && <span className="app-update-fallback-note">{t('R2 暂不可用，已切换备用源')}</span>}
+    </div>}
     {downloading && <div className="app-update-progress"><progress max="100" value={percent} aria-label={t("更新下载进度")} /><span>{t(percent)}%</span></div>}
     <div className="app-update-actions">
     {hasPrimaryAction && <button type="button" className="btn btn-primary" disabled={busy || !enabled.current} onClick={() => act(downloaded ? 'installAppUpdate' : state.supported ? 'downloadAppUpdate' : 'openAppUpdate')}>

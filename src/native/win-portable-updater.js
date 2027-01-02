@@ -24,6 +24,7 @@ const {
   DEFAULT_UPDATE_CONCURRENCY,
   downloadUpdateParallel,
   normalizeUpdateConcurrency,
+  normalizeBytesPerSecond,
 } = require('./update-parallel-download');
 const { PORTABLE_MARKER } = require('./portable-data');
 
@@ -1544,7 +1545,18 @@ function createWinPortableUpdater({
   getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
   parallelDownloadOptions = {},
 } = {}) {
-  let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
+  let state = {
+    supported: true,
+    reason: '',
+    status: 'idle',
+    version: null,
+    percent: 0,
+    error: '',
+    downloaded: false,
+    source: '',
+    fallbackFrom: '',
+    bytesPerSecond: 0,
+  };
   let operation = null;
   let abortController = null;
   let generation = 0;
@@ -1552,6 +1564,7 @@ function createWinPortableUpdater({
   let stagedFile = '';
   let stagedSha256 = '';
   let stagedMode = '';
+  let lastSpeedEmitAt = 0;
 
   const getState = () => ({ ...state });
   const update = (patch) => { state = { ...state, ...patch }; emit?.(getState()); };
@@ -1656,7 +1669,12 @@ function createWinPortableUpdater({
       onProgress: (progress) => {
         if (progress.total > 0 && request === generation && isEnabled()) {
           const percent = Math.max(0, Math.min(99, Math.floor(progress.percent || 0)));
-          if (percent !== state.percent) update({ percent });
+          const bytesPerSecond = normalizeBytesPerSecond(progress.bytesPerSecond);
+          const now = Date.now();
+          if (percent !== state.percent || (bytesPerSecond !== state.bytesPerSecond && now - lastSpeedEmitAt >= 400)) {
+            lastSpeedEmitAt = now;
+            update({ percent, bytesPerSecond });
+          }
         }
       },
     });
@@ -1703,7 +1721,8 @@ function createWinPortableUpdater({
     stagedFile = '';
     stagedSha256 = '';
     stagedMode = '';
-    update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false });
+    lastSpeedEmitAt = 0;
+    update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false, source: '', fallbackFrom: '', bytesPerSecond: 0 });
     return { success: true, state: getState() };
   }
 
@@ -1726,9 +1745,21 @@ function createWinPortableUpdater({
     stagedFile = '';
     stagedSha256 = '';
     stagedMode = '';
+    lastSpeedEmitAt = 0;
     const controller = new AbortController();
     abortController = controller;
-    update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+    const r2Plan = buildR2PortablePlan(expectedVersion, target.mode);
+    const sourceSteps = r2Plan ? ['r2', 'github'] : ['github'];
+    update({
+      status: 'checking',
+      version: expectedVersion,
+      percent: 0,
+      error: '',
+      downloaded: false,
+      source: sourceSteps[0],
+      fallbackFrom: '',
+      bytesPerSecond: 0,
+    });
 
     operation = (async () => {
       let partPath = '';
@@ -1748,18 +1779,27 @@ function createWinPortableUpdater({
           throw safeError('新版信息已变化，请重新检查更新。');
         }
 
-        const r2Plan = buildR2PortablePlan(expectedVersion, target.mode);
-        const sourceSteps = r2Plan ? ['r2', 'github'] : ['github'];
         let lastError = null;
 
         for (let stepIdx = 0; stepIdx < sourceSteps.length; stepIdx += 1) {
           const sourceKind = sourceSteps[stepIdx];
           const isLastSource = stepIdx === sourceSteps.length - 1;
+          const fallbackFrom = stepIdx > 0 && sourceSteps[0] === 'r2' ? 'r2' : '';
           partPath = '';
+          lastSpeedEmitAt = 0;
 
           try {
             if (stepIdx > 0) {
-              update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+              update({
+                status: 'checking',
+                version: expectedVersion,
+                percent: 0,
+                error: '',
+                downloaded: false,
+                source: sourceKind,
+                fallbackFrom,
+                bytesPerSecond: 0,
+              });
             }
             const plan = sourceKind === 'r2'
               ? r2Plan
@@ -1793,7 +1833,7 @@ function createWinPortableUpdater({
               stagedFile = reusedPath;
               stagedSha256 = expectedHash;
               stagedMode = target.mode;
-              update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+              update({ status: 'downloaded', percent: 100, error: '', downloaded: true, source: sourceKind, fallbackFrom, bytesPerSecond: 0 });
               return { success: true, state: getState() };
             }
 
@@ -1805,7 +1845,7 @@ function createWinPortableUpdater({
             cleanupFile(partPath);
             cleanupFile(readyPath);
 
-            update({ status: 'downloading', percent: 0 });
+            update({ status: 'downloading', percent: 0, source: sourceKind, fallbackFrom, bytesPerSecond: 0 });
             const actualHash = await downloadStreamToFile(
               plan.assetUrl,
               plan.expectedSize,
@@ -1842,7 +1882,7 @@ function createWinPortableUpdater({
             stagedFile = readyPath;
             stagedSha256 = actualHash;
             stagedMode = target.mode;
-            update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+            update({ status: 'downloaded', percent: 100, error: '', downloaded: true, source: sourceKind, fallbackFrom, bytesPerSecond: 0 });
             return { success: true, state: getState() };
           } catch (err) {
             cleanupFile(partPath);
@@ -1863,7 +1903,7 @@ function createWinPortableUpdater({
           return fail('更新已取消。');
         }
         const message = classifyPortableError(error);
-        update({ status: 'error', error: message });
+        update({ status: 'error', error: message, bytesPerSecond: 0 });
         return fail(message);
       }
     })().finally(() => {

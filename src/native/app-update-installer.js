@@ -1,6 +1,7 @@
 const { availableRelease, sameReleaseVersion, r2ReleaseBaseUrl } = require('./app-update');
 const {
   DEFAULT_UPDATE_CONCURRENCY,
+  normalizeBytesPerSecond,
   attachParallelUpdateDownload,
 } = require('./update-parallel-download');
 
@@ -38,16 +39,34 @@ function createUpdateInstaller({
     ...parallelDownloadOptions,
     getConcurrency,
   });
-  let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
+  let state = {
+    supported: true,
+    reason: '',
+    status: 'idle',
+    version: null,
+    percent: 0,
+    error: '',
+    downloaded: false,
+    source: '',
+    fallbackFrom: '',
+    bytesPerSecond: 0,
+  };
   let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
   let nativeInstallListener = null, nativeReadyVersion = null, downloadedFile = '', suppressFallbackError = false;
+  let lastSpeedEmitAt = 0;
   const getState = () => ({ ...state });
   const update = patch => { state = { ...state, ...patch }; emit(getState()); };
   const fail = error => ({ success: false, error, state: getState() });
   updater.on('download-progress', progress => {
     if (state.status !== 'downloading' || !isEnabled()) return;
-    const percent = Math.max(0, Math.min(100, Math.floor(Number(progress.percent) || 0)));
-    if (percent !== state.percent) update({ percent });
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(progress?.percent) || 0)));
+    const hasSpeed = progress && Object.prototype.hasOwnProperty.call(progress, 'bytesPerSecond');
+    const bytesPerSecond = hasSpeed ? normalizeBytesPerSecond(progress.bytesPerSecond) : state.bytesPerSecond;
+    const now = Date.now();
+    if (percent !== state.percent || (hasSpeed && bytesPerSecond !== state.bytesPerSecond && now - lastSpeedEmitAt >= 400)) {
+      lastSpeedEmitAt = now;
+      update({ percent, bytesPerSecond });
+    }
   });
   updater.on('update-downloaded', info => {
     if (state.status !== 'downloading' || operationGeneration !== generation || !isEnabled()) return;
@@ -58,7 +77,7 @@ function createUpdateInstaller({
     if (!['checking', 'downloading', 'installing'].includes(state.status) || !isEnabled()) return;
     clearNativeInstall();
     nativeReadyVersion = null;
-    update({ status: 'error', error: state.status === 'installing'
+    update({ status: 'error', bytesPerSecond: 0, error: state.status === 'installing'
       ? '安装更新失败，当前版本仍可使用。请重试或前往发布页下载安装。'
       : '更新下载或校验失败，请检查网络后重试。' });
   });
@@ -68,7 +87,8 @@ function createUpdateInstaller({
     clearNativeInstall();
     nativeReadyVersion = null;
     downloadedFile = '';
-    update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false });
+    lastSpeedEmitAt = 0;
+    update({ status: 'idle', version: null, percent: 0, error: '', downloaded: false, source: '', fallbackFrom: '', bytesPerSecond: 0 });
     cancellationToken?.cancel();
     return { success: true, state: getState() };
   }
@@ -85,16 +105,39 @@ function createUpdateInstaller({
     const request = ++generation;
     operationGeneration = request;
     downloadedFile = '';
-    update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+    lastSpeedEmitAt = 0;
     const feeds = buildCandidateFeeds(expectedVersion);
+    const initialSource = feeds[0]?.provider === 'generic' ? 'r2' : 'github';
+    update({
+      status: 'checking',
+      version: expectedVersion,
+      percent: 0,
+      error: '',
+      downloaded: false,
+      source: initialSource,
+      fallbackFrom: '',
+      bytesPerSecond: 0,
+    });
     operation = (async () => {
       for (let i = 0; i < feeds.length; i += 1) {
         const isLastFeed = i === feeds.length - 1;
+        const source = feeds[i]?.provider === 'generic' ? 'r2' : 'github';
+        const fallbackFrom = i > 0 && feeds[0]?.provider === 'generic' ? 'r2' : '';
         suppressFallbackError = !isLastFeed;
         downloadedFile = '';
         cancellationToken = null;
+        lastSpeedEmitAt = 0;
         if (i > 0) {
-          update({ status: 'checking', version: expectedVersion, percent: 0, error: '', downloaded: false });
+          update({
+            status: 'checking',
+            version: expectedVersion,
+            percent: 0,
+            error: '',
+            downloaded: false,
+            source,
+            fallbackFrom,
+            bytesPerSecond: 0,
+          });
         }
         try {
           updater.setFeedURL(feeds[i]);
@@ -103,17 +146,17 @@ function createUpdateInstaller({
           const release = availableRelease({ tag_name: result?.updateInfo?.version }, currentVersion);
           if (!release || !sameReleaseVersion(release.version, expectedVersion)) {
             suppressFallbackError = false;
-            update({ status: 'error', error: '新版信息已变化，请重新检查更新。' });
+            update({ status: 'error', bytesPerSecond: 0, error: '新版信息已变化，请重新检查更新。' });
             return fail(state.error);
           }
           cancellationToken = result.cancellationToken;
-          update({ status: 'downloading', percent: 0 });
+          update({ status: 'downloading', percent: 0, source, fallbackFrom, bytesPerSecond: 0 });
           const files = await updater.downloadUpdate(cancellationToken);
           if (request !== generation || !isEnabled()) return fail('更新已取消。');
           if (!downloadedFile && Array.isArray(files) && typeof files[0] === 'string') downloadedFile = files[0];
           suppressFallbackError = false;
           // Only this operation's verified completion can make the update installable.
-          update({ status: 'downloaded', percent: 100, error: '', downloaded: true });
+          update({ status: 'downloaded', percent: 100, error: '', downloaded: true, source, fallbackFrom, bytesPerSecond: 0 });
           return { success: true, state: getState() };
         } catch (_) {
           if (request !== generation || !isEnabled()) return fail('更新已取消。');
@@ -122,7 +165,7 @@ function createUpdateInstaller({
           downloadedFile = '';
           if (!isLastFeed) continue;
           suppressFallbackError = false;
-          update({ status: 'error', error: '更新下载或校验失败，请检查网络后重试。' });
+          update({ status: 'error', bytesPerSecond: 0, error: '更新下载或校验失败，请检查网络后重试。' });
           return fail(state.error);
         }
       }

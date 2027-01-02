@@ -13,6 +13,8 @@ const { EventEmitter } = require('node:events');
 const {
   DEFAULT_UPDATE_CONCURRENCY,
   normalizeUpdateConcurrency,
+  normalizeBytesPerSecond,
+  createSpeedTracker,
   parseContentRange,
   downloadUpdateParallel,
   createHttpExecutorRangeRequester,
@@ -511,4 +513,72 @@ test('createHttpExecutorRangeRequester ignores ERR_ABORTED from old Electron red
     }),
     (err) => err.code === 'ERR_UNTRUSTED_REDIRECT',
   );
+});
+
+test('normalizeBytesPerSecond and createSpeedTracker smooth speed safely without NaN/Infinity spikes', () => {
+  assert.equal(normalizeBytesPerSecond(undefined), 0);
+  assert.equal(normalizeBytesPerSecond(NaN), 0);
+  assert.equal(normalizeBytesPerSecond(Infinity), 0);
+  assert.equal(normalizeBytesPerSecond(-1024), 0);
+  assert.equal(normalizeBytesPerSecond(12345.6), 12346);
+
+  let clock = 1000;
+  const tracker = createSpeedTracker({
+    windowMs: 2000,
+    minElapsedMs: 200,
+    stallDecayMs: 1500,
+    now: () => clock,
+  });
+
+  // Initial tiny burst before minElapsedMs returns 0 instead of an absurd spike
+  clock = 1010;
+  assert.equal(tracker.sample(1024 * 1024), 0);
+
+  // Steady 2 MiB/s over 1 second
+  clock = 2000;
+  const first = tracker.sample(2 * 1024 * 1024);
+  assert.ok(first > 1.8 * 1024 * 1024 && first < 2.2 * 1024 * 1024, `expected ~2 MiB/s, got ${first}`);
+
+  // Steady 4 MiB/s in next second -> EMA smoothly moves upward
+  clock = 3000;
+  const second = tracker.sample(6 * 1024 * 1024);
+  assert.ok(second > first && second <= 4.1 * 1024 * 1024, `expected smoothed climb, got ${second}`);
+
+  // Prolonged stall drops to 0
+  clock = 5500;
+  assert.equal(tracker.sample(6 * 1024 * 1024), 0);
+});
+
+test('createHttpExecutorRangeRequester skips Cache-Control no-cache on R2 mirror host while keeping it for other hosts', async () => {
+  const seen = [];
+  const requester = createHttpExecutorRangeRequester({
+    createRequest(options, callback) {
+      seen.push({ hostname: options.hostname, headers: { ...options.headers } });
+      const req = new EventEmitter();
+      req.abort = () => {};
+      req.end = () => {
+        setImmediate(() => {
+          const body = Readable.from([Buffer.from('ok')]);
+          body.statusCode = 206;
+          body.headers = { 'content-range': 'bytes 0-1/2' };
+          callback(body);
+        });
+      };
+      return req;
+    },
+  });
+
+  const r2Res = await requester('https://pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev/v10.8.1/pkg.zip', {
+    rangeHeader: 'bytes=0-1',
+  });
+  r2Res.cancel();
+  const ghRes = await requester('https://release-assets.githubusercontent.com/pkg.zip', {
+    rangeHeader: 'bytes=0-1',
+  });
+  ghRes.cancel();
+
+  assert.equal(seen[0].hostname, 'pub-92abf9eeec714f3ba82e72b12f1d1bad.r2.dev');
+  assert.equal(seen[0].headers['Cache-Control'], undefined);
+  assert.equal(seen[1].hostname, 'release-assets.githubusercontent.com');
+  assert.equal(seen[1].headers['Cache-Control'], 'no-cache');
 });

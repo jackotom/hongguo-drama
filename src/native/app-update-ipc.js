@@ -66,7 +66,16 @@ function registerAppUpdateIpc({
   }
 
   function appUpdateState() {
-    return getAppUpdateInstallerRef()?.getState() || { ...appUpdateSupport(), status: 'idle', version: null, percent: 0, error: '' };
+    return getAppUpdateInstallerRef()?.getState() || {
+      ...appUpdateSupport(),
+      status: 'idle',
+      version: null,
+      percent: 0,
+      error: '',
+      source: '',
+      fallbackFrom: '',
+      bytesPerSecond: 0,
+    };
   }
 
   function getSessionFetch() {

@@ -3,6 +3,13 @@
 .app-update-notice p { font-size: 13px; line-height: 1.6; color: var(--text-secondary); margin: 0 0 14px; overflow-wrap: anywhere; }
 .app-update-close { position: absolute; top: 10px; right: 10px; min-width: 30px; min-height: 30px; }
 .app-update-notice [role="alert"] { margin: 10px 0 0; color: var(--accent); }
+.app-update-transfer-meta { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
+.app-update-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.app-update-source-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.4; }
+.app-update-source-badge.is-r2 { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent); }
+.app-update-source-badge.is-github { color: var(--text-secondary); background: color-mix(in srgb, var(--text-secondary) 12%, transparent); border: 1px solid var(--border); }
+.app-update-speed { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.app-update-fallback-note { font-size: 11.5px; line-height: 1.4; color: var(--text-secondary); }
 .app-update-progress { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
 .app-update-progress progress { flex: 1; min-width: 0; height: 8px; border: 0; border-radius: 4px; overflow: hidden; appearance: none; }
 .app-update-progress progress::-webkit-progress-bar { background: var(--border); }

@@ -193,5 +193,27 @@ function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
     await ui.button('官网下载').props.onClick();
     assert.equal(website, 1); ui.unmount();
   });
+  await test('shows current download source, fallback notice, and formatted real-time speed', async () => {
+    const ui = mount();
+    await ui.flush();
+    ui.emit('onAppUpdateState', { ...idle, status: 'downloading', version: '10.8.1', percent: 25, source: 'r2', fallbackFrom: '', bytesPerSecond: 13002342 });
+    await ui.flush();
+    assert.ok(ui.text().includes('官网 R2 镜像'), `expected R2 badge, got: ${ui.text()}`);
+    assert.ok(ui.text().includes('12.4 MB/s'), `expected MB/s speed, got: ${ui.text()}`);
+    assert.ok(!ui.text().includes('R2 暂不可用'));
+
+    ui.emit('onAppUpdateState', { ...idle, status: 'downloading', version: '10.8.1', percent: 40, source: 'github', fallbackFrom: 'r2', bytesPerSecond: 870400 });
+    await ui.flush();
+    assert.ok(ui.text().includes('GitHub 备用源'), `expected GitHub badge, got: ${ui.text()}`);
+    assert.ok(ui.text().includes('R2 暂不可用，已切换备用源'), `expected fallback note, got: ${ui.text()}`);
+    assert.ok(ui.text().includes('850 KB/s'), `expected KB/s speed, got: ${ui.text()}`);
+
+    ui.emit('onAppUpdateState', { ...idle, status: 'downloading', version: '10.8.1', percent: 45, source: 'r2', fallbackFrom: '', bytesPerSecond: NaN });
+    await ui.flush();
+    assert.ok(ui.text().includes('测速中…'), `expected measuring fallback for invalid speed, got: ${ui.text()}`);
+    assert.ok(!ui.text().includes('NaN'));
+    assert.ok(!ui.text().includes('Infinity'));
+    ui.unmount();
+  });
   console.log(`App update UI: ${passed} passed, ${failed} failed`); process.exitCode = failed ? 1 : 0;
 })();

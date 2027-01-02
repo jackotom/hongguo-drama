@@ -4162,5 +4162,9 @@
   "已取消自动关闭程序。": "Đã hủy tự động thoát ứng dụng.",
   "当前仍有下载或合并任务在进行，已取消自动关闭": "Vẫn còn tác vụ tải hoặc ghép đang chạy; đã hủy tự thoát",
   "无法自动关闭程序，请手动退出": "Không thể tự thoát ứng dụng, hãy thoát thủ công",
-  "当前仍有下载、自动重试或合并任务在进行，已取消自动关闭": "Vẫn còn tác vụ tải, tự thử lại hoặc ghép đang chạy; đã hủy tự thoát"
+  "当前仍有下载、自动重试或合并任务在进行，已取消自动关闭": "Vẫn còn tác vụ tải, tự thử lại hoặc ghép đang chạy; đã hủy tự thoát",
+  "官网 R2 镜像": "Máy chủ R2 chính thức",
+  "GitHub 备用源": "Nguồn dự phòng GitHub",
+  "R2 暂不可用，已切换备用源": "R2 tạm không khả dụng, đã chuyển sang nguồn dự phòng",
+  "测速中…": "Đang đo tốc độ…"
 }
