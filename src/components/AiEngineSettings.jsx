@@ -18,6 +18,10 @@ const FALLBACK_PROVIDERS = [
 
 const CUSTOM_MODEL_SENTINEL = '__custom__';
 
+function sameOrigin(a, b) {
+  try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+}
+
 function getProviderById(list, id) {
   return list.find(item => item.id === id) || list[0];
 }
@@ -36,6 +40,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     strategyHubUrl: 'https://jaoktom.cv',
     api_key_set: false,
     api_key_warning: '',
+    saved_keys: {},
   });
   const [activeTab, setActiveTab] = useState('primary');
   const [activeSummary, setActiveSummary] = useState(null);
@@ -132,21 +137,19 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
       if (res.engineSummary) setActiveSummary(res.engineSummary);
       if (res.config) {
         setConfig(prev => ({ ...prev, ...res.config }));
-        if (res.config.provider === 'deepseek') {
-          syncDeepseekFields(providerList, res.config.baseUrl, res.config.model);
-          // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
-          setDeepseekOpen(false);
-        } else {
-          syncDeepseekFields(providerList);
-        }
-        if (res.config.provider && res.config.provider !== 'deepseek') {
-          syncCloudFieldsForProvider(providerList, res.config.provider, res.config.baseUrl, res.config.model);
-          setCloudSettingsOpen(!res.config.api_key_set);
-          if (res.config.mode === 'cloud') setActiveTab('cloud');
-        } else {
-          syncCloudFieldsForProvider(providerList, 'siliconflow');
-          setCloudSettingsOpen(true);
-        }
+        const savedKeys = res.config.saved_keys || {};
+        const savedFields = id => (
+          res.config.mode === 'cloud' && res.config.provider === id ? res.config : savedKeys[id] || {}
+        );
+        // Already configured -> keep drawer collapsed cleanly; open only when user clicks "设置"
+        syncDeepseekFields(providerList, savedFields('deepseek').baseUrl, savedFields('deepseek').model);
+        setDeepseekOpen(false);
+        const cloudId = res.config.provider && res.config.provider !== 'deepseek'
+          ? res.config.provider
+          : Object.keys(savedKeys).find(id => id !== 'deepseek') || 'siliconflow';
+        syncCloudFieldsForProvider(providerList, cloudId, savedFields(cloudId).baseUrl, savedFields(cloudId).model);
+        setCloudSettingsOpen(!savedKeys[cloudId]);
+        if (res.config.mode === 'cloud' && res.config.provider !== 'deepseek') setActiveTab('cloud');
       }
     }).catch(() => {});
     api?.localBridgeStatus?.().then((res) => {
@@ -193,9 +196,11 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     : cloudModel;
 
   const deepseekSelected = config.mode === 'cloud' && config.provider === 'deepseek';
-  const deepseekKeySaved = config.provider === 'deepseek' && config.api_key_set;
-  const otherCloudSelected = config.mode === 'cloud' && config.provider !== 'deepseek';
-  const otherCloudKeySaved = config.provider === cloudProvider && config.provider !== 'deepseek' && config.api_key_set;
+  const savedKeys = config.saved_keys || {};
+  const deepseekKeySaved = Boolean(savedKeys.deepseek);
+  const otherCloudSelected = config.mode === 'cloud' && config.provider === cloudProvider && cloudProvider !== 'deepseek';
+  const otherCloudKeySaved = cloudProvider !== 'deepseek' && Boolean(savedKeys[cloudProvider])
+    && (cloudProvider !== 'custom' || sameOrigin(savedKeys.custom.baseUrl, cloudBaseUrl));
 
   const selectDeepseekRow = async () => {
     setError('');
@@ -275,20 +280,22 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
     }
   };
 
-  const clearSavedApiKey = async () => {
+  const clearSavedApiKey = async (providerId) => {
     if (!api?.aiSaveConfig) return;
     setError('');
     setNotice('');
     try {
       const nextFallbackAgent = agents.find(a => a.status === 'ready')?.id || config.agentId || 'codex';
+      const inUse = config.mode === 'cloud' && config.provider === providerId;
       const saved = await api.aiSaveConfig({
-        mode: config.mode === 'cloud' ? 'local-agent' : config.mode,
-        agentId: nextFallbackAgent,
+        mode: inUse ? 'local-agent' : config.mode,
+        agentId: inUse ? nextFallbackAgent : config.agentId,
         provider: config.provider,
-        baseUrl: '',
-        model: '',
+        baseUrl: inUse ? '' : config.baseUrl,
+        model: inUse ? '' : config.model,
         strategyHubUrl: config.strategyHubUrl,
         clear_api_key: true,
+        clear_api_key_provider: providerId,
       });
       if (!saved?.success) throw new Error(saved?.error || '清除密钥失败');
       setConfig(prev => ({ ...prev, ...saved.config }));
@@ -297,8 +304,8 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
       setApiKeyInput('');
       setDeepseekResult(null);
       setCloudResult(null);
-      setDeepseekOpen(false);
-      setCloudSettingsOpen(true);
+      if (providerId === 'deepseek') setDeepseekOpen(false);
+      else setCloudSettingsOpen(true);
       setNotice('已清除保存的 API Key。');
     } catch (err) {
       setError(err?.message || '清除密钥失败');
@@ -619,7 +626,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                       {t(deepseekTesting ? '测试中…' : '测试并自动保存')}
                     </button>
                     {deepseekKeySaved && (
-                      <button type="button" className="btn btn-outline btn-sm" disabled={deepseekTesting} onClick={clearSavedApiKey}>
+                      <button type="button" className="btn btn-outline btn-sm" disabled={deepseekTesting} onClick={() => clearSavedApiKey('deepseek')}>
                         {t('清除密钥')}
                       </button>
                     )}
@@ -758,7 +765,9 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                     className="input-field"
                     value={cloudProvider}
                     onChange={(e) => {
-                      syncCloudFieldsForProvider(providers, e.target.value);
+                      const saved = savedKeys[e.target.value];
+                      syncCloudFieldsForProvider(providers, e.target.value, saved?.baseUrl, saved?.model);
+                      setApiKeyInput('');
                       setCloudResult(null);
                     }}
                   >
@@ -830,7 +839,7 @@ export default function AiEngineSettings({ onEngineStateChange } = {}) {
                     {t(cloudTesting ? '测试中…' : '测试并自动保存')}
                   </button>
                   {otherCloudKeySaved && (
-                    <button type="button" className="btn btn-outline btn-sm" disabled={cloudTesting} onClick={clearSavedApiKey}>
+                    <button type="button" className="btn btn-outline btn-sm" disabled={cloudTesting} onClick={() => clearSavedApiKey(cloudProvider)}>
                       {t('清除密钥')}
                     </button>
                   )}

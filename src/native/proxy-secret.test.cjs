@@ -208,7 +208,8 @@ test('store.init defers safeStorage decryption until secrets are explicitly requ
     assert.equal(decryptCalls, 0);
     const persisted = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(persisted.settings.proxy_password_ciphertext, savedRaw.settings.proxy_password_ciphertext);
-    assert.equal(persisted.aiConfig.ai_api_key_ciphertext, savedRaw.aiConfig.ai_api_key_ciphertext);
+    assert.ok(savedRaw.aiConfig.ai_api_keys.deepseek.ciphertext);
+    assert.deepEqual(persisted.aiConfig.ai_api_keys, savedRaw.aiConfig.ai_api_keys);
 
     // Explicit secret reads hydrate on demand and cache in memory.
     assert.equal(store.getSettings({ includeSecret: true }).proxy_password, 'lazy-proxy-secret');
@@ -216,9 +217,10 @@ test('store.init defers safeStorage decryption until secrets are explicitly requ
     assert.equal(store.getSettings({ includeSecret: true }).proxy_password, 'lazy-proxy-secret');
     assert.equal(decryptCalls, 1);
 
-    assert.equal(store.getAiConfig({ includeSecret: true }).api_key, 'lazy-ai-secret');
+    assert.equal(store.getAiConfig({ includeSecret: true }).api_key, '', 'another provider must not get this key');
+    assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'lazy-ai-secret');
     assert.equal(decryptCalls, 2);
-    assert.equal(store.getAiConfig({ includeSecret: true }).api_key, 'lazy-ai-secret');
+    assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'lazy-ai-secret');
     assert.equal(decryptCalls, 2);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
