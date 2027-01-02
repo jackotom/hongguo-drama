@@ -527,13 +527,12 @@ function buildCliInvocation(agentId, promptText, { model = '' } = {}) {
       };
     case 'agy':
       return {
+        // --print takes the prompt as its value. --disable-slash-commands would turn plan mode off.
         args: [
-          '--print',
           '--mode', 'plan',
-          '--disable-slash-commands',
           '--output-format', 'text',
           ...(cleanModel ? ['--model', cleanModel] : []),
-          cleanPrompt,
+          `--print=${cleanPrompt}`,
         ],
         stdin: null,
       };

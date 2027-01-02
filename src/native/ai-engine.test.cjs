@@ -89,8 +89,7 @@ test('CLI agent execution enforces read-only flags, empty sandbox cwd, shell=fal
   assert.equal(claudeInv.args[claudeInv.args.indexOf('--tools') + 1], '');
 
   const agyInv = aiEngine.buildCliInvocation('agy', 'diagnose json');
-  assert.ok(agyInv.args.includes('--mode'));
-  assert.ok(agyInv.args.includes('plan'));
+  assert.deepEqual(agyInv.args, ['--mode', 'plan', '--output-format', 'text', '--print=diagnose json']);
 
   assert.throws(() => aiEngine.buildCliInvocation('codex', 'hi', { model: 'bad;rm -rf /' }), /不受支持的字符/);
 
