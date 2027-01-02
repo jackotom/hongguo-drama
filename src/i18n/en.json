@@ -4179,5 +4179,9 @@
   "请选择模型": "Choose a model",
   "引擎默认": "Engine default",
   "与诊断模型相同": "Same as diagnosis model",
-  "翻译模型用于剧情简介翻译，该功能上线后生效。": "The translation model is for synopsis translation. It takes effect when that feature is released."
+  "翻译模型用于剧情简介翻译，该功能上线后生效。": "The translation model is for synopsis translation. It takes effect when that feature is released.",
+  "载入内存": "Load into memory",
+  "正在载入…": "Loading…",
+  "载入模型失败": "Could not load the model",
+  "未找到该模型，请重新检测引擎": "Model not found. Re-scan the engines."
 }

@@ -423,6 +423,27 @@ async function listLocalApiModels(agent, { request = axios.get, timeoutMs = 1800
     .map(id => ({ id, label: id, loaded: false })));
 }
 
+// Loads an installed model into memory, so the first request does not have to wait for it.
+async function loadLocalModel(agentId, model, { request = axios.get, post = axios.post, timeoutMs = 300000 } = {}) {
+  const agent = LOCAL_AGENTS.find(item => item.id === agentId && item.kind === 'local-api');
+  if (!agent) throw new Error(`不支持的本机 Agent: ${agentId}`);
+  const installed = (await listLocalApiModels(agent, { request, timeoutMs: 5000 })).find(m => m.id === model);
+  if (!installed) throw new Error('未找到该模型，请重新检测引擎');
+  // LM Studio would start a second copy of a model that is already loaded.
+  if (installed.loaded) return;
+  const route = agent.id === 'ollama' ? '/api/generate' : '/api/v1/models/load';
+  try {
+    await post(`${agent.endpoint}${route}`, { model }, {
+      timeout: timeoutMs,
+      maxContentLength: MAX_RESPONSE_BYTES,
+      proxy: false,
+    });
+  } catch (error) {
+    const detail = error?.response?.data?.error;
+    throw new Error(detail?.message || (typeof detail === 'string' && detail) || error?.message || '载入模型失败');
+  }
+}
+
 async function probeLocalApiAgent(agent, { request = axios.get, timeoutMs = 1800 } = {}) {
   const base = { id: agent.id, name: agent.name, kind: agent.kind, executablePath: '', endpoint: agent.endpoint };
   try {
@@ -944,6 +965,7 @@ module.exports = {
   ensureSandboxCwd,
   detectLocalAgents,
   listAgentModels,
+  loadLocalModel,
   buildCliInvocation,
   runCliAgent,
   callOpenAiCompatible,

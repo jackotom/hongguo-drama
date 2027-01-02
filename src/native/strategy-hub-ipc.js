@@ -374,6 +374,16 @@ function createStrategyHubController({
       }
     });
 
+    ipcMain.handle('ai-load-model', async (event, agentId, model) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        await aiEngine.loadLocalModel(agentId, model);
+        return { success: true };
+      } catch (error) {
+        return { success: false, error: aiEngine.redactSecrets(error?.message || '载入模型失败') };
+      }
+    });
+
     ipcMain.handle('ai-get-config', () => {
       try {
         const stored = store?.getAiConfig?.() || {};

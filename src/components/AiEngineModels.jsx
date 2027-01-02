@@ -55,10 +55,12 @@ export default function AiEngineModels({ agent, model, translationModel, onChang
   const api = window.electronAPI;
   const isServer = agent.kind === 'local-api';
   const [list, setList] = useState({ status: 'loading', models: [], error: '' });
+  const [loads, setLoads] = useState({}); // { [model]: { busy, error } }
 
   useEffect(() => {
     let active = true;
     setList({ status: 'loading', models: [], error: '' });
+    setLoads({});
     if (agent.status !== 'ready' || !api?.aiListModels) return undefined;
     api.aiListModels(agent.id)
       .then((res) => {
@@ -71,6 +73,29 @@ export default function AiEngineModels({ agent, model, translationModel, onChang
     return () => { active = false; };
     // `agent` is a new object after every scan, so scanning again also reloads the list.
   }, [agent]);
+
+  const loadModel = async (id) => {
+    setLoads(prev => ({ ...prev, [id]: { busy: true } }));
+    const res = await api.aiLoadModel(agent.id, id).catch(err => ({ error: err?.message }));
+    setLoads(prev => ({ ...prev, [id]: { error: res?.success ? '' : res?.error || t('载入模型失败') } }));
+    if (res?.success) {
+      setList(prev => ({ ...prev, models: prev.models.map(m => (m.id === id ? { ...m, loaded: true } : m)) }));
+    }
+  };
+
+  const loadButton = (id) => {
+    const installed = isServer && list.models.find(m => m.id === id);
+    if (!installed || installed.loaded) return null;
+    const { busy, error } = loads[id] || {};
+    return (
+      <>
+        <button type="button" className="btn btn-outline btn-sm ai-model-load" disabled={busy} onClick={() => loadModel(id)}>
+          {t(busy ? '正在载入…' : '载入内存')}
+        </button>
+        {error && <small className="source-order-probe-error" role="status">{t(error)}</small>}
+      </>
+    );
+  };
 
   if (agent.status !== 'ready') {
     return isServer
@@ -97,14 +122,18 @@ export default function AiEngineModels({ agent, model, translationModel, onChang
           emptyLabel={t(isServer ? '请选择模型' : '引擎默认')}
           required={isServer}
           onChange={next => onChange({ model: next, translationModel })}
-        />
+        >
+          {loadButton(model)}
+        </ModelSelect>
         <ModelSelect
           label={t('翻译模型')}
           value={translationModel}
           models={list.models}
           emptyLabel={t('与诊断模型相同')}
           onChange={next => onChange({ model, translationModel: next })}
-        />
+        >
+          {translationModel !== model && loadButton(translationModel)}
+        </ModelSelect>
       </div>
       {hint && <p className="ai-model-hint" role="status" title={list.error}>{hint}</p>}
       <p className="ai-model-hint">{t('翻译模型用于剧情简介翻译，该功能上线后生效。')}</p>

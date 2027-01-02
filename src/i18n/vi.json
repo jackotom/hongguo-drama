@@ -4179,5 +4179,9 @@
   "请选择模型": "Chọn mô hình",
   "引擎默认": "Mặc định của công cụ",
   "与诊断模型相同": "Giống mô hình chẩn đoán",
-  "翻译模型用于剧情简介翻译，该功能上线后生效。": "Mô hình dịch dùng để dịch phần giới thiệu phim và sẽ có tác dụng khi tính năng đó ra mắt."
+  "翻译模型用于剧情简介翻译，该功能上线后生效。": "Mô hình dịch dùng để dịch phần giới thiệu phim và sẽ có tác dụng khi tính năng đó ra mắt.",
+  "载入内存": "Nạp vào bộ nhớ",
+  "正在载入…": "Đang nạp…",
+  "载入模型失败": "Không nạp được mô hình",
+  "未找到该模型，请重新检测引擎": "Không tìm thấy mô hình này. Hãy tìm lại công cụ."
 }

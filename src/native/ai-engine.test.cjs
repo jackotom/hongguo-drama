@@ -326,6 +326,28 @@ test('listAgentModels marks loaded models and leaves out LM Studio embedding mod
   await assert.rejects(list('ollama', {}), /404/);
 });
 
+test('loadLocalModel loads an installed model once and only on the two fixed local servers', async () => {
+  const posts = [];
+  const load = (agentId, model, loaded = false) => aiEngine.loadLocalModel(agentId, model, {
+    request: async (url) => {
+      if (url.endsWith('/api/tags')) return { data: { models: [{ name: 'a:7b' }] } };
+      if (url.endsWith('/api/v1/models')) return { data: { models: [{ type: 'llm', key: 'vendor/chat', loaded_instances: loaded ? [{}] : [] }] } };
+      throw new Error('404');
+    },
+    post: async (url, body) => { posts.push([url, body]); return { data: {} }; },
+  });
+  await load('ollama', 'a:7b');
+  await load('lmstudio', 'vendor/chat');
+  assert.deepEqual(posts, [
+    ['http://127.0.0.1:11434/api/generate', { model: 'a:7b' }],
+    ['http://127.0.0.1:1234/api/v1/models/load', { model: 'vendor/chat' }],
+  ]);
+  await load('lmstudio', 'vendor/chat', true);
+  await assert.rejects(load('ollama', 'not-installed'), /未找到该模型/);
+  await assert.rejects(load('codex', 'a:7b'), /不支持/);
+  assert.equal(posts.length, 2);
+});
+
 test('a custom endpoint key is only used for the server it was saved for', () => withStoreFile((file) => {
   store.init(file, { safeStorage: fakeStorage() });
   store.saveAiConfig({ mode: 'cloud', provider: 'custom', baseUrl: 'https://one.example/v1', api_key: 'key-one' });
