@@ -66,7 +66,7 @@ const CLOUD_PROVIDERS = Object.freeze([
     name: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'openai/gpt-4o-mini',
-    models: Object.freeze(['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat-v3-0324']),
+    models: Object.freeze(['openai/gpt-4o-mini', 'google/gemini-3.5-flash-lite', 'anthropic/claude-sonnet-4.6', 'deepseek/deepseek-chat-v3-0324']),
   }),
   Object.freeze({
     id: 'gemini',
