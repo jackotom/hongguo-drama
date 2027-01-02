@@ -69,11 +69,12 @@ let playbackMaxBytes = 16 * 1024 * 1024;
 let seriesMaxBytes = 32 * 1024 * 1024;
 const COMPACT_JSON_THRESHOLD_BYTES = 64 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
-// On disk: { [provider]: { ciphertext, baseUrl, model, translationModel } }
+// On disk: { [provider]: { ciphertext, baseUrl, ...AI_MODEL_FIELDS } }
 const AI_API_KEYS = 'ai_api_keys';
 // Up to 10.8.0 one key was shared by all providers.
 const LEGACY_AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
 const DEFAULT_AI_PROVIDER = 'deepseek';
+const AI_MODEL_FIELDS = ['model', 'effort', 'translationModel', 'translationEffort'];
 const SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；代理密码仅在本次运行期间保留，重启后需要重新输入。';
 const PROXY_PASSWORD_DECRYPT_FAILED = '已保存的代理密码无法解密；原密文已保留，可重新输入密码或清除。';
 const AI_SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；AI API Key 仅在本次运行期间保留，重启后需要重新输入。';
@@ -1235,17 +1236,17 @@ function saveAiConfig(patch, { clearApiKey = false, clearProvider = '' } = {}) {
       keys[provider] = { model: '', ...previous, ciphertext, baseUrl: merged.baseUrl || '' };
       runtimeAiKeys[provider] = { key, warning: ciphertext ? '' : AI_SECURE_STORAGE_UNAVAILABLE };
     }
+    const modelChoice = Object.fromEntries(AI_MODEL_FIELDS.map(field => [field, merged[field] || '']));
     // Remember the address and models with the key, so switching back restores them.
     const entry = findAiKeyEntry(merged, merged);
     if (entry && merged.mode === 'cloud') {
       entry.baseUrl = merged.baseUrl || '';
-      entry.model = merged.model || '';
-      entry.translationModel = merged.translationModel || '';
+      Object.assign(entry, modelChoice);
     }
     if (merged.mode === 'local-agent' && merged.agentId) {
       merged.agent_models = {
         ...merged.agent_models,
-        [merged.agentId]: { model: merged.model || '', translationModel: merged.translationModel || '' },
+        [merged.agentId]: modelChoice,
       };
     }
   }

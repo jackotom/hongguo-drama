@@ -374,6 +374,15 @@ function createStrategyHubController({
       }
     });
 
+    ipcMain.handle('ai-list-openrouter-models', async (event) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        return { success: true, models: await aiEngine.listOpenRouterModels() };
+      } catch (error) {
+        return { success: false, error: aiEngine.redactSecrets(error?.message || '读取模型列表失败') };
+      }
+    });
+
     ipcMain.handle('ai-load-model', async (event, agentId, model) => {
       if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
       try {

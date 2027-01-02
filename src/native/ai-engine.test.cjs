@@ -234,15 +234,15 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 test('each cloud provider keeps its own API key, address and model', () => withStoreFile((file) => {
   store.init(file, { safeStorage: fakeStorage() });
   store.saveAiConfig({ mode: 'cloud', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', api_key: 'key-deepseek' });
-  store.saveAiConfig({ mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', translationModel: 'vendor/small', api_key: 'key-openrouter' });
+  store.saveAiConfig({ mode: 'cloud', provider: 'openrouter', baseUrl: OPENROUTER_URL, model: 'vendor/model', effort: 'high', translationModel: 'vendor/small', translationEffort: 'low', api_key: 'key-openrouter' });
   store.init(file, { safeStorage: fakeStorage() });
 
   assert.equal(store.getAiApiKey({ provider: 'deepseek' }), 'key-deepseek');
   assert.equal(store.getAiApiKey({ provider: 'openrouter' }), 'key-openrouter');
   assert.equal(store.getAiApiKey({ provider: 'moonshot' }), '');
   assert.deepEqual(store.getAiConfig().saved_keys, {
-    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', translationModel: '' },
-    openrouter: { baseUrl: OPENROUTER_URL, model: 'vendor/model', translationModel: 'vendor/small' },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', effort: '', translationModel: '', translationEffort: '' },
+    openrouter: { baseUrl: OPENROUTER_URL, model: 'vendor/model', effort: 'high', translationModel: 'vendor/small', translationEffort: 'low' },
   });
   assert.ok(!JSON.stringify(store.getAiConfig()).includes('ciphertext'));
 
@@ -261,15 +261,15 @@ test('each cloud provider keeps its own API key, address and model', () => withS
 test('each local engine keeps its own diagnosis and translation model', () => withStoreFile((file) => {
   store.init(file, { safeStorage: fakeStorage() });
   const save = config => store.saveAiConfig(aiEngine.normalizeAiConfig({ mode: 'local-agent', ...config }));
-  save({ agentId: 'claude', model: 'sonnet', translationModel: 'haiku' });
+  save({ agentId: 'claude', model: 'sonnet', effort: 'high', translationModel: 'haiku', translationEffort: 'bad value' });
   save({ agentId: 'lmstudio', model: 'big-model' });
   store.init(file, { safeStorage: fakeStorage() });
   const config = store.getAiConfig();
   assert.equal(config.model, 'big-model');
   assert.equal(config.translationModel, '', 'the previous engine\'s translation model must not carry over');
   assert.deepEqual(config.agent_models, {
-    claude: { model: 'sonnet', translationModel: 'haiku' },
-    lmstudio: { model: 'big-model', translationModel: '' },
+    claude: { model: 'sonnet', effort: 'high', translationModel: 'haiku', translationEffort: '' },
+    lmstudio: { model: 'big-model', effort: '', translationModel: '', translationEffort: '' },
   });
 }));
 
@@ -277,11 +277,11 @@ test('listAgentModels reads CLI lists and drops names the CLI call would reject'
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-models-'));
   const output = {
     codex: JSON.stringify({ models: [
-      { slug: 'model-a', display_name: 'Model A', visibility: 'list' },
+      { slug: 'model-a', display_name: 'Model A', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }, { effort: 'low' }] },
       { slug: 'internal', display_name: 'Internal', visibility: 'hide' },
     ] }),
-    agy: 'Fetching available models...\nmodel-low\tModel (Low)\nbad;name\tBad\n',
-    opencode: 'vendor/one\nvendor/two\n\n',
+    agy: 'Fetching available models...\nmodel-high\tModel (High)\nmodel-low\tModel (Low)\nfixed-high\tFixed (Thinking)\nbad;name\tBad\n',
+    opencode: 'vendor/one\n{\n  "name": "One",\n  "variants": { "max": {}, "low": {} }\n}\nvendor/two\n{\n  "variants": {}\n}\n',
   };
   const list = (agentId, execFile) => aiEngine.listAgentModels(agentId, {
     env: { PATH: binDir }, platform: 'darwin', homeDir: binDir, sandboxDir: path.join(binDir, 'cwd'),
@@ -292,12 +292,21 @@ test('listAgentModels reads CLI lists and drops names the CLI call would reject'
   });
   try {
     for (const name of Object.keys(output)) fs.writeFileSync(path.join(binDir, name), '', { mode: 0o755 });
-    assert.deepEqual(await list('codex'), [{ id: 'model-a', label: 'Model A' }]);
-    assert.deepEqual(await list('agy'), [{ id: 'model-low', label: 'Model (Low)' }]);
-    assert.deepEqual((await list('opencode')).map(m => m.id), ['vendor/one', 'vendor/two']);
+    assert.deepEqual(await list('codex'), [{ id: 'model-a', label: 'Model A', description: '', efforts: ['low', 'high'] }]);
+    assert.deepEqual(await list('agy'), [
+      { id: 'model', label: 'Model', efforts: ['low', 'high'] },
+      { id: 'fixed-high', label: 'Fixed (Thinking)', efforts: [] },
+    ]);
+    assert.deepEqual(await list('opencode'), [{ id: 'vendor/one', label: 'One', efforts: ['low', 'max'] }, { id: 'vendor/two', label: 'vendor/two', efforts: [] }]);
     assert.ok((await list('claude')).some(m => m.id === 'haiku'));
     assert.deepEqual(await list('gemini'), []);
     await assert.rejects(list('codex', (exe, args, opts, cb) => cb(new Error('not logged in'), '', '')), /not logged in/);
+    let calls = 0;
+    assert.equal((await list('opencode', (exe, args, opts, cb) => {
+      calls += 1;
+      if (calls === 1) cb(new Error('database is locked'), '', '');
+      else cb(null, 'vendor/one\n{}\n', '');
+    })).length, 1);
     await assert.rejects(list('unknown'), /不支持/);
   } finally {
     fs.rmSync(binDir, { recursive: true, force: true });
@@ -311,19 +320,85 @@ test('listAgentModels marks loaded models and leaves out LM Studio embedding mod
       if (!Object.hasOwn(routes, route)) throw new Error('404');
       return { data: routes[route] };
     },
+    post: async (url, { model }) => {
+      assert.match(url, /\/api\/show$/);
+      if (model === 'c:7b') throw new Error('too old');
+      return { data: { thinking: { values: model === 'a:7b' ? [false, true, 'low', 'high'] : [false] } } };
+    },
   });
   assert.deepEqual(await list('ollama', {
-    '/api/tags': { models: [{ name: 'a:7b' }, { name: 'b:7b' }] },
+    '/api/tags': { models: [{ name: 'a:7b' }, { name: 'b:7b' }, { name: 'c:7b' }] },
     '/api/ps': { models: [{ name: 'b:7b' }] },
-  }), [{ id: 'a:7b', label: 'a:7b', loaded: false }, { id: 'b:7b', label: 'b:7b', loaded: true }]);
+  }), [
+    { id: 'a:7b', label: 'a:7b', loaded: false, efforts: ['none', 'low', 'high'] },
+    { id: 'b:7b', label: 'b:7b', loaded: true, efforts: [] },
+    { id: 'c:7b', label: 'c:7b', loaded: false, efforts: [] },
+  ]);
   assert.deepEqual(await list('lmstudio', { '/api/v1/models': { models: [
     { type: 'embedding', key: 'embed', loaded_instances: [] },
-    { type: 'llm', key: 'vendor/chat', display_name: 'Chat', loaded_instances: [{ id: 'vendor/chat' }] },
-  ] } }), [{ id: 'vendor/chat', label: 'Chat', loaded: true }]);
+    { type: 'llm', key: 'vendor/chat', display_name: 'Chat', loaded_instances: [{ id: 'vendor/chat' }],
+      capabilities: { reasoning: { allowed_options: ['off', 'on'], default: 'on' } } },
+  ] } }), [{ id: 'vendor/chat', label: 'Chat', loaded: true, efforts: ['none', 'on'] }]);
   // Older LM Studio versions only have the OpenAI-compatible list.
   assert.deepEqual(await list('lmstudio', { '/v1/models': { data: [{ id: 'text-embedding-x' }, { id: 'chat' }] } }),
     [{ id: 'chat', label: 'chat', loaded: false }]);
   await assert.rejects(list('ollama', {}), /404/);
+});
+
+test('the effort level reaches each CLI and the cloud request, and the test covers the translation model', async () => {
+  const args = (agentId, effort) => aiEngine.buildCliInvocation(agentId, 'hi', { model: 'm', effort }).args.join(' ');
+  assert.match(args('codex', 'low'), /-m m -c model_reasoning_effort=low/);
+  assert.match(args('claude', 'low'), /--model m --effort low/);
+  assert.match(args('agy', 'low'), /--model m-low --print=hi/);
+  assert.match(args('opencode', 'low'), /-m m --variant low hi/);
+  for (const id of ['codex', 'claude', 'agy', 'opencode']) assert.doesNotMatch(args(id, 'bad value'), /bad|effort|variant/);
+
+  const bodies = [];
+  const config = { mode: 'cloud', provider: 'openai', model: 'big', translationModel: 'small', translationEffort: 'low' };
+  const post = async (url, body) => {
+    bodies.push(body);
+    if (body.model === 'broken') throw new Error('no such model');
+    return { data: { choices: [{ message: { content: 'OK' } }] } };
+  };
+  assert.equal((await aiEngine.testEngineConnection(config, { apiKey: 'key', deps: { post } })).ok, true);
+  assert.deepEqual(bodies.map(({ model, temperature, reasoning_effort: effort }) => ({ model, temperature, effort })), [
+    { model: 'big', temperature: 0.2, effort: undefined },
+    { model: 'small', temperature: undefined, effort: 'low' },
+  ]);
+  bodies.length = 0;
+  await aiEngine.testEngineConnection({ mode: 'cloud', provider: 'openai', model: 'big', effort: 'on' }, { apiKey: 'key', deps: { post } });
+  assert.equal(bodies[0].reasoning_effort, 'medium');
+  // Every kind of HTTP engine must send the level, not only the cloud providers.
+  for (const engine of [
+    { mode: 'cloud', provider: 'openai' },
+    { mode: 'local-agent', agentId: 'lmstudio' },
+    { mode: 'local-agent', agentId: 'ollama' },
+    { mode: 'local-api', agentId: 'lmstudio' },
+  ]) {
+    bodies.length = 0;
+    await aiEngine.runDiagnosticsPrompt({ engineConfig: { ...engine, model: 'big', effort: 'none' }, apiKey: 'key', userPrompt: 'hi', deps: { post } });
+    assert.equal(bodies[0].reasoning_effort, 'none', JSON.stringify(engine));
+  }
+  const failed = await aiEngine.testEngineConnection({ ...config, translationModel: 'broken' }, { apiKey: 'key', deps: { post } });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /翻译模型测试失败：no such model/);
+});
+
+test('OpenRouter models come with their own levels, presets first', async () => {
+  const models = await aiEngine.listOpenRouterModels({ request: async () => ({ data: { data: [
+    { id: 'vendor/new', name: 'New', reasoning: { supported_efforts: ['max', 'low'] } },
+    { id: 'vendor/new:batch', name: 'New (batch)' },
+    { id: 'vendor/any', name: 'Any', reasoning: { supported_efforts: null, mandatory: true } },
+    { id: 'vendor/fixed', name: 'Fixed', reasoning: { mandatory: false } },
+    { id: 'vendor/image', name: 'Image', architecture: { output_modalities: ['image'] } },
+    { id: 'openai/gpt-4o-mini', name: 'Mini' },
+  ] } }) });
+  assert.deepEqual(models, [
+    { id: 'openai/gpt-4o-mini', label: 'Mini', efforts: [] },
+    { id: 'vendor/new', label: 'New', efforts: ['low', 'max'] },
+    { id: 'vendor/any', label: 'Any', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'vendor/fixed', label: 'Fixed', efforts: [] },
+  ]);
 });
 
 test('loadLocalModel loads an installed model once and only on the two fixed local servers', async () => {
