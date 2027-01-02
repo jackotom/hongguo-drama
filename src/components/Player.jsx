@@ -13,6 +13,7 @@ import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
 import { PICTURE_MODES, normalizePictureMode } from '../playerDisplay.mjs';
 import { SHORTCUT_ACTIONS, adjustPlaybackRate, adjustVolume, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
 import CommunityPanel from './CommunityPanel';
+import Synopsis from './SynopsisTranslation';
 import SequelFinder from './SequelFinder';
 import SeasonSwitcher from './SeasonSwitcher';
 import NasDownload from './NasDownload';
@@ -1220,6 +1221,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
     () => episodes.find((e) => e.vid_index === currentIndex) || null,
     [episodes, currentIndex]
   );
+  // The source sends the synopsis as the title of every episode.
+  const titleIsSynopsis = !immersive && episodes.every(ep => ep.title === current?.title);
 
   useEffect(() => {
     onPlaybackStateChange?.({
@@ -3989,7 +3992,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWind
         <div className="player-now">
           <span className="player-now-title">
             {t("《{0}》第 {1} 集", [tc(detail?.series_title || ''), current.vid_index])}</span>
-          {current.title && <span className="player-now-sub">{tc(current.title)}</span>}
+          {current.title && (titleIsSynopsis
+            ? <Synopsis as="span" className="player-now-sub" text={current.title} auto={active} />
+            : <span className="player-now-sub">{tc(current.title)}</span>)}
           <span className={`player-now-status status-${current.status}`}>
             {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '未下载')}
           </span>

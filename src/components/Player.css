@@ -585,6 +585,10 @@
   white-space: nowrap;
 }
 
+/* A translated synopsis is shown in full below the episode. */
+.player-now-sub[lang] { order: 1; flex-basis: 100%; white-space: normal; line-height: 1.6; }
+.player-now .synopsis-translation { margin: 0; }
+
 .player-now-status {
   font-size: 12px;
   padding: 3px 9px;

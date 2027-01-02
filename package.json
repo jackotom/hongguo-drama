@@ -17,8 +17,8 @@
     "pack": "electron-builder --dir",
     "zip": "node scripts/make-zip.js",
     "setup:ffmpeg:mac": "node scripts/setup-ffmpeg-mac.js",
-    "build:mac": "node scripts/setup-ffmpeg-mac.js arm64 x64 && npm run build:react && electron-builder --mac dmg zip --arm64 --x64 --publish never",
-    "build:mac:dir": "node scripts/setup-ffmpeg-mac.js arm64 x64 && npm run build:react && electron-builder --mac --arm64 --x64 --dir --publish never",
+    "build:mac": "node scripts/setup-ffmpeg-mac.js arm64 x64 && sh scripts/build-translate-helper-mac.sh arm64 x64 && npm run build:react && electron-builder --mac dmg zip --arm64 --x64 --publish never",
+    "build:mac:dir": "node scripts/setup-ffmpeg-mac.js arm64 x64 && sh scripts/build-translate-helper-mac.sh arm64 x64 && npm run build:react && electron-builder --mac --arm64 --x64 --dir --publish never",
     "test": "node scripts/test.cjs",
     "lint": "node scripts/check-code-hygiene.cjs",
     "test:source-pack": "node scripts/source-pack-check.cjs",
@@ -179,6 +179,13 @@
             "ffmpeg",
             "ffprobe",
             "librempeg"
+          ]
+        },
+        {
+          "from": "build/translate-helper/darwin-${arch}",
+          "to": "bin",
+          "filter": [
+            "hongguo-translate"
           ]
         },
         {

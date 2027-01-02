@@ -17,6 +17,7 @@ const CACHE_CATEGORY_META = [
   { id: 'browser', label: '浏览器与界面缓存', desc: 'Cache、Code Cache、GPUCache 等目录' },
   { id: 'compat', label: '播放兼容转码缓存', desc: 'compat-cache 转码视频缓存' },
   { id: 'online', label: '在线播放临时缓存', desc: '在线播放预缓存与流媒体临时缓存' },
+  { id: 'translation', label: '简介译文缓存', desc: '已翻译的剧情简介；清理后需要重新翻译' },
 ];
 
 function formatCacheBytes(bytes) {

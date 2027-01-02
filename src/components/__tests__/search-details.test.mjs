@@ -62,6 +62,7 @@ function mount(file, props, api) {
     '../moduleContext': { useModuleEnabled: () => true, isModuleEnabledSync: () => true },
     react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel', './SeasonSwitcher': 'SeasonSwitcher',
     './SeriesQuickActions': 'SeriesQuickActions',
+    './SynopsisTranslation': { __esModule: true, default: 'Synopsis', useSynopsisTranslation: text => ({ text, control: null }) },
     './Browse.css': {}, './useDialogKeyboard': () => {},
     './icons': Object.fromEntries(['Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
     './useMediaSources': () => sources,

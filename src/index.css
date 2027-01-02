@@ -127,6 +127,8 @@ h2, .browse-title h2, .hero-text h2, .settings-header h2, .dm-title h2, .player-
 .input-field:focus { border-color: var(--accent); box-shadow: none; }
 .btn-chip { padding: 5px 10px; border-radius: 6px; background: var(--bg-inset); border: 1px solid transparent; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .btn-chip:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-strong); }
+.synopsis-translation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 12px; }
+.synopsis-translation [role="alert"] { color: var(--danger); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .btn-chip.btn-chip-primary { background: var(--primary); color: white; }
 .icon-btn { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); }
 .icon-btn:hover { background: var(--bg-inset); color: var(--text-primary); }

@@ -7,6 +7,7 @@ import { Film, Download, CheckSquare, Square, RefreshCw, Folder, Link2, Search, 
 import SearchPanel from './SearchPanel';
 import SeasonSwitcher from './SeasonSwitcher';
 import SeriesQuickActions from './SeriesQuickActions';
+import { useSynopsisTranslation } from './SynopsisTranslation';
 import * as moduleCtx from '../moduleContext';
 const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import useMediaSources from './useMediaSources';
@@ -42,6 +43,9 @@ function HongguoDownload({ onNavigate, active = true }) {
   const seriesDescription = [seriesData?.description, seriesData?.intro, seriesData?.series_intro]
     .find(value => typeof value === 'string' && value.trim())?.trim() || '';
   const description = seriesDescription || (publicIntro?.seriesId === seriesData?.series_id ? publicIntro?.description : '') || '';
+  const synopsis = useSynopsisTranslation(description);
+  // A translation into an alphabetic language is about three times as long as the Chinese text.
+  const foldLength = synopsis.language ? 300 : 120;
   const [selectedVids, setSelectedVids] = useState(new Set());
   const [rangeInput, setRangeInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -732,11 +736,12 @@ function HongguoDownload({ onNavigate, active = true }) {
                 <div className="series-description">
                   <h4>{t("剧情简介")}</h4>
                   {description ? <>
-                    <p id="series-description-text">{tc(introExpanded || description.length <= 120 ? description : `${description.slice(0, 120).trimEnd()}…`)}</p>
-                    {description.length > 120 && <button type="button" className="btn-chip" aria-expanded={introExpanded}
+                    <p id="series-description-text" lang={synopsis.language}>{introExpanded || synopsis.text.length <= foldLength ? synopsis.text : `${synopsis.text.slice(0, foldLength).trimEnd()}…`}</p>
+                    {synopsis.text.length > foldLength && <button type="button" className="btn-chip" aria-expanded={introExpanded}
                       aria-controls="series-description-text" onClick={() => setIntroExpanded(value => !value)}>
                       {t(introExpanded ? '收起简介' : '展开简介')}
                     </button>}
+                    {synopsis.control}
                   </> : <p role="status">{t(publicIntro?.seriesId === seriesData.series_id && publicIntro.loading ? '简介加载中…'
                     : publicIntro?.seriesId === seriesData.series_id && publicIntro.failed ? '简介暂未获取，请稍后重新打开剧集。' : '当前来源暂无剧情简介')}</p>}
                 </div>

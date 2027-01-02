@@ -7,6 +7,7 @@ import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { Film, RefreshCw, Download, Play, Check, X } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import SeriesQuickActions from './SeriesQuickActions';
+import Synopsis from './SynopsisTranslation';
 import * as moduleCtx from '../moduleContext';
 const useModuleEnabled = id => (typeof moduleCtx?.useModuleEnabled === 'function' ? moduleCtx.useModuleEnabled(id) : true);
 import {
@@ -356,7 +357,7 @@ export default function SeriesDetailDrawer({
                     <div className="browse-drawer-sub">{t("该剧尚未上线或暂无公开分集，可先收藏、追更或预约。")}</div>
                   )}
                   {detail.description && (
-                    <p className="browse-drawer-desc">{tc(detail.description)}</p>
+                    <Synopsis className="browse-drawer-desc" text={detail.description} />
                   )}
                   {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                     <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>

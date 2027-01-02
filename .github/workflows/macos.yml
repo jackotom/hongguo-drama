@@ -88,6 +88,11 @@ jobs:
       - name: Build macOS ${{ matrix.arch }} FFmpeg and Librempeg
         run: node scripts/setup-ffmpeg-mac.js "${{ matrix.arch }}"
 
+      # Optional: the app works without this helper, so a failure here must not stop the release build.
+      - name: Build macOS ${{ matrix.arch }} translation helper
+        continue-on-error: true
+        run: sh scripts/build-translate-helper-mac.sh "${{ matrix.arch }}"
+
       - name: Install npm dependencies
         run: npm ci --no-audit --no-fund
 

@@ -15,6 +15,7 @@ const DATA_FILES = Object.freeze([
   'danmaku-client.json',
   'account-session.bin',
   'source-packs.json',
+  'synopsis-translations.json',
   'hongguo.db',
 ]);
 const SQLITE_SIDECARS = Object.freeze([

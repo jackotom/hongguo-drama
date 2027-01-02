@@ -11,6 +11,7 @@ const appRaceSource = require('./app-race-source');
 const aiEngine = require('./ai-engine');
 const strategyShare = require('./strategy-share');
 const strategyDiagnose = require('./strategy-diagnose');
+const { createSynopsisTranslator } = require('./synopsis-translate');
 const { createLocalAgentBridge } = require('./local-agent-bridge');
 const { safeErrorText } = require('./error-text');
 
@@ -30,7 +31,9 @@ function createStrategyHubController({
   getSourcePackService,
   getProxyStartupFallback,
   clearHongguoSourceBackoff,
+  synopsisCacheFile,
 }) {
+  const synopsisTranslator = createSynopsisTranslator({ cacheFile: synopsisCacheFile });
   let pendingDraft = null;
   let lastDetectedEngines = null;
   let activeDiagnoseController = null;
@@ -450,6 +453,19 @@ function createStrategyHubController({
       }
     });
 
+    ipcMain.handle('synopsis-translation-info', () => ({ builtin: synopsisTranslator.builtinAvailable }));
+
+    ipcMain.handle('translate-synopsis', async (event, { text, language, method } = {}) => {
+      if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
+      try {
+        const engineConfig = aiEngine.normalizeAiConfig(store?.getAiConfig?.());
+        const apiKey = resolveApiKey(null, engineConfig);
+        return { success: true, text: await synopsisTranslator.translate({ text, language, method, engineConfig, apiKey }) };
+      } catch (error) {
+        return { success: false, error: safeErrorText(error?.message || '翻译失败，请重试。') };
+      }
+    });
+
     ipcMain.handle('ai-diagnose-cancel', (event) => {
       if (!guardSender(event)) return { success: false, error: 'Window unavailable' };
       if (activeDiagnoseController) {
@@ -824,6 +840,8 @@ function createStrategyHubController({
 
   return {
     registerIpc,
+    synopsisCacheStatus: synopsisTranslator.cacheStatus,
+    clearSynopsisCache: synopsisTranslator.clearCache,
     decorateSourcePackStatus,
     restoreSavedOverride,
     handleProtocolUrl,

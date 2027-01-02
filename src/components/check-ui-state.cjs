@@ -372,7 +372,7 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     const { fixture, rankPayload } = require('../../scripts/check-app-catalog.cjs');
     const h = fixture(() => rankPayload('hot-drama'));
     const ui = await mount('DramaFeed', { browseList: h.browse }); await ui.flush();
-    assert.ok(ui.text().includes('完整简介')); ui.unmount();
+    assert.ok(ui.find(n => n.props.className === 'drama-feed-intro').props.text.includes('完整简介')); ui.unmount();
   });
   await test('catalog integration hema and xifan keep hasMore pagination without totalPages', async () => {
     for (const source of ['hema', 'xifan']) {
@@ -694,6 +694,18 @@ async function mount(file, api, props = {}, storage = null, options = {}) {
     const ui = await mount('Browse', { getSeriesList: async () => [], browseCategories: async () => [], browseList: async () => ({ success: true, results: [{ series_id: 'A', series_title: 'A' }] }), searchResolve: async () => ok(detail('A')), getSeriesEpisodes: async () => ok(detail('A')), playSeries: async p => { payload = p; return { success: true }; } });
     await ui.flush(); ui.find(n => n.props.className === 'browse-card').props.onClick(); await ui.flush();
     await ui.button('立即播放').props.onClick(); assert.equal(payload?.vidIndex, 1); ui.unmount();
+  });
+  await test('library offers the translation only if every episode title is the synopsis', async () => {
+    for (const [titles, expected] of [[['简介', '简介'], '简介'], [['第一回', '第二回'], undefined]]) {
+      const series = detail('A');
+      series.episodes = series.episodes.map((ep, index) => ({ ...ep, title: titles[index % 2] }));
+      const ui = await mount('Player', { getSeriesList: async () => [{ series_id: 'A' }], getSeriesEpisodes: async () => ok(series), getPlaybackPosition: async () => null });
+      await ui.flush();
+      const shown = ui.find(n => n.props.className === 'player-now-sub');
+      assert.ok(shown, ui.text());
+      assert.equal(shown.props.text, expected);
+      ui.unmount();
+    }
   });
   await test('late old online prepare cannot replace latest episode, and unmount releases it', async () => {
     const first = deferred(), second = deferred(), released = [], requested = [];
